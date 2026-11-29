@@ -27,6 +27,9 @@ export const PERMISOS = {
     'cuenta.comandar',
     'cuenta.ver',
     'menu.ver',
+    // Ver cómo van las canchas, para contestarle al cliente «¿cuánto me
+    // queda?». Reservar, empezar y cobrar no: eso es de caja.
+    'canchas.ver',
   ],
 
   caja: [
@@ -49,6 +52,10 @@ export const PERMISOS = {
     // la tira de prueba. A las 2 de la mañana no hay a quién llamarle, y
     // nada de esto toca dinero ni configuración.
     'impresora.operar',
+    // ── las canchas ── reservar, empezar, prestar palas, mover y cortesías.
+    // Rosendo lo dijo el 29-nov-2026: sólo caja reserva.
+    'canchas.ver',
+    'canchas.operar',
   ],
 
   admin: ['*'],             // todo, sin excepciones

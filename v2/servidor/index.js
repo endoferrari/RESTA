@@ -27,6 +27,7 @@ import { registrarRutasImpresion } from './rutas/impresion.js';
 import { registrarRutasTurnos } from './rutas/turnos.js';
 import { registrarRutasConfiguracion } from './rutas/configuracion.js';
 import { registrarRutasAlmacen } from './rutas/almacen.js';
+import { registrarRutasCanchas, arrancarRelojDeCanchas } from './rutas/canchas.js';
 import {
   arrancarRespaldoAutomatico, detenerRespaldoAutomatico, respaldarAhora,
 } from '../datos/respaldo.js';
@@ -118,7 +119,13 @@ export async function crearServidor() {
   registrarRutasTurnos(app);
   registrarRutasConfiguracion(app);
   registrarRutasAlmacen(app);
+  registrarRutasCanchas(app);
   registrarTiempoReal(app);
+
+  // El reloj de las canchas: cada 30 s pone al día lo que se debe de cancha
+  // y avisa a todas las pantallas cuando alguien cumple la hora o la media.
+  const reloj = arrancarRelojDeCanchas();
+  app.addHook('onClose', async () => clearInterval(reloj));
 
   // El foquito de la impresora se enciende y se apaga solo en todas las
   // pantallas: quien esté en la caja se entera de que falta papel sin tener

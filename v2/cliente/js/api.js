@@ -259,6 +259,9 @@ export const api = {
   configAlmacen:      () => pedir('GET', '/api/almacen/configuracion'),
   guardarConfigAlmacen: (id, cambios) => pedir('PUT', `/api/almacen/configuracion/${id}`, cambios),
 
+  /* ── Canchas ── */
+  guardarConfigCanchas: (config) => pedir('PUT', '/api/canchas/config', { config }),
+
   /* ── Respaldos ── */
   respaldos:      () => pedir('GET', '/api/respaldos'),
   respaldarAhora: () => conFolio('POST', '/api/respaldos'),

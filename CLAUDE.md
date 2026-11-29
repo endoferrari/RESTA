@@ -49,7 +49,11 @@ El plan completo está en `PROPUESTA-RESTA-v2.md`.
    Chrome de la laptop del bar, Windows se quedó sin saber con qué abrir un
    enlace, y el botón viejo —que era un `<a target="_blank">`— dejó de hacer
    absolutamente nada, sin error ni aviso.
-2. **La lista de «lo vendido hoy» con cantidades**, que Rosendo pidió.
+2. **Canchas: lo que falta** — la pantalla para la tele de los jugadores,
+   repetir reservas cada semana (hoy sólo queda marcada) y las **retas**
+   (todos contra todos con lista de WhatsApp). Ver la nota de memoria del
+   proyecto y el prototipo «RESTA Canchas Prototipo».
+3. **La lista de «lo vendido hoy» con cantidades**, que Rosendo pidió.
    El servidor ya la calcula —`vendidoHoy()` en `datos/repos/almacen.js`,
    ruta `GET /api/almacen/vendido`, y `api.vendidoHoy()` en el cliente—
    pero **ninguna pantalla la enseña**. Es código muerto.
@@ -140,7 +144,7 @@ tablas).
 ```bash
 cd v2
 npm install          # una sola vez
-npm test             # las pruebas (deben pasar 432/432)
+npm test             # las pruebas (deben pasar 481/481)
 npm run servidor     # levanta RESTA en http://localhost:8080
 npm run dev          # lo mismo, en la ventana de escritorio
 ```
@@ -211,7 +215,7 @@ v2/
 | Impresión | ESC/POS RAW. Tres salidas configurables desde la interfaz: red (TCP 9100), spooler de Windows, puerto COM (Bluetooth). |
 | Firma de código | **No se paga.** Windows mostrará SmartScreen; está documentado en `v2/LEEME.md`. |
 | Compilar el `.exe` | **Siempre en GitHub Actions**, nunca en Linux. Ver `.github/workflows/`. |
-| Módulos nuevos | **Almacén SÍ** (Rosendo lo pidió el 29-jul-2026). Sin reservaciones, CFDI ni nube. |
+| Módulos nuevos | **Almacén SÍ** (29-jul-2026). **Canchas de pickleball SÍ, con reservas** (29-nov-2026): es la única reservación que existe. Sin CFDI ni nube. |
 | Inventario | **Se puede apagar** (`almacen.activo`, de fábrica en `0`). Apagado no se enseña por ningún lado, pero por dentro se sigue anotando lo que sale de lo ya controlado. Se enciende en Configuración → El sistema, y se arranca con un **arqueo** (`almacen.arqueo_inicial`). |
 | Arqueo | Anotar una cantidad **da de alta** ese producto en el almacén. Sin eso habría que marcar 40 casillas antes de poder contar la primera botella, y nadie llega al final. |
 | Comanda sin papel | `impresora.comanda` apaga SÓLO la comanda de barra/cocina. El ticket del cobro, la cuenta del cliente y el corte siguen saliendo. «Mandar a barra» sigue marcando qué salió. |
@@ -232,6 +236,13 @@ v2/
 | Buscador de productos | Encima de las familias en la pantalla de la cuenta (8-oct-2026). Busca en **toda la carta**, sin acentos ni mayúsculas y con el guion como espacio («coca cola» encuentra Coca-Cola). Cada mosaico encontrado dice su familia. La búsqueda **se queda puesta al anotar** —tres cocas son tres toques— y se borra sola al abrir otra mesa. Al tocar un producto o una familia se esconde el teclado de la tablet. |
 | − rojo y ＋ verde | Los pasos del renglón miden **46 px** y van sólidos: − rojo (`--peligro`), ＋ verde (`--exito`). Rosendo lo pidió así el 8-oct-2026 para distinguirlos sin leer el símbolo. El renglón creció a 64 px: caben seis a la vista en vez de siete. |
 | Motivo al quitar | Se pide **sólo si lo que se quita alcanza a algo que ya salió a barra** (`cuantas > porComandar`), no por el mero hecho de que el renglón tenga algo mandado. El servidor descuenta primero lo que no ha salido, así que un renglón con «2 sin mandar» aguanta dos bajas sin estorbar a nadie. |
+| Canchas: la renta es un renglón | Al empezar a jugar se abre una cuenta normal («Cancha 2 · Familia Ruiz») con un renglón 🏓 (`familia = 'canchas'`, sin producto). Así el cobro, el ticket, los pagos por partes, dividir y el corte la cobran sin saber que es cancha. Es el ÚNICO renglón cuyo precio cambia con la cuenta abierta: lo pone al día `sincronizar()` en `datos/repos/canchas.js` cada 30 s (`arrancarRelojDeCanchas`). No se puede quitar ni regalar desde Mesas: se hace desde Canchas. Nunca va a la comanda (nace con `comandada_cant = cant`). |
+| Canchas: cómo se cobra | Tres formas (Canchas → ⚙️ Precios y reglas, sólo admin): **mixto** (de fábrica: lo reservado como mínimo y lo extra si pasan la gracia), sólo lo reservado, sólo lo jugado. Por hora o media hora, con tablas de precio aparte para cada una, por día y mañana/tarde. Cada fracción paga la tarifa del momento en que EMPIEZA. Tiempo libre siempre paga lo jugado. Todo en `nucleo/canchas.js`. |
+| Canchas: el precio se congela al empezar | `config_usada` guarda precios y reglas al tocar «Empezar». Subir precios a media noche no le cambia el cobro a quien ya juega, igual que una cerveza anotada. |
+| Canchas: el reloj | Si se acaba su tiempo y nadie sigue, **sigue contando** (se puede apagar) y avisa al cumplir la 1ª hora y luego cada media hora. Si llega el siguiente, aviso rojo para pasar a uno de los dos a otra cancha: el reloj NO se reinicia (`tramos_cancha`). No se cobra mientras juegan: primero «Terminaron de jugar». |
+| Canchas: quién | Sólo caja (y admin) reserva, empieza, mueve, presta y aplica cortesías (`canchas.operar`). El mesero ve cómo van (`canchas.ver`) y anota en su cuenta. Precios: sólo admin. |
+| Canchas: palas | Se prestan (renta opcional, apagada de fábrica). Se piden al terminar, con «se quedan a consumir / ya se van», y otra vez al cobrar si faltan. No deja prestar más de las que hay. El botón de arranque dice cuántas hay fuera. |
+| Botón de arranque | Arriba de la barra lateral. Un toque va a Canchas, otro regresa a donde estabas. La clase es `boton-arranque`: `.arranque` ya era la pantalla de inicio en `base.css` (alto de pantalla completa) y lo estiraba como óvalo. |
 | Plantilla de la carta | Se baja **llena** (`GET /api/carta/plantilla`), se corrige en Excel y se sube. La columna **Clave** ata cada renglón a su producto: permite renombrar sin duplicar, y es lo que distingue «mi carta completa» de «la lista del proveedor». Sólo con ella se ofrece dar de baja lo que falte — y **dar de baja, nunca borrar**, con la lista enfrente y la casilla apagada. |
 
 ---

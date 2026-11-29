@@ -19,6 +19,7 @@
   <link rel="stylesheet" href="/css/base.css">
   <link rel="stylesheet" href="/css/menu.css">
   <link rel="stylesheet" href="/css/pantallas.css">
+  <link rel="stylesheet" href="/css/canchas.css">
 </head>
 <body>
 
@@ -41,6 +42,17 @@
          tamaño y no hay nada que se pueda borrar por accidente. -->
     <div class="marca-logo" id="logo-lateral"></div>
     <div class="marca-sub marca-sub-centro" id="nombre-negocio">RESTA</div>
+
+    <!-- El botón de arranque de las canchas, como el de un coche: tocarlo
+         lleva a Canchas, y tocarlo otra vez regresa a donde estabas.
+         La luz ámbar respira mientras alguna cancha está en juego. -->
+    <button class="boton-arranque" id="arranque-canchas" hidden aria-label="Canchas">
+      <span class="arranque-cara"><span class="arranque-pala">🏓</span>
+        <span class="arranque-t1" id="arranque-t1">CANCHAS</span>
+        <span class="arranque-t2" id="arranque-t2">START</span></span>
+    </button>
+    <div class="leds-canchas" id="leds-canchas"></div>
+    <button class="palas-fuera" id="palas-fuera" hidden></button>
 
     <nav id="menu-lateral">
       <button class="nav-btn" id="boton-ir-mesas"><span>🍽️</span> Mesas y cuentas</button>
@@ -309,6 +321,8 @@
       <!-- derecha: la cuenta -->
       <div class="columna-ticket">
         <div class="ticket">
+          <!-- Si la cuenta es de una cancha: cuánto les queda y sus palas -->
+          <div class="franja-cancha" id="franja-cancha" hidden></div>
           <div class="ticket-lineas" id="ticket-lineas"></div>
           <div class="ticket-totales" id="ticket-totales"></div>
         </div>
@@ -329,6 +343,21 @@
     <button class="total-flotante" id="total-flotante">
       Total <span class="dinero" id="total-flotante-monto">—</span>
     </button>
+  </section>
+
+
+  <!-- ══════════════════ PANTALLA: CANCHAS ══════════════════ -->
+  <section id="pantalla-canchas" class="pantalla ancha" hidden>
+    <div class="cabecera">
+      <div>
+        <h1>🏓 Canchas</h1>
+        <div class="sub" id="sub-canchas"></div>
+      </div>
+      <div class="acciones">
+        <button class="btn btn-ambar" id="boton-nueva-reserva" hidden>＋ Nueva reserva</button>
+      </div>
+    </div>
+    <div id="canchas-contenido"></div>
   </section>
 
 

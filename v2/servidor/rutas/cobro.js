@@ -19,6 +19,7 @@ import { exigir } from '../auth.js';
 import { conFolio } from '../idempotencia.js';
 import { avisarATodos } from '../tiempo-real.js';
 import { imprimirTicket } from '../../impresion/index.js';
+import { antesDeCobrar, despuesDeCobrar } from '../../datos/repos/canchas.js';
 
 function alto(mensaje, codigo = 400) {
   const e = new Error(mensaje);
@@ -126,10 +127,18 @@ export function registrarRutasCobro(app) {
       lineas = null, referencia = null, version,
     } = peticion.body ?? {};
 
+    // Si es cuenta de cancha: que ya hayan terminado de jugar, y la renta con
+    // su precio final. Va ANTES de revisar la versión: si la renta cambió
+    // (alguien movió los precios), la caja ve «esta cuenta cambió» y revisa
+    // el total nuevo en vez de cobrar el viejo.
+    try { antesDeCobrar(cuentaId); } catch (e) { throw alto(e.message); }
     traerCuenta(cuentaId, version);
 
-    const r = conFolio(peticion, '/api/cuentas/:id/cobrar', () =>
-      registrarCobro({ cuentaId, metodo, monto, recibido, lineas, referencia, usuario }));
+    const r = conFolio(peticion, '/api/cuentas/:id/cobrar', () => {
+      const hecho = registrarCobro({ cuentaId, metodo, monto, recibido, lineas, referencia, usuario });
+      despuesDeCobrar(cuentaId);
+      return hecho;
+    });
 
     avisarATodos('cuenta.cambio', { cuentaId, version: r.cuenta.version });
 

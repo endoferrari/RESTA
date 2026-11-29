@@ -59,4 +59,27 @@
   --tile-6-fondo: #e3edfb;  --tile-6-tinta: #1e4fa3;
   --tile-7-fondo: #eae6fb;  --tile-7-tinta: #4c3a9e;
   --tile-8-fondo: #fbe5f2;  --tile-8-tinta: #97266d;
+
+  /* ── Las canchas de pickleball (29-nov-2026) ──
+     Colores NUEVOS, no cambian ninguno de la v1: la superficie azul de la
+     cancha, el pasto de alrededor, y el cromo del botón de arranque. */
+  --pista:         #2f6db5;
+  --pista-cocina:  #2a5f9e;
+  --pista-afuera:  #3f7f5a;
+  --pista-raya:    #ffffff;
+  --cromo-1:       #f4f4f2;
+  --cromo-2:       #8d948f;
+  --cromo-3:       #d9dcd8;
+  --negro-1:       #3a403d;
+  --negro-2:       #0f1312;
+  --ambar-brillo:  rgba(217,119,6,.55);
+  --azul:          #1e4fa3;
+  --azul-fondo:    #e3edfb;
+  --gris-fondo:    #eceae3;
+  --gris-tinta:    #7b847f;
+  --encendido:     #4ade80;
+  --sobre-oscuro:  #ffffff;           /* letra sobre la barra verde oscuro */
+  --lateral-suave: #9fb5a8;           /* el gris verdoso de la barra lateral */
+  --lateral-linea: #3c5a4f;
+  --velo:          rgba(16,28,24,.55);
 }

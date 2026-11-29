@@ -13,6 +13,7 @@ import { api } from '../api.js';
 import { estado } from '../estado.js';
 import { $, esc, avisar } from '../ui.js';
 import { formatear } from '/nucleo/dinero.js';
+import { cargarMarcas, marcasDeMesa, esMesaDeCancha } from './canchas.js';
 
 let alAbrirCuenta = null;
 
@@ -24,7 +25,7 @@ export function iniciarMesas(cuandoAbra) {
 
 export async function cargarMesas() {
   try {
-    const { cuentas } = await api.cuentas();
+    const [{ cuentas }] = await Promise.all([api.cuentas(), cargarMarcas()]);
     estado.cuentas = cuentas;
     pintarMesas();
   } catch (e) {
@@ -50,7 +51,7 @@ export function pintarMesas() {
     const pendientes = c.items.reduce((n, i) => n + i.porComandar, 0);
 
     return `
-      <button class="mesa" data-cuenta="${c.id}">
+      <button class="mesa${esMesaDeCancha(c.id) ? ' mesa-cancha' : ''}" data-cuenta="${c.id}">
         <div class="mesa-nombre">${esc(c.nombre)}</div>
         <div class="mesa-total dinero">${formatear(t.total)}</div>
         <div class="mesa-datos">
@@ -62,6 +63,7 @@ export function pintarMesas() {
             ? `<span class="marca marca-pendiente">🔔 ${pendientes} por mandar</span>` : ''}
           ${c.cuentaImpresa
             ? '<span class="marca marca-cuenta">🧾 pidió la cuenta</span>' : ''}
+          ${marcasDeMesa(c.id)}
         </div>
       </button>`;
   }).join('');

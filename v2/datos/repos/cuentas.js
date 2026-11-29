@@ -264,6 +264,11 @@ export function quitarLinea({ cuentaId, lineaId, cant = null, motivo = null, usu
       .get(lineaId, cuentaId);
     if (!l) throw new Error('Ese renglón ya no está en la cuenta.');
     if (l.pagado) throw new Error('Ese renglón ya se cobró; no se puede quitar.');
+    // La renta de la cancha la lleva el reloj: si se borrara aquí, la cancha
+    // quedaría jugada y sin cobrar. Se regala o se cancela desde Canchas.
+    if (l.familia === 'canchas') {
+      throw new Error('La renta de la cancha se maneja desde Canchas: ahí se le pone cortesía o se cancela.');
+    }
 
     const quitar = cant === null ? l.cant : Math.trunc(cant);
     if (quitar < 1 || quitar > l.cant) throw new Error('La cantidad a quitar no es válida.');
@@ -407,6 +412,9 @@ export function ponerCortesia({ cuentaId, lineaId, esCortesia, motivo = null, us
       .get(lineaId, cuentaId);
     if (!l) throw new Error('Ese renglón ya no está en la cuenta.');
     if (l.pagado) throw new Error('Ese renglón ya se cobró; ya no se puede regalar.');
+    if (l.familia === 'canchas') {
+      throw new Error('La cortesía de la cancha se pone desde Canchas, con «Cortesía / promo».');
+    }
 
     if (esCortesia && !motivo?.trim()) {
       throw new Error('Escribe por qué se regala este producto.');

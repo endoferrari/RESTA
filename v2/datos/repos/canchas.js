@@ -1,0 +1,660 @@
+/**
+ * DATOS · CANCHAS DE PICKLEBALL
+ * ─────────────────────────────────────────────────────────────────────────────
+ * Reservas, el reloj de cada cancha, palas y pelotas, y el renglón de la
+ * renta dentro de la cuenta.
+ *
+ * LA RENTA ES UN RENGLÓN DE LA CUENTA. Cuando empiezan a jugar se abre una
+ * cuenta normal («Cancha 2 · Familia Ruiz») y se le pone un renglón 🏓 cuyo
+ * precio calcula `nucleo/canchas.js`. Ese renglón es el ÚNICO que cambia de
+ * precio con la cuenta abierta, porque el reloj sigue corriendo; lo cambia
+ * `sincronizar()`, nunca la tablet. Así el cobro, el ticket, los pagos por
+ * partes y el corte ya existentes lo cobran sin enterarse de que es una
+ * cancha.
+ *
+ * EL TIEMPO SE INYECTA (`ahora`, en milisegundos). En producción es
+ * Date.now(); en las pruebas se le pasa la hora que haga falta, para probar
+ * «pasaron dos horas» sin esperar dos horas.
+ */
+
+import { base, enTransaccion } from '../conexion.js';
+import { anotarEvento } from './eventos.js';
+import { leerAjuste, escribirAjuste } from './ajustes.js';
+import { abrirCuenta, buscarCuenta, tocar, claveDeCuenta } from './cuentas.js';
+import {
+  normalizarConfig, cobroDeCancha, diaDeLaSemana, estadoDelReloj,
+  ultimoAviso, siguienteAviso, choqueCon, palasFuera, pelotasFuera,
+  textoDesglose, textoTiempoCobrado, textoHora, textoConfirmacion,
+} from '../../nucleo/canchas.js';
+import { formatear } from '../../nucleo/dinero.js';
+
+export const FAMILIA_CANCHA = 'canchas';
+export const FAMILIA_RENTA = 'canchas-renta';
+
+const hoy = (ms = Date.now()) => new Date(ms).toLocaleDateString('sv-SE');
+const minutoDelDia = (ms) => { const d = new Date(ms); return d.getHours() * 60 + d.getMinutes(); };
+const soloDigitos = (t) => String(t ?? '').replace(/\D/g, '');
+
+function alto(mensaje) {
+  const e = new Error(mensaje);
+  e.statusCode = 400;
+  return e;
+}
+
+/* ── Configuración ─────────────────────────────────────────────────────── */
+
+export function leerConfig() {
+  const crudo = leerAjuste('canchas.config', '');
+  let guardada = {};
+  if (crudo) { try { guardada = JSON.parse(crudo); } catch { guardada = {}; } }
+  return normalizarConfig(guardada);
+}
+
+export function guardarConfig({ config, usuario }) {
+  const limpia = normalizarConfig(config);
+  escribirAjuste('canchas.config', JSON.stringify(limpia));
+  anotarEvento({ tipo: 'canchas.config', usuario, detalle: { modo: limpia.modo, unidad: limpia.unidad } });
+  return limpia;
+}
+
+export function canchasActivas() {
+  return leerAjuste('canchas.activo', '1') === '1';
+}
+
+export function cambiarCanchasActivas({ activo, usuario }) {
+  escribirAjuste('canchas.activo', activo ? '1' : '0');
+  anotarEvento({ tipo: 'canchas.activo', usuario, detalle: { activo } });
+  return canchasActivas();
+}
+
+/* ── Leer ──────────────────────────────────────────────────────────────── */
+
+function fila(id) {
+  return base().prepare('SELECT * FROM reservas_cancha WHERE id = ?').get(id);
+}
+
+function tramosDe(id) {
+  return base().prepare(
+    'SELECT cancha, desde_ms AS desde, hasta_ms AS hasta FROM tramos_cancha WHERE reserva_id = ? ORDER BY id'
+  ).all(id);
+}
+
+/** Los precios con que empezaron; si todavía no empiezan, los de hoy. */
+function configDe(f, cfg) {
+  if (!f.config_usada) return cfg;
+  try { return normalizarConfig(JSON.parse(f.config_usada)); } catch { return cfg; }
+}
+
+/** Minutos que lleva (o llevó) el reloj. */
+export function minutosJugados(f, cfgHoy, ahora) {
+  const cfg = configDe(f, cfgHoy);
+  if (f.minutos_jugados != null) return f.minutos_jugados;
+  if (f.empezo_ms == null) return 0;
+  const hasta = f.termino_ms ?? ahora;
+  let min = Math.max(0, Math.floor((hasta - f.empezo_ms) / 60000));
+  // Con «seguir contando» apagado, el reloj se detiene en su hora.
+  if (!cfg.seguirContando && f.fin != null) {
+    const tope = Math.max(0, f.fin - minutoDelDia(f.empezo_ms));
+    min = Math.min(min, tope);
+  }
+  return min;
+}
+
+/** Lo que cuesta esta reserva AHORA, según la configuración vigente. */
+function cobroDe(f, cfgHoy, ahora) {
+  if (!['jugando', 'terminada', 'cobrada'].includes(f.estado)) return null;
+  const cfg = configDe(f, cfgHoy);
+  return cobroDeCancha(cfg, {
+    dia: diaDeLaSemana(f.fecha),
+    inicio: f.inicio,
+    fin: f.fin,
+    jugados: minutosJugados(f, cfg, ahora),
+    empezo: f.empezo_ms != null ? minutoDelDia(f.empezo_ms) : f.inicio,
+    promo: f.promo_pct ? { nombre: f.promo_nombre, pct: f.promo_pct } : null,
+  });
+}
+
+function armar(f, cfg, ahora) {
+  if (!f) return null;
+  const r = {
+    id: f.id, fecha: f.fecha, cancha: f.cancha, inicio: f.inicio, fin: f.fin,
+    nombre: f.nombre, telefono: f.telefono, estado: f.estado,
+    empezoMs: f.empezo_ms, terminoMs: f.termino_ms,
+    cuentaId: f.cuenta_id, lineaId: f.linea_id,
+    promo: f.promo_pct ? { nombre: f.promo_nombre, pct: f.promo_pct, motivo: f.promo_motivo } : null,
+    palasPrestadas: f.palas_prestadas, palasRentadas: f.palas_rentadas, palasDevueltas: f.palas_devueltas,
+    pelotasPrestadas: f.pelotas_prestadas, pelotasDevueltas: f.pelotas_devueltas,
+    semanal: f.semanal === 1, motivo: f.motivo, creadaPor: f.creada_nom, version: f.version,
+    tramos: tramosDe(f.id),
+  };
+  r.palasFuera = palasFuera(r);
+  r.pelotasFuera = pelotasFuera(r);
+  r.jugados = minutosJugados(f, cfg, ahora);
+  if (f.estado === 'jugando') {
+    r.reloj = estadoDelReloj(cfg, { fin: f.fin, ahora: minutoDelDia(ahora), jugados: r.jugados });
+    r.ultimoAviso = ultimoAviso(cfg, r.jugados);
+    r.siguienteAviso = siguienteAviso(cfg, r.jugados);
+  }
+  r.cobro = cobroDe(f, cfg, ahora);
+  if (f.cuenta_id) {
+    const c = buscarCuenta(f.cuenta_id);
+    r.cuenta = c ? { id: c.id, nombre: c.nombre, estado: c.estado, total: c.totales.total, restante: c.totales.restante } : null;
+  }
+  return r;
+}
+
+export function buscarReserva(id, ahora = Date.now()) {
+  return armar(fila(id), leerConfig(), ahora);
+}
+
+export function reservasDelDia(fecha, ahora = Date.now()) {
+  const cfg = leerConfig();
+  return base().prepare(
+    'SELECT * FROM reservas_cancha WHERE fecha = ? ORDER BY inicio, cancha, id'
+  ).all(fecha).map((f) => armar(f, cfg, ahora));
+}
+
+/** La reserva ligada a una cuenta, si la hay (para la franja dentro de Mesas). */
+export function reservaDeCuenta(cuentaId, ahora = Date.now()) {
+  const f = base().prepare(
+    'SELECT * FROM reservas_cancha WHERE cuenta_id = ? ORDER BY id DESC LIMIT 1'
+  ).get(cuentaId);
+  return f ? armar(f, leerConfig(), ahora) : null;
+}
+
+/** Qué cuentas abiertas son de cancha, y cómo van: para las tarjetas de Mesas. */
+export function marcasDeCuentas(ahora = Date.now()) {
+  const cfg = leerConfig();
+  const filas = base().prepare(`
+    SELECT r.* FROM reservas_cancha r JOIN cuentas c ON c.id = r.cuenta_id
+     WHERE c.estado = 'abierta' AND r.estado IN ('jugando','terminada')
+  `).all();
+  const marcas = {};
+  for (const f of filas) {
+    const r = armar(f, cfg, ahora);
+    marcas[f.cuenta_id] = {
+      reservaId: r.id, cancha: r.cancha, nombreCancha: cfg.canchas[r.cancha - 1]?.nombre ?? `Cancha ${r.cancha}`,
+      estado: r.estado, reloj: r.reloj ?? null, palasFuera: r.palasFuera, pelotasFuera: r.pelotasFuera,
+    };
+  }
+  return marcas;
+}
+
+/* ── Validaciones ──────────────────────────────────────────────────────── */
+
+function exigirCancha(cfg, cancha) {
+  const c = cfg.canchas[cancha - 1];
+  if (!c) throw alto('Esa cancha no existe.');
+  if (!c.activa) throw alto(`${c.nombre} está fuera de servicio. Se activa en Configurar.`);
+  return c;
+}
+
+function exigirReserva(id, estados) {
+  const f = fila(id);
+  if (!f) throw alto('Esa reserva ya no existe.');
+  if (estados && !estados.includes(f.estado)) {
+    const dice = {
+      reservada: 'todavía no empieza', jugando: 'está jugando', terminada: 'ya terminó',
+      cobrada: 'ya se cobró', no_llego: 'se marcó como que no llegó', cancelada: 'está cancelada',
+    };
+    throw alto(`Esa reserva ${dice[f.estado] ?? f.estado}.`);
+  }
+  return f;
+}
+
+function exigirLibre({ id = null, fecha, cancha, inicio, fin }, ahora) {
+  const otras = base().prepare(
+    "SELECT * FROM reservas_cancha WHERE fecha = ? AND cancha = ? AND estado IN ('reservada','jugando')"
+  ).all(fecha, cancha).map((f) => ({ ...f, id: f.id }));
+  const ahoraMin = fecha === hoy(ahora) ? minutoDelDia(ahora) : null;
+  const choque = choqueCon({ id, cancha, inicio, fin: fin ?? inicio + 60 }, otras, ahoraMin);
+  if (choque) {
+    const hasta = choque.fin == null ? 'tiempo libre' : textoHora(choque.fin);
+    throw alto(`Esa hora choca con ${choque.nombre} (${textoHora(choque.inicio)}–${hasta}). Prueba otra cancha u otra hora.`);
+  }
+}
+
+/* ── Reservar ──────────────────────────────────────────────────────────── */
+
+export function crearReserva({ fecha, cancha, inicio, fin = null, nombre, telefono = '', semanal = false, usuario, ahora = Date.now() }) {
+  const cfg = leerConfig();
+  const limpio = String(nombre ?? '').trim().replace(/\s+/g, ' ');
+  if (!limpio) throw alto('Escribe a nombre de quién es la reserva.');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(fecha))) throw alto('La fecha no es válida.');
+  cancha = Math.trunc(Number(cancha));
+  inicio = Math.trunc(Number(inicio));
+  fin = fin == null ? null : Math.trunc(Number(fin));
+  exigirCancha(cfg, cancha);
+  if (!Number.isFinite(inicio) || inicio < cfg.abre || inicio >= cfg.cierra) {
+    throw alto(`Las canchas abren de ${textoHora(cfg.abre)} a ${textoHora(cfg.cierra)}.`);
+  }
+  if (fin != null && (fin <= inicio || fin > cfg.cierra)) {
+    throw alto(`La hora de salida tiene que ser después de la de entrada y antes de las ${textoHora(cfg.cierra)}.`);
+  }
+
+  return enTransaccion(() => {
+    exigirLibre({ fecha, cancha, inicio, fin }, ahora);
+    const r = base().prepare(`
+      INSERT INTO reservas_cancha (fecha, cancha, inicio, fin, nombre, telefono, telefono_clave, semanal, creada_por, creada_nom)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(fecha, cancha, inicio, fin, limpio, String(telefono ?? '').trim(), soloDigitos(telefono),
+      semanal ? 1 : 0, usuario?.id ?? null, usuario?.nombre ?? null);
+    const id = Number(r.lastInsertRowid);
+    anotarEvento({ tipo: 'cancha.reservar', referencia: `reserva:${id}`, usuario,
+      detalle: { fecha, cancha, inicio, fin, nombre: limpio } });
+    return buscarReserva(id, ahora);
+  });
+}
+
+/* ── Empezar a jugar ───────────────────────────────────────────────────── */
+
+function nombreDeCuentaDe(cfg, cancha, nombre) {
+  return `${cfg.canchas[cancha - 1]?.nombre ?? `Cancha ${cancha}`} · ${nombre}`;
+}
+
+function prestarEnFila(f, { palas = 0, rentadas = 0, pelotas = 0 }, cfg, usuario) {
+  palas = Math.max(0, Math.trunc(Number(palas) || 0));
+  rentadas = Math.max(0, Math.trunc(Number(rentadas) || 0));
+  pelotas = Math.max(0, Math.trunc(Number(pelotas) || 0));
+  if (rentadas && !cfg.rentaPalas) throw alto('La renta de palas está apagada. Se enciende en Configurar.');
+
+  // No prestar palas que no hay: si el bar tiene 12 y 10 están fuera, sólo
+  // quedan 2. Mejor saberlo en la tablet que en la cancha.
+  const fuera = base().prepare(`
+    SELECT COALESCE(SUM(palas_prestadas + palas_rentadas - palas_devueltas), 0) AS n
+      FROM reservas_cancha WHERE estado IN ('jugando','terminada')
+  `).get().n;
+  const disponibles = cfg.palas - cfg.palasDanadas - fuera;
+  if (palas + rentadas > disponibles) {
+    throw alto(`Sólo quedan ${Math.max(0, disponibles)} palas en el bar.`);
+  }
+
+  base().prepare(`
+    UPDATE reservas_cancha
+       SET palas_prestadas = palas_prestadas + ?, palas_rentadas = palas_rentadas + ?,
+           pelotas_prestadas = pelotas_prestadas + ?, version = version + 1
+     WHERE id = ?
+  `).run(palas, rentadas, pelotas, f.id);
+
+  if (rentadas && f.cuenta_id) {
+    // La renta de palas va en su propio renglón, a precio fijo: no cambia con el reloj.
+    const ya = base().prepare(
+      'SELECT id FROM lineas WHERE cuenta_id = ? AND familia = ? AND pagado = 0'
+    ).get(f.cuenta_id, FAMILIA_RENTA);
+    if (ya) {
+      base().prepare('UPDATE lineas SET cant = cant + ?, comandada_cant = comandada_cant + ? WHERE id = ?').run(rentadas, rentadas, ya.id);
+    } else {
+      base().prepare(`
+        INSERT INTO lineas (cuenta_id, producto_id, nombre, icono, familia, detalle, precio, cant, comandada_cant, anotada_por, anotada_nom)
+        VALUES (?, NULL, 'Renta de pala', '🏓', ?, '', ?, ?, ?, ?, ?)
+      `).run(f.cuenta_id, FAMILIA_RENTA, cfg.precioPala, rentadas, rentadas, usuario?.id ?? null, usuario?.nombre ?? null);
+    }
+    tocar(f.cuenta_id);
+  }
+  if (palas || rentadas || pelotas) {
+    anotarEvento({ tipo: 'cancha.prestar', referencia: `reserva:${f.id}`, usuario, detalle: { palas, rentadas, pelotas } });
+  }
+}
+
+export function empezar({ id, palas = 0, rentadas = 0, pelotas = 0, usuario, ahora = Date.now() }) {
+  const cfg = leerConfig();
+  return enTransaccion(() => {
+    const f = exigirReserva(id, ['reservada']);
+    exigirCancha(cfg, f.cancha);
+    const ocupada = base().prepare(
+      "SELECT nombre FROM reservas_cancha WHERE cancha = ? AND estado = 'jugando' AND id <> ?"
+    ).get(f.cancha, id);
+    if (ocupada) throw alto(`${cfg.canchas[f.cancha - 1].nombre} está ocupada por ${ocupada.nombre}. Pásalos a otra cancha primero.`);
+
+    const { cuenta } = abrirCuenta({ nombre: nombreDeCuentaDe(cfg, f.cancha, f.nombre), usuario });
+    // El renglón de la cancha nunca va a la comanda de barra: nace «ya mandado».
+    const l = base().prepare(`
+      INSERT INTO lineas (cuenta_id, producto_id, nombre, icono, familia, detalle, precio, cant, comandada_cant, anotada_por, anotada_nom)
+      VALUES (?, NULL, ?, '🏓', ?, '', 0, 1, 1, ?, ?)
+    `).run(cuenta.id, nombreDeCuentaDe(cfg, f.cancha, 'renta'), FAMILIA_CANCHA, usuario?.id ?? null, usuario?.nombre ?? null);
+
+    base().prepare(`
+      UPDATE reservas_cancha
+         SET estado = 'jugando', empezo_ms = ?, cuenta_id = ?, linea_id = ?,
+             config_usada = ?, version = version + 1
+       WHERE id = ?
+    `).run(ahora, cuenta.id, Number(l.lastInsertRowid), JSON.stringify(cfg), id);
+
+    prestarEnFila(fila(id), { palas, rentadas, pelotas }, cfg, usuario);
+    anotarEvento({ tipo: 'cancha.empezar', referencia: `reserva:${id}`, usuario, detalle: { cuentaId: cuenta.id } });
+    sincronizar(id, ahora);
+    return buscarReserva(id, ahora);
+  });
+}
+
+/** «Jugar ahora»: sin reserva previa, desde ya, con hora de fin o en tiempo libre. */
+export function jugarAhora({ cancha, nombre, telefono = '', duracion = null, palas = 0, rentadas = 0, pelotas = 0, usuario, ahora = Date.now() }) {
+  const cfg = leerConfig();
+  const inicio = Math.max(cfg.abre, minutoDelDia(ahora));
+  const fin = duracion == null ? null : Math.min(cfg.cierra, inicio + Math.trunc(Number(duracion)));
+  return enTransaccion(() => {
+    const r = crearReserva({ fecha: hoy(ahora), cancha, inicio, fin, nombre, telefono, usuario, ahora });
+    return empezar({ id: r.id, palas, rentadas, pelotas, usuario, ahora });
+  });
+}
+
+/* ── Mientras juegan ───────────────────────────────────────────────────── */
+
+export function prestar({ id, palas = 0, rentadas = 0, pelotas = 0, usuario, ahora = Date.now() }) {
+  const cfg = leerConfig();
+  return enTransaccion(() => {
+    const f = exigirReserva(id, ['jugando', 'terminada']);
+    prestarEnFila(f, { palas, rentadas, pelotas }, cfg, usuario);
+    return buscarReserva(id, ahora);
+  });
+}
+
+export function devolver({ id, palas = 0, pelotas = 0, usuario, ahora = Date.now() }) {
+  return enTransaccion(() => {
+    const f = exigirReserva(id);
+    const r = armar(f, leerConfig(), ahora);
+    palas = Math.min(r.palasFuera, Math.max(0, Math.trunc(Number(palas) || 0)));
+    pelotas = Math.min(r.pelotasFuera, Math.max(0, Math.trunc(Number(pelotas) || 0)));
+    base().prepare(`
+      UPDATE reservas_cancha
+         SET palas_devueltas = palas_devueltas + ?, pelotas_devueltas = pelotas_devueltas + ?, version = version + 1
+       WHERE id = ?
+    `).run(palas, pelotas, id);
+    anotarEvento({ tipo: 'cancha.devolver', referencia: `reserva:${id}`, usuario, detalle: { palas, pelotas } });
+    return buscarReserva(id, ahora);
+  });
+}
+
+export function alargar({ id, minutos = 30, usuario, ahora = Date.now() }) {
+  const cfg = leerConfig();
+  return enTransaccion(() => {
+    const f = exigirReserva(id, ['reservada', 'jugando']);
+    if (f.fin == null) throw alto('Juegan en tiempo libre: el reloj ya cuenta todo lo que jueguen.');
+    const nuevoFin = f.fin + Math.trunc(Number(minutos) || 30);
+    if (nuevoFin > cfg.cierra) throw alto(`Las canchas cierran a las ${textoHora(cfg.cierra)}.`);
+    exigirLibre({ id, fecha: f.fecha, cancha: f.cancha, inicio: f.fin, fin: nuevoFin }, ahora);
+    base().prepare('UPDATE reservas_cancha SET fin = ?, version = version + 1 WHERE id = ?').run(nuevoFin, id);
+    anotarEvento({ tipo: 'cancha.alargar', referencia: `reserva:${id}`, usuario, detalle: { fin: nuevoFin } });
+    sincronizar(id, ahora);
+    return buscarReserva(id, ahora);
+  });
+}
+
+/**
+ * Pasar a otra cancha. Si están jugando, el reloj NO se reinicia: se anota
+ * el tramo jugado en la cancha vieja y siguen en la misma cuenta.
+ */
+export function mover({ id, cancha, usuario, ahora = Date.now() }) {
+  const cfg = leerConfig();
+  cancha = Math.trunc(Number(cancha));
+  return enTransaccion(() => {
+    const f = exigirReserva(id, ['reservada', 'jugando']);
+    if (cancha === f.cancha) throw alto('Ya están en esa cancha.');
+    exigirCancha(cfg, cancha);
+
+    if (f.estado === 'jugando') {
+      const ocupada = base().prepare(
+        "SELECT nombre FROM reservas_cancha WHERE cancha = ? AND estado = 'jugando'"
+      ).get(cancha);
+      if (ocupada) throw alto(`${cfg.canchas[cancha - 1].nombre} está ocupada por ${ocupada.nombre}.`);
+      const desde = Math.max(minutoDelDia(ahora), f.inicio);
+      exigirLibre({ id, fecha: f.fecha, cancha, inicio: desde, fin: Math.max(f.fin ?? 0, desde + 30) }, ahora);
+      const ultimo = base().prepare('SELECT MAX(hasta_ms) AS m FROM tramos_cancha WHERE reserva_id = ?').get(id).m;
+      base().prepare('INSERT INTO tramos_cancha (reserva_id, cancha, desde_ms, hasta_ms) VALUES (?, ?, ?, ?)')
+        .run(id, f.cancha, ultimo ?? f.empezo_ms, ahora);
+    } else {
+      exigirLibre({ id, fecha: f.fecha, cancha, inicio: f.inicio, fin: f.fin }, ahora);
+    }
+
+    base().prepare('UPDATE reservas_cancha SET cancha = ?, version = version + 1 WHERE id = ?').run(cancha, id);
+
+    if (f.cuenta_id) {
+      // La cuenta cambia de nombre con la cancha, para que en Mesas se lea dónde están.
+      const nombre = nombreDeCuentaDe(cfg, cancha, f.nombre);
+      try {
+        base().prepare("UPDATE cuentas SET nombre = ?, nombre_clave = ? WHERE id = ? AND estado = 'abierta'")
+          .run(nombre, claveDeCuenta(nombre), f.cuenta_id);
+      } catch { /* ya hay otra cuenta con ese nombre: se queda el nombre viejo */ }
+    }
+    anotarEvento({ tipo: 'cancha.mover', referencia: `reserva:${id}`, usuario, detalle: { de: f.cancha, a: cancha } });
+    sincronizar(id, ahora);
+    return buscarReserva(id, ahora);
+  });
+}
+
+export function ponerPromo({ id, nombre = null, pct = null, motivo = '', usuario, ahora = Date.now() }) {
+  return enTransaccion(() => {
+    exigirReserva(id, ['reservada', 'jugando', 'terminada']);
+    if (pct == null) {
+      base().prepare('UPDATE reservas_cancha SET promo_nombre = NULL, promo_pct = NULL, promo_motivo = NULL, version = version + 1 WHERE id = ?').run(id);
+      anotarEvento({ tipo: 'cancha.promo.quitar', referencia: `reserva:${id}`, usuario });
+    } else {
+      const p = Math.trunc(Number(pct));
+      if (!(p >= 1 && p <= 100)) throw alto('El porcentaje va de 1 a 100.');
+      const m = String(motivo ?? '').trim();
+      if (!m) throw alto('Falta el motivo: sin motivo no se aplica una cortesía.');
+      base().prepare('UPDATE reservas_cancha SET promo_nombre = ?, promo_pct = ?, promo_motivo = ?, version = version + 1 WHERE id = ?')
+        .run(String(nombre ?? 'Promoción').trim().slice(0, 40), p, m, id);
+      anotarEvento({ tipo: 'cancha.promo', referencia: `reserva:${id}`, usuario, detalle: { nombre, pct: p, motivo: m } });
+    }
+    sincronizar(id, ahora);
+    return buscarReserva(id, ahora);
+  });
+}
+
+export function terminar({ id, usuario, ahora = Date.now() }) {
+  const cfg = leerConfig();
+  return enTransaccion(() => {
+    const f = exigirReserva(id, ['jugando']);
+    // Se congelan los minutos: el cobro ya no cambia aunque se cobre al rato.
+    const jugados = minutosJugados({ ...f, termino_ms: ahora }, cfg, ahora);
+    const ultimo = base().prepare('SELECT MAX(hasta_ms) AS m FROM tramos_cancha WHERE reserva_id = ?').get(id).m;
+    if (ultimo != null) {
+      base().prepare('INSERT INTO tramos_cancha (reserva_id, cancha, desde_ms, hasta_ms) VALUES (?, ?, ?, ?)')
+        .run(id, f.cancha, ultimo, ahora);
+    }
+    base().prepare(`
+      UPDATE reservas_cancha SET estado = 'terminada', termino_ms = ?, minutos_jugados = ?, version = version + 1
+       WHERE id = ?
+    `).run(ahora, jugados, id);
+    anotarEvento({ tipo: 'cancha.terminar', referencia: `reserva:${id}`, usuario, detalle: { jugados } });
+    sincronizar(id, ahora);
+    return buscarReserva(id, ahora);
+  });
+}
+
+export function noLlego({ id, usuario, ahora = Date.now() }) {
+  exigirReserva(id, ['reservada']);
+  base().prepare("UPDATE reservas_cancha SET estado = 'no_llego', version = version + 1 WHERE id = ?").run(id);
+  anotarEvento({ tipo: 'cancha.no_llego', referencia: `reserva:${id}`, usuario });
+  return buscarReserva(id, ahora);
+}
+
+export function cancelar({ id, motivo = '', usuario, ahora = Date.now() }) {
+  exigirReserva(id, ['reservada']);
+  const m = String(motivo ?? '').trim();
+  if (!m) throw alto('Escribe por qué se cancela.');
+  base().prepare("UPDATE reservas_cancha SET estado = 'cancelada', motivo = ?, version = version + 1 WHERE id = ?").run(m, id);
+  anotarEvento({ tipo: 'cancha.cancelar', referencia: `reserva:${id}`, usuario, detalle: { motivo: m } });
+  return buscarReserva(id, ahora);
+}
+
+/* ── El renglón de la cuenta ───────────────────────────────────────────── */
+
+/**
+ * Pone el precio del renglón 🏓 al día. Devuelve true si cambió.
+ * Una cortesía del 100% se marca como cortesía del renglón (se ve en el
+ * ticket y en el corte con su motivo); un porcentaje baja el precio y lo
+ * explica en el detalle.
+ */
+export function sincronizar(id, ahora = Date.now()) {
+  const f = fila(id);
+  if (!f || !f.linea_id) return false;
+  const l = base().prepare('SELECT * FROM lineas WHERE id = ?').get(f.linea_id);
+  if (!l || l.pagado) return false;
+
+  const cfg = leerConfig();
+  const k = cobroDe(f, cfg, ahora);
+  if (!k) return false;
+
+
+  const cortesia = f.promo_pct === 100;
+  const precio = cortesia ? k.bruto : k.total;
+  const nombre = `${cfg.canchas[f.cancha - 1]?.nombre ?? `Cancha ${f.cancha}`} · ${textoTiempoCobrado(k)}`;
+  const partes = [`Se cobra ${k.porQue}`, textoDesglose(k, formatear)];
+  if (f.promo_pct && !cortesia) partes.push(`${f.promo_nombre} −${f.promo_pct}% (${f.promo_motivo})`);
+  if (f.estado === 'jugando') partes.push('el reloj sigue corriendo');
+  const detalle = partes.join(' · ');
+  const motivo = cortesia ? `${f.promo_nombre}: ${f.promo_motivo}` : null;
+
+  if (l.precio === precio && l.nombre === nombre && l.detalle === detalle
+      && l.cortesia === (cortesia ? 1 : 0) && (l.cortesia_motivo ?? null) === motivo) {
+    return false;
+  }
+  base().prepare(`
+    UPDATE lineas SET precio = ?, nombre = ?, detalle = ?, cortesia = ?, cortesia_motivo = ? WHERE id = ?
+  `).run(precio, nombre, detalle, cortesia ? 1 : 0, motivo, l.id);
+  tocar(f.cuenta_id);
+  return true;
+}
+
+/**
+ * Lo que corre cada minuto en el servidor: pone al día el precio de las
+ * canchas en juego y dice qué avisos nuevos hay que dar. Devuelve las
+ * cuentas que cambiaron (para avisar a las tablets) y los avisos.
+ */
+export function revisarRelojes(ahora = Date.now()) {
+  const cfg = leerConfig();
+  const cambiaron = [];
+  const avisos = [];
+  const jugando = base().prepare("SELECT * FROM reservas_cancha WHERE estado = 'jugando'").all();
+  for (const f of jugando) {
+    if (sincronizar(f.id, ahora)) cambiaron.push(f.cuenta_id);
+    const jug = minutosJugados(f, cfg, ahora);
+    const marca = ultimoAviso(cfg, jug);
+    if (marca == null) continue;
+    let dados = [];
+    try { dados = JSON.parse(f.avisos_dados); } catch { dados = []; }
+    if (dados.includes(marca)) continue;
+    dados.push(marca);
+    base().prepare('UPDATE reservas_cancha SET avisos_dados = ? WHERE id = ?').run(JSON.stringify(dados), f.id);
+    avisos.push({ reservaId: f.id, cancha: f.cancha, nombre: f.nombre, minutos: marca });
+  }
+  return { cambiaron, avisos };
+}
+
+/* ── Cobro ─────────────────────────────────────────────────────────────── */
+
+/**
+ * Antes de cobrar una cuenta de cancha: que ya hayan terminado de jugar
+ * (si no, el reloj seguiría cobrando después de cerrar el ticket) y que el
+ * renglón tenga el precio final.
+ */
+export function antesDeCobrar(cuentaId, ahora = Date.now()) {
+  const jugando = base().prepare(
+    "SELECT nombre FROM reservas_cancha WHERE cuenta_id = ? AND estado = 'jugando'"
+  ).get(cuentaId);
+  if (jugando) {
+    throw alto('Siguen jugando: primero toca «Terminaron de jugar» para que el reloj se detenga.');
+  }
+  const ids = base().prepare(
+    "SELECT id FROM reservas_cancha WHERE cuenta_id = ? AND estado = 'terminada'"
+  ).all(cuentaId);
+  for (const { id } of ids) sincronizar(id, ahora);
+}
+
+/** Cuando la cuenta quedó cobrada, sus reservas también. */
+export function despuesDeCobrar(cuentaId) {
+  const c = base().prepare('SELECT estado FROM cuentas WHERE id = ?').get(cuentaId);
+  if (c?.estado !== 'cobrada') return;
+  base().prepare(
+    "UPDATE reservas_cancha SET estado = 'cobrada', version = version + 1 WHERE cuenta_id = ? AND estado = 'terminada'"
+  ).run(cuentaId);
+}
+
+/* ── Clientes frecuentes ───────────────────────────────────────────────── */
+
+/** Al escribir el teléfono: quién es, cuántas veces ha venido y si suele faltar. */
+export function clientePorTelefono(telefono) {
+  const clave = soloDigitos(telefono);
+  if (clave.length < 7) return null;
+  const filas = base().prepare(
+    'SELECT nombre, fecha, estado FROM reservas_cancha WHERE telefono_clave = ? ORDER BY fecha DESC, id DESC'
+  ).all(clave);
+  if (!filas.length) return null;
+  return {
+    nombre: filas[0].nombre,
+    veces: filas.filter((f) => ['jugando', 'terminada', 'cobrada'].includes(f.estado)).length,
+    noLlego: filas.filter((f) => f.estado === 'no_llego').length,
+    ultima: filas[0].fecha,
+  };
+}
+
+/* ── La semana ─────────────────────────────────────────────────────────── */
+
+/** Minutos ocupados por cancha y por día, de lunes a domingo, para la vista semanal. */
+export function semana(lunes, ahora = Date.now()) {
+  const cfg = leerConfig();
+  const [a, m, d] = String(lunes).split('-').map(Number);
+  const dias = [];
+  for (let k = 0; k < 7; k++) {
+    const fecha = new Date(a, m - 1, d + k).toLocaleDateString('sv-SE');
+    const filas = base().prepare(
+      "SELECT * FROM reservas_cancha WHERE fecha = ? AND estado IN ('reservada','jugando','terminada','cobrada')"
+    ).all(fecha);
+    const porCancha = cfg.canchas.map((_, i) => {
+      const deEsta = filas.filter((f) => f.cancha === i + 1);
+      const horas = Array(Math.ceil((cfg.cierra - cfg.abre) / 60)).fill(false);
+      let minutos = 0;
+      for (const f of deEsta) {
+        const fin = f.fin ?? (f.inicio + Math.max(60, minutosJugados(f, cfg, ahora)));
+        minutos += fin - f.inicio;
+        for (let t = f.inicio; t < fin; t += 60) {
+          const idx = Math.floor((t - cfg.abre) / 60);
+          if (idx >= 0 && idx < horas.length) horas[idx] = true;
+        }
+      }
+      return { minutos, reservas: deEsta.length, horas };
+    });
+    dias.push({ fecha, porCancha });
+  }
+  return { abre: cfg.abre, cierra: cfg.cierra, dias };
+}
+
+/* ── El corte ──────────────────────────────────────────────────────────── */
+
+/** Lo de canchas que va en el corte de un día. */
+export function resumenCanchas(fecha, ahora = Date.now()) {
+  const lista = reservasDelDia(fecha, ahora);
+  const usadas = lista.filter((r) => ['jugando', 'terminada', 'cobrada'].includes(r.estado));
+  return {
+    usos: usadas.length,
+    minutos: usadas.reduce((s, r) => s + r.jugados, 0),
+    cobrado: usadas.filter((r) => r.estado === 'cobrada').reduce((s, r) => s + (r.cobro?.total ?? 0), 0),
+    porCobrar: usadas.filter((r) => r.estado !== 'cobrada').reduce((s, r) => s + (r.cobro?.total ?? 0), 0),
+    cortesias: usadas.filter((r) => r.promo).map((r) => ({
+      nombre: r.nombre, promo: r.promo.nombre, pct: r.promo.pct, motivo: r.promo.motivo, descuento: r.cobro?.descuento ?? 0,
+    })),
+    noLlegaron: lista.filter((r) => r.estado === 'no_llego').map((r) => r.nombre),
+    palasFuera: base().prepare(`
+      SELECT id, nombre, cancha, palas_prestadas + palas_rentadas - palas_devueltas AS palas,
+             pelotas_prestadas - pelotas_devueltas AS pelotas
+        FROM reservas_cancha
+       WHERE palas_prestadas + palas_rentadas > palas_devueltas OR pelotas_prestadas > pelotas_devueltas
+    `).all(),
+  };
+}
+
+/** El texto para pegar en WhatsApp. */
+export function mensajeConfirmacion(id) {
+  const f = fila(id);
+  if (!f) throw alto('Esa reserva ya no existe.');
+  const cfg = leerConfig();
+  return textoConfirmacion({
+    negocio: leerAjuste('negocio.nombre', 'ONCE Social Lounge'),
+    cancha: cfg.canchas[f.cancha - 1]?.nombre ?? `Cancha ${f.cancha}`,
+    fecha: f.fecha, inicio: f.inicio, fin: f.fin, nombre: f.nombre,
+  });
+}
+
+export { hoy as hoyCanchas, minutoDelDia };

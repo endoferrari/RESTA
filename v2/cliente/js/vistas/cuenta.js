@@ -17,6 +17,7 @@ import { api } from '../api.js';
 import { estado, puede, producto } from '../estado.js';
 import { $, esc, avisar, ventana, confirmar, pedirTexto } from '../ui.js';
 import { laComandaImprime } from './impresora.js';
+import { pintarFranjaDeCuenta } from './canchas.js';
 import { formatear } from '/nucleo/dinero.js';
 import { preguntaAplica, resumirEleccion } from '/nucleo/opciones.js';
 
@@ -88,6 +89,7 @@ export function pintarCuenta() {
   pintarProductos();
   pintarTicket();
   pintarBotones();
+  pintarFranjaDeCuenta(c);
 }
 
 function pintarFamilias() {
@@ -228,7 +230,8 @@ function pintarProductos() {
  * Un renglón ya cobrado no lleva botones: ni se le suma ni se le quita.
  */
 function pasosDeLinea(l) {
-  if (l.pagado) return `<span class="linea-cant">${l.cant}</span>`;
+  // La renta de la cancha la lleva el reloj: no se suma ni se quita a mano.
+  if (l.pagado || l.familia?.startsWith('canchas')) return `<span class="linea-cant">${l.cant}</span>`;
 
   return `
     <span class="pasos">
@@ -532,6 +535,9 @@ async function alTocarLinea(e) {
   }
 
   if (linea.pagado) return avisar('Ese renglón ya se cobró.', true);
+  if (linea.familia === 'canchas') {
+    return avisar('La renta de la cancha la lleva el reloj. Cortesías y cambios, desde 🏓 Canchas.', true);
+  }
   if (!loPuedeQuitar(linea)) return;
 
   const cuantas = linea.cant === 1

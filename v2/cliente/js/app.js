@@ -35,10 +35,17 @@ import {
   ponerAvanceDeActualizacion,
 } from './vistas/configuracion.js';
 import { iniciarAlmacen, cargarAlmacen, pintarAlmacen } from './vistas/almacen.js';
+import {
+  iniciarCanchas, cargarEstadoCanchas, cargarCanchas, pintarCanchas, alEntrarACanchas,
+  alAvisoDelReloj, marcarArranque, revisarAntesDeCobrar, canchasActivas,
+} from './vistas/canchas.js';
 
 /* ── Cambiar de pantalla ────────────────────────────────────────────────── */
 
-const PANTALLAS = ['pin', 'mesas', 'cuenta', 'cobro', 'carta', 'impresora', 'corte', 'config', 'almacen'];
+const PANTALLAS = ['pin', 'mesas', 'cuenta', 'cobro', 'carta', 'impresora', 'corte', 'config', 'almacen', 'canchas'];
+
+// A dónde regresa el botón de arranque cuando se le toca estando en Canchas.
+let antesDeCanchas = 'mesas';
 
 function ir(vista) {
   estado.vista = vista;
@@ -79,6 +86,8 @@ function ir(vista) {
   if (vista === 'corte') pintarCorte();
   if (vista === 'config') pintarConfiguracion();
   if (vista === 'almacen') pintarAlmacen();
+  if (vista === 'canchas') pintarCanchas();
+  marcarArranque(vista === 'canchas');
 }
 
 async function irACuenta(cuenta) {
@@ -149,7 +158,7 @@ async function entrar(r) {
   ponerUsuario(r);
   await Promise.all([
     cargarCarta(), cargarMesas(), cargarImpresora(), cargarCorte(),
-    cargarEstadoAlmacen(),
+    cargarEstadoAlmacen(), cargarEstadoCanchas(),
   ]);
 
   // Si la caja no está abierta, no tiene sentido enseñar las mesas: lo
@@ -209,6 +218,16 @@ conectar({
 
     // Se abrió o se cerró una mesa.
     if (mensaje.tipo === 'cuentas.cambio') cargarMesas();
+
+    // Algo cambió en las canchas (reservaron, empezaron, cambiaron precios).
+    // Se recargan aunque no se esté mirando: los foquitos del botón de
+    // arranque tienen que decir la verdad desde cualquier pantalla.
+    if (mensaje.tipo === 'canchas.cambio') {
+      if ('activo' in mensaje || mensaje.config) cargarEstadoCanchas();
+      else cargarCanchas();
+    }
+    // El reloj de una cancha cumplió la hora o la media: sale en todas.
+    if (mensaje.tipo === 'canchas.aviso' && canchasActivas()) alAvisoDelReloj(mensaje);
 
     // Cambió una cuenta: si es la que tengo abierta, la refresco; si no,
     // basta con actualizar la lista de mesas.
@@ -329,6 +348,30 @@ iniciarConfiguracion(volverAMesas, async () => {
   ir('almacen');
 });
 iniciarAlmacen(volverAMesas);
+iniciarCanchas(irACuenta);
+
+/* ── El botón de arranque ──────────────────────────────────────────────── */
+/* Rosendo lo pidió así: un toque te lleva a Canchas, otro toque te regresa
+   a donde estabas (la mesa que estabas anotando, o Mesas). */
+function irACanchas() {
+  if (estado.vista !== 'canchas') antesDeCanchas = estado.vista;
+  ir('canchas');
+  alEntrarACanchas();
+}
+
+$('arranque-canchas').addEventListener('click', () => {
+  if (estado.vista === 'canchas') {
+    const volver = ['cuenta', 'cobro'].includes(antesDeCanchas) && !estado.cuenta ? 'mesas' : antesDeCanchas;
+    if (volver === 'mesas' || !PANTALLAS.includes(volver)) volverAMesas();
+    else if (volver === 'cuenta') { ir('cuenta'); refrescarCuenta(); }
+    else ir(volver);
+  } else {
+    irACanchas();
+  }
+});
+$('palas-fuera').addEventListener('click', irACanchas);
+globalThis.addEventListener('resta:ir-canchas', irACanchas);
+globalThis.addEventListener('resta:cuenta-refrescar', () => { refrescarCuenta(); });
 
 // Alguien encendió o apagó el inventario desde Configuración: la barra
 // lateral se rehace en el acto.
@@ -349,7 +392,9 @@ $('boton-ir-corte').addEventListener('click', async () => {
   ir('corte');
 });
 
-$('boton-ir-cobrar').addEventListener('click', () => {
+$('boton-ir-cobrar').addEventListener('click', async () => {
+  // Cuenta de cancha: que ya hayan terminado, y que no se vayan con las palas.
+  if (!(await revisarAntesDeCobrar(estado.cuenta))) return;
   empezarCobro();
   ir('cobro');
 });
