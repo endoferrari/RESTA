@@ -28,6 +28,7 @@ const R = {
   leido: null,       // lo que entendió RESTA del último chat pegado
   creando: false,
   borrador: null,
+  error: null,       // si la caja no contestó, qué decirle a la persona
   cargando: false,
 };
 
@@ -67,7 +68,14 @@ async function cargar(id = R.reta?.id ?? null, { cerrar = false } = {}) {
     R.reta = quiero ? (await api.obtener(`/api/retas/${quiero}`)).reta : null;
     recibido = Date.now();
     if (R.reta && !id) R.paso = pasoSugerido(R.reta);
-  } catch (e) { avisar(e.message, true); }
+    R.error = null;
+  } catch (e) {
+    // Sin esto la pantalla se quedaba para siempre en «Cargando…» sin decir
+    // nada. Pasó el 29-nov-2026: RESTA seguía corriendo con la versión de
+    // antes de las retas, y el servidor sí lo decía, pero nadie lo veía.
+    R.error = e.message;
+    if (R.lista === null) R.lista = [];
+  }
   repintar();
 }
 
@@ -94,6 +102,11 @@ export function htmlRetas() {
 }
 
 function htmlInterior() {
+  if (R.error) {
+    return `<div class="vacio"><div class="vacio-icono">⚠️</div><div class="vacio-titulo">No pude traer las retas</div>
+      <div class="vacio-nota">${esc(R.error)}</div>
+      <button class="btn btn-ambar" data-r="reintentar" style="margin-top:12px">Volver a intentar</button></div>`;
+  }
   if (R.lista === null) return '<p class="vacio">Cargando las retas…</p>';
   if (R.creando) return htmlNueva();
   if (R.reta) return htmlReta(R.reta);
@@ -351,6 +364,7 @@ async function alTocar(e) {
   const que = b.dataset.r, id = Number(b.dataset.id);
   const r = R.reta;
 
+  if (que === 'reintentar') { R.error = null; R.lista = null; repintar(); return cargar(); }
   if (que === 'nueva') { R.creando = true; R.borrador = null; return repintar(); }
   if (que === 'cancelar-nueva') { R.creando = false; return repintar(); }
   if (que === 'set') { const v = b.dataset.v; R.borrador[b.dataset.campo] = isNaN(Number(v)) ? v : Number(v); return repintar(); }

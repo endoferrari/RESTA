@@ -21,11 +21,22 @@ let recibido = 0;
 async function preguntar() {
   try {
     const r = await fetch('/api/tablero', { signal: AbortSignal.timeout(6000) });
-    datos = await r.json();
+    const d = await r.json();
+    if (!r.ok || !d.ok) {
+      // La caja SÍ contestó, pero no sabe de esta pantalla: casi siempre es
+      // que RESTA sigue corriendo con una versión anterior. Se dice tal cual,
+      // en vez de «sin conexión», que manda a revisar el WiFi.
+      $('tb-sin-red').textContent = d.error || 'La caja no pudo contestar.';
+      $('tb-sin-red').hidden = false;
+      if (!datos) $('tb-cuerpo').innerHTML = `<p class="tb-espera">${esc(d.error || 'La caja no pudo contestar.')}</p>`;
+      return;
+    }
+    datos = d;
     recibido = Date.now();
     $('tb-sin-red').hidden = true;
     pintar();
   } catch {
+    $('tb-sin-red').textContent = 'Sin conexión con la caja · reintentando…';
     $('tb-sin-red').hidden = false;
   }
 }
