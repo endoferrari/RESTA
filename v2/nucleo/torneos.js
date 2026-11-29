@@ -57,7 +57,10 @@ export function repartoDeCopas(n) {
   if (n < 4) return { oro: n, plata: 0, bronce: 0 };
   const oro = n >= 12 ? 8 : 4;
   const plata = Math.min(8, n - oro);
-  if (plata < 4) return { oro, plata: 0, bronce: 0 };
+  // Una Plata de 2 o 3 también se juega (final, o semifinal con pase directo):
+  // antes, con 6 o 7 parejas, 2 o 3 se quedaban sin jugar el domingo.
+  if (plata < 2) return { oro, plata: 0, bronce: 0 };
+  if (plata < 4) return { oro, plata, bronce: 0 };
   const bronce = Math.min(8, n - oro - plata);
   return { oro, plata, bronce: bronce >= 2 ? bronce : 0 };
 }
@@ -116,7 +119,9 @@ export function leerParejas(texto) {
   for (const cruda of String(texto ?? '').split(/\r?\n/)) {
     const linea = cruda.replace(/^\s*\d+[.)-]?\s*/, '').trim();
     if (!linea) continue;
-    const partes = linea.split(/\s+(?:y|e|&|\+|\/|-)\s+|\s*\/\s*/i).map((x) => x.trim()).filter(Boolean);
+    // «e» sólo antes de i/hi («Majo Vega e Isaac»): «Juan E Pérez» es una inicial.
+    // La coma también separa («Pepe,Toña»).
+    const partes = linea.split(/\s+(?:y|Y|&|\+|\/|-)\s+|\s+e\s+(?=h?[iíIÍ])|\s*\/\s*|\s*,\s*/).map((x) => x.trim()).filter(Boolean);
     if (partes.length >= 2) parejas.push({ jugador1: partes[0], jugador2: partes.slice(1).join(' ') });
     else parejas.push({ jugador1: partes[0], jugador2: '' });
   }
@@ -144,7 +149,10 @@ export function cuentasDelTorneo(t) {
   const ingresos = n * (t.cuota ?? 0);
   const porPareja = sumar((t.incluye ?? []).map((x) => (x.costo ?? 0) * (x.por === 'pareja' ? 1 : 2)));
   const incluido = porPareja * n;
-  const premios = sumar(Object.values(t.premios ?? {}).flat().map((x) => x.monto ?? 0));
+  // Sólo los premios de las copas que de verdad se juegan con esas parejas
+  // (con 12 no hay Bronce y no se paga su premio).
+  const copas = t.copas ?? { oro: 1, plata: 1, bronce: 1 };
+  const premios = sumar(Object.entries(t.premios ?? {}).filter(([c]) => c === 'oro' || copas[c]).flatMap(([, l]) => l).map((x) => x.monto ?? 0));
   const otros = sumar((t.otros ?? []).map((x) => x.monto ?? 0));
   const renta = Math.max(0, Math.trunc(t.renta ?? 0));
   const costos = incluido + premios + otros + renta;

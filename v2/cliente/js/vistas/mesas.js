@@ -75,7 +75,8 @@ function iniciarSugerencias() {
 
 async function buscar() {
   const q = $('nueva-mesa').value.trim();
-  if (!q || esNombreDeMesa(q) || !puede('clientes.buscar')) { S.clientes = []; return cerrarSugerencias(); }
+  // De 1 a 3 cifras es una mesa; desde 4 cifras ya se busca por teléfono.
+  if (!q || /^(mesa\s*)?\d{1,3}$/i.test(q) || (esNombreDeMesa(q) && !/^\d+$/.test(q)) || !puede('clientes.buscar')) { S.clientes = []; return cerrarSugerencias(); }
   const turno = ++S.pide;
   try {
     const { clientes } = await api.obtener(`/api/clientes/buscar?q=${encodeURIComponent(q)}`);
@@ -97,7 +98,7 @@ function pintarSugerencias() {
         <b>${esc(c.nombre)}</b>
         <small>${c.telefono ? `📱 ${esc(c.telefono)} · ` : ''}${c.visitas ? `${c.visitas} ${c.visitas === 1 ? 'visita' : 'visitas'}` : 'nuevo'}${c.ultima ? ` · última ${fecha(c.ultima)}` : ''}</small>
       </button>`).join('')}
-    ${!exacto && !esNombreDeMesa(q) ? `<div class="sugerencia-nueva">＋ «${esc(q)}» se guarda como cliente nuevo al abrir.${S.clientes.length ? ' Si es otra persona con el mismo nombre, agrégale apellido o apodo: «Carlos (el alto)».' : ''}</div>` : ''}`;
+    ${!exacto && !esNombreDeMesa(q) && !/^[\d\s+()-]+$/.test(q) ? `<div class="sugerencia-nueva">＋ «${esc(q)}» se guarda como cliente nuevo al abrir.${S.clientes.length ? ' Si es otra persona con el mismo nombre, agrégale apellido o apodo: «Carlos (el alto)».' : ''}</div>` : ''}`;
   caja.hidden = !S.clientes.length && (exacto || esNombreDeMesa(q) || !q);
 }
 
@@ -175,6 +176,13 @@ async function abrirMesa(e) {
   }
 
   try {
+    // Un número de 4 cifras o más es un teléfono que se está buscando, no una mesa:
+    // antes abría «Mesa 3311112222».
+    if (/^\d{4,}$/.test(nombre.replace(/[\s+()-]/g, '')) && !S.escogido) {
+      if (S.clientes.length) return escoger(S.clientes[0]);
+      avisar('No hay ningún cliente con ese teléfono. Escribe su nombre para abrirle la cuenta.', true);
+      return;
+    }
     // Si se escogió de la lista (y no se cambió el texto), la cuenta va ligada a ese cliente.
     const clienteId = S.escogido && S.escogido.nombre === nombre ? S.escogido.id : null;
     const r = await api.abrirCuenta(nombre, clienteId);

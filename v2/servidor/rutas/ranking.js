@@ -21,7 +21,8 @@ export function registrarRutasRanking(app) {
 
   app.get('/api/ranking/:clave', async (peticion) => {
     exigir(peticion, 'canchas.ver');
-    const jugador = fichaJugador(String(peticion.params.clave));
+    const desde = /^\d{4}-\d{2}-\d{2}$/.test(String(peticion.query?.desde ?? '')) ? peticion.query.desde : undefined;
+    const jugador = fichaJugador(String(peticion.params.clave), { desde });
     if (!jugador) { const e = new Error('Ese jugador no aparece en el ranking.'); e.statusCode = 404; throw e; }
     return { ok: true, jugador };
   });

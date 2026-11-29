@@ -43,7 +43,7 @@ export function registrar({ nombre, telefono = null, origen = 'a mano' }) {
   const { nombre: n, distintivo } = separarNombre(texto);
   const clave = texto ? claveCliente(n, distintivo) : `tel ${tel}`;
 
-  const porTel = tel ? base().prepare('SELECT * FROM clientes WHERE telefono = ?').get(tel) : null;
+  const porTel = tel ? seguirUnion(base().prepare('SELECT * FROM clientes WHERE telefono = ?').get(tel)) : null;
   if (porTel) {
     // Llegó primero sólo con su número: ahora que se sabe su nombre, se le pone.
     if (texto && porTel.clave.startsWith('tel ')
@@ -53,7 +53,7 @@ export function registrar({ nombre, telefono = null, origen = 'a mano' }) {
     }
     return porTel.id;
   }
-  const porNombre = base().prepare('SELECT * FROM clientes WHERE clave = ?').get(clave);
+  const porNombre = seguirUnion(base().prepare('SELECT * FROM clientes WHERE clave = ?').get(clave));
   if (porNombre) {
     if (tel && !porNombre.telefono) {
       base().prepare("UPDATE clientes SET telefono = ?, cambiado = datetime('now','localtime') WHERE id = ?").run(tel, porNombre.id);
@@ -63,6 +63,12 @@ export function registrar({ nombre, telefono = null, origen = 'a mano' }) {
   const r = base().prepare('INSERT INTO clientes (nombre, distintivo, clave, telefono, origen) VALUES (?, ?, ?, ?, ?)')
     .run((texto ? n : telefonoBonito(tel)).slice(0, 40), distintivo?.slice(0, 30) ?? null, clave, tel, origen);
   return Number(r.lastInsertRowid);
+}
+
+/** Si este cliente se unió con otro, el bueno es el otro (se sigue la flecha). */
+function seguirUnion(c) {
+  for (let i = 0; c?.unido_a && i < 10; i++) c = fila(c.unido_a) ?? c;
+  return c;
 }
 
 /** Igual, pero si algo sale mal no detiene lo que se estaba haciendo (una reta, un cobro). */
@@ -88,7 +94,7 @@ export function anotarEventoCliente(clienteId, tipo, referencia, fecha) {
 export function clienteDeCuentaNueva({ cuentaId, nombre, clienteId = null }) {
   try {
     const id = clienteId && fila(clienteId) ? clienteId
-      : esNombreDeMesa(nombre) ? null : registrar({ nombre, origen: 'mesa' });
+      : esNombreDeMesa(nombre) || /^\d+$/.test(String(nombre ?? '').trim()) ? null : registrar({ nombre, origen: 'mesa' });
     vincularCuenta(id, cuentaId);
     return id;
   } catch { return null; }
@@ -101,8 +107,11 @@ export function clienteDeCuentaNueva({ cuentaId, nombre, clienteId = null }) {
  * teléfono. El mesero ve sólo los últimos 4 dígitos del teléfono.
  */
 export function buscarClientes(q, { verTelefono = false, limite = 8 } = {}) {
-  const texto = plano(q);
-  const digitos = String(q ?? '').replace(/\D/g, '');
+  // «%» y «_» son comodines del buscador: se quitan para que no salgan todos.
+  const texto = plano(q).replace(/[%_]/g, '');
+  let digitos = String(q ?? '').replace(/\D/g, '');
+  // «+52 55…» o «521…»: se buscan sus 10 dígitos, que es como se guardan.
+  if (/^\s*\+/.test(String(q ?? '')) || digitos.length > 10) digitos = digitos.replace(/^52(1(?=\d{3}))?/, '');
   if (!texto && digitos.length < 3) return [];
   const filas = base().prepare(`
     SELECT c.*,
@@ -111,10 +120,10 @@ export function buscarClientes(q, { verTelefono = false, limite = 8 } = {}) {
              WHERE cc.cliente_id = c.id AND cu.estado = 'cobrada') AS visitas
       FROM clientes c
      WHERE c.archivado = 0
-       AND (c.clave LIKE ? OR (? <> '' AND c.telefono LIKE ?))
+       AND ((? <> '' AND c.clave LIKE ?) OR (? <> '' AND c.telefono LIKE ?))
      ORDER BY CASE WHEN c.clave LIKE ? THEN 0 ELSE 1 END, visitas DESC, c.nombre
      LIMIT ?
-  `).all(`%${texto}%`, digitos.length >= 3 ? digitos : '', `%${digitos}%`, `${texto}%`, limite);
+  `).all(texto, `%${texto}%`, digitos.length >= 3 ? digitos : '', `%${digitos}%`, `${texto}%`, limite);
   return filas.map((c) => ({
     id: c.id, nombre: nombreCompleto(c), visitas: c.visitas ?? 0, ultima: c.ultima,
     telefono: c.telefono ? (verTelefono ? telefonoBonito(c.telefono) : `…${c.telefono.slice(-4)}`) : null,
@@ -161,7 +170,9 @@ function rankingPorClave() {
 function resumen(c, n, ev, rk) {
   const v = n.m.get(c.id) ?? { visitas: 0, visitas90: 0, gasto: 0, propina: 0, primera: null, ultima: null };
   const e = n.ev.get(c.id) ?? { reta: 0, torneo: 0, liga: 0, cancha: 0 };
-  const jugador = rk.get(plano(c.nombre)) ?? rk.get(c.clave) ?? null;
+  // «Carlos (el alto)» NO es «Carlos»: se busca por el nombre completo y sólo
+  // si no tiene distintivo, por el nombre solo.
+  const jugador = rk.get(plano(nombreCompleto(c))) ?? rk.get(c.clave) ?? (c.distintivo ? null : rk.get(plano(c.nombre))) ?? null;
   const dias = v.ultima ? Math.round((Date.parse(hoy()) - Date.parse(v.ultima)) / 86400000) : null;
   const juega = e.reta + e.torneo + e.liga + e.cancha > 0 || Boolean(jugador?.partidos);
   return {
@@ -252,7 +263,8 @@ export function guardarCliente({ id, nombre, distintivo, telefono, notas, cumple
     if (conEse) throw alto(`Ese teléfono ya es de ${conEse.nombre}. Si son la misma persona, únelos.`);
   }
   const cu = cumple !== undefined ? (cumple ? String(cumple).slice(-5) : null) : c.cumple;
-  if (cu && !/^\d{2}-\d{2}$/.test(cu)) throw alto('El cumpleaños va como día y mes.');
+  const [mm, dd] = (cu ?? '').split('-').map(Number);
+  if (cu && !(/^\d{2}-\d{2}$/.test(cu) && mm >= 1 && mm <= 12 && dd >= 1 && dd <= new Date(2024, mm, 0).getDate())) throw alto('Ese cumpleaños no existe.');
   base().prepare(`
     UPDATE clientes SET nombre = ?, distintivo = ?, clave = ?, telefono = ?, notas = ?, cumple = ?,
            acepta_avisos = ?, archivado = ?, cambiado = datetime('now','localtime') WHERE id = ?
@@ -267,6 +279,8 @@ export function crearCliente({ nombre, telefono, usuario }) {
   if (!String(nombre ?? '').trim() && !telefono) throw alto('Escribe el nombre o el teléfono.');
   const tel = telefono ? normalizarTelefono(telefono) : null;
   if (telefono && !tel) throw alto('Ese teléfono no se entiende. Escribe los 10 dígitos.');
+  const conEse = tel && base().prepare('SELECT nombre, distintivo FROM clientes WHERE telefono = ?').get(tel);
+  if (conEse) throw alto(`Ese teléfono ya es de ${nombreCompleto(conEse)}. Búscalo en la lista.`);
   const id = registrar({ nombre, telefono: tel, origen: 'a mano' });
   anotarEvento({ tipo: 'cliente.crear', referencia: `cliente:${id}`, usuario, detalle: { nombre } });
   return fichaCliente(id);
@@ -280,6 +294,7 @@ export function unirClientes({ id, con, usuario }) {
   const a = fila(id), b = fila(con);
   if (!a || !b) throw alto('Escoge a los dos clientes.');
   if (a.id === b.id) throw alto('Es el mismo cliente.');
+  if (b.archivado) throw alto(`${nombreCompleto(b)} está archivado: escoge a la persona que sigue activa.`);
   return enTransaccion(() => {
     base().prepare('INSERT OR IGNORE INTO clientes_cuentas (cliente_id, cuenta_id) SELECT ?, cuenta_id FROM clientes_cuentas WHERE cliente_id = ?').run(b.id, a.id);
     base().prepare('DELETE FROM clientes_cuentas WHERE cliente_id = ?').run(a.id);
@@ -289,6 +304,8 @@ export function unirClientes({ id, con, usuario }) {
       base().prepare('UPDATE clientes SET telefono = NULL WHERE id = ?').run(a.id);
       base().prepare('UPDATE clientes SET telefono = ? WHERE id = ?').run(a.telefono, b.id);
     }
+    // La flecha: lo que llegue a nombre de «a» (o desde su número) cae en «b».
+    base().prepare('UPDATE clientes SET unido_a = ? WHERE id = ? OR unido_a = ?').run(b.id, a.id, a.id);
     base().prepare(`UPDATE clientes SET archivado = 1, notas = TRIM(COALESCE(notas, '') || ' · Unido con ' || ?), cambiado = datetime('now','localtime') WHERE id = ?`)
       .run(nombreCompleto(b), a.id);
     anotarEvento({ tipo: 'cliente.unir', referencia: `cliente:${a.id}`, usuario, detalle: { con: b.id } });

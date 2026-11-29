@@ -83,7 +83,8 @@ export function pintarClientes() {
 
 function filtrados() {
   const q = K.buscar.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
-  const dig = K.buscar.replace(/\D/g, '');
+  let dig = K.buscar.replace(/\D/g, '');
+  if (dig.length > 10 && dig.startsWith('52')) dig = dig.slice(-10);
   let l = K.lista.filter((c) => (K.filtro === 'todos' ? true : K.filtro === 'telefono' ? c.telefono : c.etiquetas.includes(K.filtro)));
   if (q) {
     l = l.filter((c) => c.nombre.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().includes(q)
@@ -251,6 +252,8 @@ async function abrirFicha(id) {
   try { K.ficha = (await api.obtener(`/api/clientes/${id}`)).cliente; } catch (e) { avisar(e.message, true); }
   $('ficha-cliente').innerHTML = htmlFicha();
   pintarLista();
+  // En una tablet parada la ficha queda muy abajo: se lleva la vista hasta ella.
+  if (window.innerWidth < 1000) $('ficha-cliente').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 async function guardar(cambios, ok = null) {

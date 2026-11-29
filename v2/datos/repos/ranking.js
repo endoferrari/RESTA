@@ -47,7 +47,8 @@ function partidosDeRetas(desde) {
 
 function partidosDeTorneos(desde) {
   return base().prepare(`
-    SELECT p.*, t.nombre AS torneo, t.fecha1, t.fecha2,
+    SELECT p.*, t.nombre AS torneo, t.fecha1, t.fecha2, t.tipo, t.liga_cada,
+           (SELECT MAX(x.dia) FROM torneos_partidos x WHERE x.torneo_id = t.id AND x.fase = 'grupos') AS jornadas,
            a.jugador1 AS a1, a.jugador2 AS a2, b.jugador1 AS b1, b.jugador2 AS b2
       FROM torneos_partidos p
       JOIN torneos t ON t.id = p.torneo_id
@@ -55,12 +56,31 @@ function partidosDeTorneos(desde) {
       JOIN torneos_parejas b ON b.id = p.pareja_b
      WHERE t.estado <> 'cancelado' AND p.puntos_a IS NOT NULL AND p.puntos_b IS NOT NULL
   `).all().map((p) => ({
-    fecha: p.dia === 2 ? (p.fecha2 || p.fecha1) : p.fecha1,
+    fecha: fechaDePartido(p),
     orden: (p.dia ?? 1) * 1000 + (p.turno ?? 0) * 10 + (p.cancha ?? 0),
     tipo: 'torneo', evento: p.torneo_id, nombreEvento: p.torneo,
     etapa: p.fase === 'grupos' ? `grupo ${String.fromCharCode(64 + (p.llave ?? 1))}` : `${NOMBRE_COPA[p.fase]} · ${NOMBRE_RONDA[p.ronda] ?? p.ronda}`,
     equipoA: [p.a1, p.a2], equipoB: [p.b1, p.b2], puntosA: p.puntos_a, puntosB: p.puntos_b,
   })).filter((p) => p.fecha >= desde);
+}
+
+function sumarDias(fecha, dias) {
+  const [a, m, d] = fecha.split('-').map(Number);
+  return new Date(a, m - 1, d + dias).toLocaleDateString('sv-SE');
+}
+
+/**
+ * La fecha en que se jugó. En una liga, `dia` es la jornada: cada una en su
+ * semana, y la liguilla una jornada después de la última. Antes todos los
+ * partidos de la liga quedaban en la fecha de la jornada 1, y el nivel se
+ * calculaba en desorden.
+ */
+function fechaDePartido(p) {
+  if (p.tipo === 'liga') {
+    if (p.fase === 'grupos') return sumarDias(p.fecha1, ((p.dia ?? 1) - 1) * (p.liga_cada ?? 7));
+    return p.fecha2 || sumarDias(p.fecha1, (p.jornadas ?? 1) * (p.liga_cada ?? 7));
+  }
+  return p.dia === 2 ? (p.fecha2 || p.fecha1) : p.fecha1;
 }
 
 /** Lo que suma sin ser partido: ir a una reta, jugar un torneo, quedar en una copa. */
@@ -80,12 +100,13 @@ function extras(desde) {
   }
   // Campeones y subcampeones de cada copa: las finales con marcador.
   for (const f of base().prepare(`
-    SELECT p.fase, p.puntos_a, p.puntos_b, t.nombre, COALESCE(t.fecha2, t.fecha1) AS fecha,
+    SELECT p.fase, p.puntos_a, p.puntos_b, p.dia, t.nombre, t.fecha1, t.fecha2, t.tipo, t.liga_cada,
+           (SELECT MAX(x.dia) FROM torneos_partidos x WHERE x.torneo_id = t.id AND x.fase = 'grupos') AS jornadas,
            a.jugador1 AS a1, a.jugador2 AS a2, b.jugador1 AS b1, b.jugador2 AS b2
       FROM torneos_partidos p JOIN torneos t ON t.id = p.torneo_id
       JOIN torneos_parejas a ON a.id = p.pareja_a JOIN torneos_parejas b ON b.id = p.pareja_b
      WHERE p.ronda = 'final' AND p.fase IN ('oro','plata','bronce') AND p.puntos_a IS NOT NULL
-       AND t.estado <> 'cancelado' AND COALESCE(t.fecha2, t.fecha1) >= ?`).all(desde)) {
+       AND t.estado <> 'cancelado'`).all().map((f) => ({ ...f, fecha: fechaDePartido(f) })).filter((f) => f.fecha >= desde)) {
     const [campeon, sub] = f.puntos_a > f.puntos_b ? [[f.a1, f.a2], [f.b1, f.b2]] : [[f.b1, f.b2], [f.a1, f.a2]];
     const [pc, ps] = PUNTOS.copa[f.fase];
     for (const n of campeon.filter(Boolean)) out.push({ fecha: f.fecha, nombre: n, puntos: pc, motivo: `🏆 Campeón ${NOMBRE_COPA[f.fase]} · ${f.nombre}`, trofeo: true, tipo: 'torneo' });
@@ -113,10 +134,11 @@ export function ranking({ desde = '0000-01-01' } = {}) {
 }
 
 /** Un jugador con todo su historial. */
-export function fichaJugador(clave) {
+export function fichaJugador(clave, { desde } = {}) {
   const { uniones } = ajustes();
   const k = claveDe(clave, uniones);
-  const j = ranking().find((x) => x.clave === k);
+  // Con el mismo periodo que la tabla: antes la tabla decía 72 puntos y la ficha 88.
+  const j = ranking({ desde }).find((x) => x.clave === k);
   if (!j) return null;
   const alias = Object.entries(uniones).filter(([, v]) => v === k).map(([a]) => a);
   return { ...j, alias };
@@ -158,7 +180,9 @@ export function unirJugadores({ clave, con, usuario }) {
   if (!k || !destino) throw alto('Escoge a las dos personas.');
   if (k === destino) throw alto('Es la misma persona.');
   return enTransaccion(() => {
-    const nombre = base().prepare('SELECT nombre FROM jugadores WHERE clave = ?').get(k)?.nombre ?? clave;
+    // El nombre como se ve en el ranking («Carlos Luna»), no la clave en minúsculas.
+    const nombre = base().prepare('SELECT nombre FROM jugadores WHERE clave = ?').get(k)?.nombre
+      ?? ranking().find((x) => x.clave === k)?.nombre ?? clave;
     base().prepare(`
       INSERT INTO jugadores (clave, nombre, unido_a) VALUES (?, ?, ?)
       ON CONFLICT(clave) DO UPDATE SET unido_a = excluded.unido_a, cambiado = datetime('now','localtime')

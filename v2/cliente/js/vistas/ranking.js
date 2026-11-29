@@ -42,7 +42,7 @@ async function cargar() {
   try {
     const d = desde();
     K.lista = (await api.obtener(`/api/ranking${d ? `?desde=${d}` : ''}`)).jugadores;
-    if (K.sel) K.ficha = (await api.obtener(`/api/ranking/${encodeURIComponent(K.sel)}`)).jugador;
+    if (K.sel) K.ficha = (await api.obtener(`/api/ranking/${encodeURIComponent(K.sel)}${d ? `?desde=${d}` : ''}`)).jugador;
     K.error = null;
   } catch (e) {
     K.error = e.message;
@@ -128,8 +128,11 @@ function htmlFicha() {
 
 async function abrirFicha(clave) {
   K.sel = clave;
-  try { K.ficha = (await api.obtener(`/api/ranking/${encodeURIComponent(clave)}`)).jugador; } catch (e) { avisar(e.message, true); }
+  const d = desde();
+  try { K.ficha = (await api.obtener(`/api/ranking/${encodeURIComponent(clave)}${d ? `?desde=${d}` : ''}`)).jugador; } catch (e) { avisar(e.message, true); }
   repintar();
+  // En una tablet parada la ficha queda abajo de la tabla: se lleva la vista hasta ella.
+  if (window.innerWidth < 1000) document.querySelector('.ficha-ranking')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 async function mandar(ruta, cuerpo, ok) {
@@ -154,6 +157,9 @@ async function alTocar(e) {
     const { pedirTexto } = await import('../ui.js');
     const nombre = await pedirTexto('Jugador nuevo', 'Su nombre, como se anota en las retas');
     if (!nombre) return;
+    // Si ya existe, se abre su ficha: antes se le reiniciaba el nivel a 3 ★ sin avisar.
+    const plano = nombre.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim().replace(/\s+/g, ' ');
+    if (K.lista.some((j) => j.clave === plano)) { avisar(`${nombre} ya está en el ranking: aquí está su ficha.`); return abrirFicha(plano); }
     return mandar('/api/ranking/ajustar', { nombre, estrellas: 3 }, `${nombre} quedó dado de alta. Ponle su nivel de inicio.`);
   }
 }

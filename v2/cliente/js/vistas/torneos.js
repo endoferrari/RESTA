@@ -270,8 +270,9 @@ function htmlProximamente() {
 
 function htmlArmar(t) {
   const enIns = t.estado === 'inscripcion' && operar();
-  const usa = t.inscritas >= 6 ? t.estructura : t.estructuraLleno;
-  const n = t.inscritas >= 6 ? t.inscritas : t.maxParejas;
+  const minimo = t.tipo === 'liga' ? 4 : 6;
+  const usa = t.inscritas >= minimo ? t.estructura : t.estructuraLleno;
+  const n = t.inscritas >= minimo ? t.inscritas : t.maxParejas;
   const b = { ...t, dosDias: Boolean(t.fecha2) };
   const h = t.horario;
   return `<div class="dos-cajas">
@@ -285,7 +286,7 @@ function htmlArmar(t) {
       ${t.estado === 'inscripcion' && operar() ? '<button class="btn" data-t="cancelar-torneo">Cancelar el torneo</button>' : ''}
     </div>
     <div class="caja-config"><h3>¿Cómo se arma con ${nParejas(n)}?</h3>
-      ${t.inscritas < 6 ? `<p class="poco">Todavía hay ${nParejas(t.inscritas)}: esto es cómo quedaría con el cupo lleno. En cuanto haya 6 o más, se calcula con las inscritas.</p>` : ''}
+      ${t.inscritas < minimo ? `<p class="poco">Todavía hay ${nParejas(t.inscritas)}: esto es cómo quedaría con el cupo lleno. En cuanto haya ${minimo} o más, se calcula con las inscritas.</p>` : ''}
       ${usa.opciones.length ? `<div class="estructuras">${usa.opciones.map((o) => `
         <button class="estructura ${usa.elegida?.grupos === o.grupos ? 'on' : ''}" data-t="estructura" data-v="${o.grupos}" ${enIns ? '' : 'disabled'}>
           ${t.tipo === 'liga' ? `
@@ -318,7 +319,9 @@ function htmlPlan(t) {
     for (let m = 11 * 60; m <= 23 * 60; m += 30) metas.push(`<option value="${m}" ${p.meta === m ? 'selected' : ''}>Que acabe a las ${textoHora(m)}</option>`);
     if (p.meta != null && p.meta % 30) metas.push(`<option value="${p.meta}" selected>Que acabe a las ${textoHora(p.meta)}</option>`);
     // Las copas el mismo día empiezan cuando acaban los grupos: su hora no se escoge.
-    const puedeInicio = k === 1 || Boolean(t.fecha2);
+    // Ya jugando, el primer día no se mueve; el segundo, hasta que empiecen las copas.
+    const mueve = k === 1 ? t.estado === 'inscripcion' : !(t.estado === 'copas' && t.turnoActual > 0) && t.estado !== 'cerrado';
+    const puedeInicio = mueve && (k === 1 || Boolean(t.fecha2));
     const cuando = k === 1 ? 'inicio1' : 'inicio2';
     let veredicto = '';
     if (p.meta != null) {
@@ -327,7 +330,7 @@ function htmlPlan(t) {
         : `<p class="plan-mal">⚠️ Acaba a las ${textoHora(p.fin)}: ${-p.sobra} min después de la meta. Para llegar:</p>
            <div class="plan-arreglos">
              ${puedeInicio && p.inicioParaMeta != null && cambia ? `<button class="btn btn-chico" data-t="plan" data-campo="${cuando}" data-v="${p.inicioParaMeta}">Empezar a las ${textoHora(p.inicioParaMeta)}</button>` : ''}
-             ${p.minutosParaMeta && cambia ? `<button class="btn btn-chico" data-t="plan" data-campo="minutos${k}" data-v="${p.minutosParaMeta}">Turnos de ${p.minutosParaMeta} min</button>` : ''}
+             ${p.minutosParaMeta && cambia && mueve ? `<button class="btn btn-chico" data-t="plan" data-campo="minutos${k}" data-v="${p.minutosParaMeta}">Turnos de ${p.minutosParaMeta} min</button>` : ''}
              ${!p.minutosParaMeta ? '<span class="poco">Con turnos de menos de 10 minutos no da: hacen falta más canchas o menos parejas.</span>' : ''}
            </div>`;
     }
@@ -502,7 +505,12 @@ async function mandar(ruta, cuerpo, ok) {
     if (ok) avisar(ok);
     repintar();
     return r;
-  } catch (e) { avisar(e.message, true); return null; }
+  } catch (e) {
+    avisar(e.message, true);
+    // Lo rechazado no se queda escrito («9 / 9» de un empate): se vuelve a pintar lo guardado.
+    repintar();
+    return null;
+  }
 }
 
 const ajustar = (cambios, ok = null) => mandar(`/api/torneos/${T.torneo.id}/ajustes`, cambios, ok);
@@ -557,7 +565,11 @@ async function alTocar(e) {
     }
     return ajustar({ [campo]: Number(v) });
   }
-  if (que === 'estructura') return ajustar({ grupos: Number(b.dataset.v) }, 'Listo: así se arma el torneo');
+  if (que === 'estructura') {
+    // Tocar la que ya está marcada no cambia nada (antes tiraba el rol y soltaba las canchas).
+    if ((t.estructura.elegida ?? t.estructuraLleno.elegida)?.grupos === Number(b.dataset.v)) return;
+    return ajustar({ grupos: Number(b.dataset.v) }, 'Listo: así se arma el torneo');
+  }
   if (que === 'cancelar-torneo') {
     const motivo = await pedirTexto('Cancelar el torneo', '¿Por qué se cancela?', { sugerencias: ['Lluvia', 'No se juntaron suficientes parejas', 'Se cambió de fecha'] });
     if (motivo) { await mandar(`/api/torneos/${t.id}/cancelar`, { motivo }, 'Torneo cancelado'); T.torneo = null; return cargar(null, { cerrar: true }); }
@@ -644,7 +656,7 @@ async function alTocar(e) {
   }
   if (que === 'turno') {
     const delta = Number(b.dataset.v);
-    const actual = t.rol.lista[t.turnoActual - 1];
+    const actual = t.juego.lista[t.turnoActual - 1];
     const faltan = actual.partidos.filter((p) => !p.jugado).length;
     if (delta > 0 && faltan && !(await confirmar('Siguiente turno', `En el turno ${actual.numero} ${faltan === 1 ? 'falta 1 marcador' : `faltan ${faltan} marcadores`}. Se pueden capturar después. ¿Pasamos al turno ${actual.numero + 1}?`, 'Siguiente turno'))) return;
     return mandar(`/api/torneos/${t.id}/turno`, { delta }, delta > 0 ? `Turno ${t.turnoActual + 1}` : null);
@@ -655,7 +667,7 @@ async function alTocar(e) {
     if (T.sel == null) { T.sel = pid; return repintar(); }
     if (T.sel === pid) { T.sel = null; return repintar(); }
     // Tocar otro partido: se intercambian.
-    const destino = t.rol.partidos.find((p) => p.id === pid);
+    const destino = [...(t.rol?.partidos ?? []), ...(t.copas?.partidos ?? [])].find((p) => p.id === pid);
     const mover = T.sel; T.sel = null;
     return mandar(`/api/torneos/${t.id}/mover`, { partidoId: mover, turno: destino.turno, cancha: destino.cancha }, 'Partidos intercambiados');
   }
@@ -684,6 +696,10 @@ async function alTocar(e) {
     return;
   }
   if (que === 'empezar-copas') {
+    const hoy = new Date().toLocaleDateString('sv-SE');
+    const otroDia = t.horario?.dia2?.fecha && hoy !== t.horario.dia2.fecha
+      ? `<br><br><b>Ojo: ${t.tipo === 'liga' ? 'la liguilla' : 'las copas'} son el ${esc(t.horario.dia2.fecha.split('-').reverse().join('/'))}, y hoy es otro día.</b>` : '';
+    if (!(await confirmar(t.tipo === 'liga' ? 'Empezar la liguilla' : 'Empezar las copas', `Arranca el turno 1 ahora y se apunta la hora real.${otroDia}`, '▶ Empezar'))) return;
     const r = await mandar(`/api/torneos/${t.id}/empezar-copas`, {}, '▶ ¡Arrancan las copas!');
     if (r) { T.paso = 'vivo'; repintar(); }
     return;
@@ -752,7 +768,12 @@ async function alCambiar(e) {
     const pid = el.dataset.marcador;
     const a = document.querySelector(`[data-marcador="${pid}"][data-lado="a"]`).value.trim();
     const b = document.querySelector(`[data-marcador="${pid}"][data-lado="b"]`).value.trim();
-    if ((a === '') !== (b === '')) return;
+    if ((a === '') !== (b === '')) {
+      // Antes no pasaba nada en silencio y el servidor seguía con el marcador viejo.
+      const p = [...(t.rol?.partidos ?? []), ...(t.copas?.partidos ?? [])].find((x) => x.id === Number(pid));
+      if (p?.jugado) avisar('Para borrar un marcador, borra los dos lados.', true);
+      return;
+    }
     return mandar(`/api/torneos/${t.id}/marcador`, { partidoId: Number(pid), puntosA: a, puntosB: b }, null);
   }
   if (el.dataset.nivel) return mandar(`/api/torneos/${t.id}/pareja`, { parejaId: Number(el.dataset.nivel), nivel: Number(el.value) }, null);
@@ -800,9 +821,9 @@ function htmlRol(t) {
         : 'Para cambiar un partido de turno o de cancha, tócalo y luego toca a dónde va. Los que ya tienen marcador no se mueven.')
       : 'Así va el rol. Los cambios los hace caja.'}</p>
     <div class="tabla-desliza"><table class="rol-torneo">
-      <thead><tr><th>Turno</th>${t.canchas.map((c) => `<th>${nombreCancha(c)}</th>`).join('')}</tr></thead>
-      <tbody>${r.lista.map((k) => filaRol(t, k)).join('')}
-        ${sel ? filaRol(t, { numero: r.turnos + 1, hora: ultimo.hora + t.minutos1, plan: null, real: null, partidos: [] }) : ''}
+      <thead><tr><th>Turno</th>${columnas(t, r.partidos).map((c) => `<th>${nombreCancha(c)}</th>`).join('')}</tr></thead>
+      <tbody>${r.lista.map((k) => filaRol(t, k, undefined, columnas(t, r.partidos))).join('')}
+        ${sel ? filaRol(t, { numero: r.turnos + 1, hora: ultimo.hora + t.minutos1, plan: null, real: null, partidos: [] }, undefined, t.canchas) : ''}
       </tbody></table></div>
     ${htmlPorPareja(t)}`;
 }
@@ -820,14 +841,23 @@ function htmlPorPareja(t) {
         <td>${p.esperaMax ? `${p.esperaMax} min` : 'ninguna'}</td></tr>`).join('')}</tbody></table></div></div>`;
 }
 
-function filaRol(t, k, vivo = t.estado === 'grupos') {
+/**
+ * Las columnas del rol: las canchas del torneo MÁS las que tengan partidos.
+ * Después de «se descompuso una cancha» la quitada ya no es del torneo, pero
+ * lo que se jugó ahí no puede desaparecer de la tabla (se veían 37 de 40).
+ */
+function columnas(t, partidos) {
+  return [...new Set([...t.canchas, ...partidos.map((p) => p.cancha)])].filter(Boolean).sort((a, b) => a - b);
+}
+
+function filaRol(t, k, vivo = t.estado === 'grupos', cols = t.canchas) {
   const actual = vivo && k.numero === t.turnoActual;
   const pasado = vivo && k.numero < t.turnoActual;
   const horaTxt = k.real != null ? `${hora(k.real)} <small>empezó</small>`
     : k.plan != null && k.hora !== k.plan ? `${hora(k.hora)} <small>era ${hora(k.plan)}</small>` : hora(k.hora);
   return `<tr class="${actual ? 'actual' : ''} ${pasado ? 'pasado' : ''}">
     <th><b>${k.numero}</b><span>${horaTxt}</span></th>
-    ${t.canchas.map((c) => {
+    ${cols.map((c) => {
       const p = k.partidos.find((x) => x.cancha === c);
       if (!p) {
         return `<td>${T.sel ? `<button class="hueco-rol" data-t="hueco" data-turno="${k.numero}" data-cancha="${c}">aquí</button>` : '<span class="poco">—</span>'}</td>`;
@@ -918,7 +948,9 @@ function htmlConsulta(t) {
   const inscritas = t.parejas.filter((p) => p.estado === 'inscrita').sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
   const id = Number(T.consulta);
   const todos = [
-    ...(t.rol?.partidos ?? []).map((p) => ({ ...p, dia: 1, etiqueta: `Grupo ${p.letra}`, hora: t.rol.lista[p.turno - 1]?.hora })),
+    ...(t.rol?.partidos ?? []).map((p) => ({ ...p, dia: 1, etiqueta: p.etiqueta ?? `Grupo ${p.letra}`, hora: t.rol.lista[p.turno - 1]?.hora,
+      // En la liga cada jornada es otro día: sin la fecha, «20:00» no dice cuándo.
+      fechaTexto: t.rol.lista[p.turno - 1]?.fechaTexto })),
     ...(t.copas?.partidos ?? []).map((p) => ({ ...p, dia: 2 })),
   ];
   const suyos = id ? todos.filter((p) => p.a === id || p.b === id) : [];
@@ -932,7 +964,7 @@ function htmlConsulta(t) {
       const rival = p.a === id ? p.nombreB : p.nombreA;
       const mios = p.a === id ? p.puntosA : p.puntosB, de = p.a === id ? p.puntosB : p.puntosA;
       const estado = p.jugado ? (mios > de ? `<span class="chip chip-juego">ganó ${mios}–${de}</span>` : `<span class="chip chip-pala">perdió ${mios}–${de}</span>`)
-        : enJuego(p) ? '<span class="chip chip-juego">● jugando</span>' : `<b>${hora(p.hora)}</b>`;
+        : enJuego(p) ? '<span class="chip chip-juego">● jugando</span>' : `<b>${p.fechaTexto ? `${esc(p.fechaTexto)}, ` : ''}${hora(p.hora)}</b>`;
       return `<div class="renglon-dinero"><span>${p.dia === 2 ? '🏆 ' : ''}${esc(p.etiqueta)} · turno ${p.turno} · ${nombreCancha(p.cancha)}<br><small>vs ${esc(rival)}</small></span>${estado}</div>`;
     }).join('')}
     ${id && t.copas && !t.copas.partidos.some((p) => p.a === id || p.b === id) && t.estado === 'copas'
@@ -1033,8 +1065,8 @@ function htmlCopas(t) {
           : 'Para mover un partido, tócalo y luego toca a dónde va. Una ronda nunca queda antes de la que la alimenta.')
         : 'Los marcadores se capturan en «5 · En vivo».'}</p>
       <div class="tabla-desliza"><table class="rol-torneo">
-        <thead><tr><th>Turno</th>${t.canchas.map((k) => `<th>${nombreCancha(k)}</th>`).join('')}</tr></thead>
-        <tbody>${c.lista.map((k) => filaRol(t, k, empezo)).join('')}
+        <thead><tr><th>Turno</th>${columnas(t, c.partidos).map((k) => `<th>${nombreCancha(k)}</th>`).join('')}</tr></thead>
+        <tbody>${c.lista.map((k) => filaRol(t, k, empezo, columnas(t, c.partidos))).join('')}
           ${sel ? filaRol(t, { numero: c.turnos + 1, hora: fin, plan: null, real: null, partidos: [] }, empezo) : ''}</tbody></table></div>
     </div>`;
 }

@@ -75,6 +75,12 @@ function tarjeta(t, p) {
 function htmlRol(t) {
   const j = t.juego;
   if (!j) return '<p class="tb-espera">El rol todavía no está listo.</p>';
+  // Ya terminó: los campeones, no «empiezan a las…».
+  if (t.estado === 'cerrado') {
+    return `<div class="tb-ronda"><div class="tb-ronda-num"><small>terminó</small>¡Gracias por jugar!</div></div>
+      ${t.llaves.map((l) => `<div class="tb-sigue"><h3>${esc(l.nombre)}</h3><ul style="--n:1"><li>🏆 ${esc(l.campeon ?? '')}<small>${l.subcampeon ? `2.º ${esc(l.subcampeon)}` : ''}</small></li></ul></div>`).join('')
+        || (t.tablas[0] ? `<div class="tb-sigue"><h3>Campeones</h3><ul style="--n:1"><li>🏆 ${esc(t.tablas[0].filas[0]?.nombre ?? '')}</li></ul></div>` : '')}`;
+  }
   const actual = j.empezo ? j.lista[j.actual - 1] : j.lista[0];
   const siguen = j.lista.slice(j.empezo ? j.actual : 1, (j.empezo ? j.actual : 1) + 2);
   const atraso = j.empezo && j.atraso > 0 ? ` · vamos ${j.atraso} min tarde` : '';
@@ -83,7 +89,7 @@ function htmlRol(t) {
       <div class="tb-ronda-num"><small>${esc(j.que)}${j.empezo ? '' : ' · empiezan a las ' + hora(actual?.hora)}</small>Turno ${actual?.numero ?? '–'} de ${j.total}</div>
       <div class="tt-fin">Terminan ≈ <b>${hora(fin)}</b>${atraso}</div>
     </div>
-    <div class="tb-canchas" style="--n:${t.canchas.length}">${(actual?.partidos ?? []).map((p) => tarjeta(t, p)).join('')}</div>
+    <div class="tb-canchas" style="--n:${Math.max(t.canchas.length, actual?.partidos.length ?? 0)}">${(actual?.partidos ?? []).map((p) => tarjeta(t, p)).join('')}</div>
     ${siguen.map((k) => `<div class="tb-sigue"><h3>Sigue · turno ${k.numero} · ${hora(k.hora)}</h3>
       <ul style="--n:${t.canchas.length}">${k.partidos.map((p) => `<li>${esc(p.nombreA)} <small>vs</small> ${esc(p.nombreB)}<small>${esc(cancha(t, p.cancha))} · ${esc(p.etiqueta)}</small></li>`).join('')}</ul></div>`).join('')}`;
 }
