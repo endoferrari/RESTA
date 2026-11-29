@@ -51,6 +51,10 @@ El plan completo está en `PROPUESTA-RESTA-v2.md`.
    absolutamente nada, sin error ni aviso.
 2. **Canchas: lo que falta** — repetir reservas cada semana (hoy sólo queda
    marcada). Las retas y la pantalla de la tele ya están (29-nov-2026).
+   **Torneos** se construye por partes (pedido el 29-nov-2026, con el Excel
+   del Fall Brawl): ✅ parte 1 (armar, inscripción y cobro, premios y
+   costo-beneficio). Faltan: 2 rol del sábado + en vivo + grupos ·
+   3 copas del domingo + tele · 4 ranking e historial · 5 ligas.
 3. **La lista de «lo vendido hoy» con cantidades**, que Rosendo pidió.
    El servidor ya la calcula —`vendidoHoy()` en `datos/repos/almacen.js`,
    ruta `GET /api/almacen/vendido`, y `api.vendidoHoy()` en el cliente—
@@ -142,7 +146,7 @@ tablas).
 ```bash
 cd v2
 npm install          # una sola vez
-npm test             # las pruebas (deben pasar 519/519)
+npm test             # las pruebas (deben pasar 543/543)
 npm run servidor     # levanta RESTA en http://localhost:8080
 npm run dev          # lo mismo, en la ventana de escritorio
 ```
@@ -246,6 +250,9 @@ v2/
 | Retas: las rondas | `rondasIndividual()` prueba varias combinaciones por ronda (semilla fija: misma lista, mismas rondas) y se queda con la que menos repite pareja; juega primero quien lleva menos partidos y quien descansó la ronda pasada. Parejas fijas: todas contra todas por el método del círculo. Si llega alguien tarde, «rehacer» sólo toca las rondas sin marcador. |
 | WhatsApp al lado | Botón «💬 WhatsApp al lado» en cada reta. **WhatsApp prohíbe meterse dentro de otra página** (sale en blanco), así que en la ventana de la caja se abre como panel de Electron (`WebContentsView` en `escritorio/principal.js`) a la derecha, con su sesión aparte (`persist:whatsapp`, el QR se escanea una vez) y presentándose como Chrome, porque con el nombre de Electron WhatsApp no deja entrar. RESTA se recorre con `--ancho-whatsapp`. En un navegador se abre en ventana aparte. Pegar el chat en el recuadro **ya lo lee**, sin otro botón. |
 | Pantalla de la tele | `/tablero.html`, **sin PIN**, lee `GET /api/tablero` cada 5 s: ronda, cronómetro, marcadores, quién sigue, quién descansa y la tabla; sin reta, cómo van las canchas. **Nada de dinero, cuentas ni teléfonos** (lo comprueba una prueba). Se abre desde 🏆 Retas → «📺 Pantalla para la tele», con su QR. |
+| Torneos | Pestaña 🏅 Torneos dentro de Canchas, junto a Retas. Modelo: el Excel del **Fall Brawl** de Rosendo (ya jugado): grupos todos-contra-todos el 1.er día, copas Oro/Plata/Bronce el 2.º. **Cuántas parejas hay decide cómo se arma**: `opcionesEstructura()` (`nucleo/torneos.js`) da todas las formas de 3 a 6 por grupo y recomienda la que deja ~4 partidos por pareja (con 20 → 4 grupos de 5, 40 partidos, 14 turnos, copas 8·8·4, como el Excel). Grupos por **serpentina de nivel** (1–5 ★), sorteo con semilla, o a mano. |
+| Torneos: el cobro | **Cuota por pareja.** «Cobrar» abre la cuenta «Torneo · Ana y Beto» con un renglón 🏅 (`familia = 'torneos'`, nace comandado) y lo que consuman se suma ahí. Si cambia la cuota, se pone al día en las cuentas que no han pagado. El renglón **no se quita desde Mesas** (ni el de la reta): está atado a su pareja/jugador (`linea_id`, y la base no deja borrarlo); se quita dando de baja desde Torneos (`quitarLinea({ desdeCanchas: true })`). La que ya pagó no se da de baja: se devuelve en caja. |
+| Torneos: premios y cuentas | Rosendo escribe **qué incluye** (con lo que le cuesta, por jugador o por pareja), los **premios en efectivo** por copa y lugar, y otros gastos. RESTA saca utilidad, lo que deja el bar (consumo promedio × margen, estimado), la renta que las canchas dejan de cobrar (opcional), el **punto de equilibrio** y la tabla «¿y si se inscriben más o menos?». Las cuentas grandes van con el **cupo lleno**, porque los premios no bajan si llegan menos. Atajo de premios por %: 35/20 Oro, 20/12 Plata, 13 Bronce, en pesos cerrados de $100; ningún lugar de una copa de abajo gana más que uno de arriba. |
 | Plantilla de la carta | Se baja **llena** (`GET /api/carta/plantilla`), se corrige en Excel y se sube. La columna **Clave** ata cada renglón a su producto: permite renombrar sin duplicar, y es lo que distingue «mi carta completa» de «la lista del proveedor». Sólo con ella se ofrece dar de baja lo que falte — y **dar de baja, nunca borrar**, con la lista enfrente y la casilla apagada. |
 
 ---

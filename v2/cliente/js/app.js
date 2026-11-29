@@ -37,7 +37,7 @@ import {
 import { iniciarAlmacen, cargarAlmacen, pintarAlmacen } from './vistas/almacen.js';
 import {
   iniciarCanchas, cargarEstadoCanchas, cargarCanchas, pintarCanchas, alEntrarACanchas,
-  alAvisoDelReloj, marcarArranque, revisarAntesDeCobrar, canchasActivas, alCambiarLasRetas,
+  alAvisoDelReloj, marcarArranque, revisarAntesDeCobrar, canchasActivas, alCambiarLasRetas, alCambiarLosTorneos,
 } from './vistas/canchas.js';
 
 /* ── Cambiar de pantalla ────────────────────────────────────────────────── */
@@ -228,6 +228,7 @@ conectar({
     }
     // Otra tablet movió una reta (llegó alguien, un marcador, otra ronda).
     if (mensaje.tipo === 'retas.cambio') alCambiarLasRetas();
+    if (mensaje.tipo === 'torneos.cambio') alCambiarLosTorneos();
     // El reloj de una cancha cumplió la hora o la media: sale en todas.
     if (mensaje.tipo === 'canchas.aviso' && canchasActivas()) alAvisoDelReloj(mensaje);
 

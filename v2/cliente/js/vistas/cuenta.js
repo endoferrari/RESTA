@@ -230,8 +230,9 @@ function pintarProductos() {
  * Un renglón ya cobrado no lleva botones: ni se le suma ni se le quita.
  */
 function pasosDeLinea(l) {
-  // La renta de la cancha la lleva el reloj: no se suma ni se quita a mano.
-  if (l.pagado || l.familia?.startsWith('canchas')) return `<span class="linea-cant">${l.cant}</span>`;
+  // La renta de la cancha la lleva el reloj, y la reta y la inscripción al
+  // torneo van atadas a su jugador: ninguna se suma ni se quita a mano.
+  if (l.pagado || ['canchas', 'retas', 'torneos'].includes(l.familia)) return `<span class="linea-cant">${l.cant}</span>`;
 
   return `
     <span class="pasos">
@@ -537,6 +538,12 @@ async function alTocarLinea(e) {
   if (linea.pagado) return avisar('Ese renglón ya se cobró.', true);
   if (linea.familia === 'canchas') {
     return avisar('La renta de la cancha la lleva el reloj. Cortesías y cambios, desde 🏓 Canchas.', true);
+  }
+  if (linea.familia === 'torneos') {
+    return avisar('La inscripción se quita desde 🏓 Canchas → Torneos, dando de baja a la pareja.', true);
+  }
+  if (linea.familia === 'retas') {
+    return avisar('La reta no se quita de la cuenta: si no se le cobra, ponle cortesía.', true);
   }
   if (!loPuedeQuitar(linea)) return;
 

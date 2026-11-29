@@ -405,3 +405,47 @@ body.con-whatsapp .rondas-reta,
 body.con-whatsapp .canchas-cuerpo,
 body.con-whatsapp .config-canchas { grid-template-columns: 1fr; }
 body.con-whatsapp .ficha-cancha { position: static; }
+
+/* ── 🏅 Torneos ─────────────────────────────────────────────────────────── */
+.pasos-torneo .pestana small { font-size: .68rem; color: var(--tinta-suave); font-weight: 700; }
+.estructuras { display: grid; gap: 8px; margin-bottom: 8px; }
+.estructura { text-align: left; display: grid; gap: 2px; background: var(--tarjeta); border: 2px solid var(--linea);
+  border-radius: 12px; padding: 10px 12px; font: inherit; color: var(--tinta); cursor: pointer; }
+.estructura span { font-size: .82rem; color: var(--tinta-suave); }
+.estructura.on { border-color: var(--ambar); background: var(--aviso-fondo); }
+.estructura:disabled { cursor: default; }
+.inscripcion-torneo { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.columna-torneo { display: grid; gap: 14px; }
+.columna-torneo textarea { width: 100%; resize: vertical; margin-bottom: 8px; }
+.tabla-torneo { width: 100%; border-collapse: collapse; font-size: .88rem; }
+.tabla-torneo th { text-align: left; font-size: .72rem; letter-spacing: .04em; text-transform: uppercase; color: var(--tinta-suave); padding: 6px; border-bottom: 1px solid var(--linea); }
+.tabla-torneo td { padding: 6px; border-bottom: 1px dashed var(--linea); vertical-align: middle; }
+.tabla-torneo.cuentas td:last-child { text-align: right; white-space: nowrap; }
+.tabla-torneo tr.fuerte td { font-weight: 800; }
+.tabla-torneo tr.resaltado td { background: var(--aviso-fondo); }
+.campo.mini { width: auto; min-width: 64px; padding: 6px 8px; }
+.enlace { background: none; border: 0; padding: 0; font: inherit; color: var(--tinta); text-align: left; cursor: pointer; text-decoration: underline dotted; }
+.opcion-grupos { display: grid; gap: 2px; width: 100%; text-align: left; margin-bottom: 8px; background: var(--tarjeta);
+  border: 2px solid var(--linea); border-radius: 12px; padding: 10px 12px; font: inherit; color: var(--tinta); cursor: pointer; }
+.opcion-grupos:hover { border-color: var(--ambar); }
+.opcion-grupos small { color: var(--tinta-suave); }
+.grupos-torneo { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-top: 8px; }
+.grupo-torneo { display: grid; gap: 3px; border: 1px solid var(--linea); border-radius: 10px; padding: 8px 10px; font-size: .84rem; }
+.grupo-torneo small { color: var(--ambar-oscuro); }
+.tres-cajas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: start; margin-bottom: 14px; }
+.tres-cajas h4 { margin: 12px 0 4px; }
+.renglon-dinero { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px dashed var(--linea); }
+.renglon-dinero small { color: var(--tinta-suave); }
+.agregar-dinero { display: flex; gap: 6px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+.agregar-dinero .campo { flex: 1 1 110px; min-width: 0; }
+.btn-quitar { background: var(--peligro-fondo); color: var(--peligro); border-color: transparent; }
+.fila-config.total { border-top: 1px solid var(--linea); padding-top: 8px; }
+.chip.copa-oro    { background: var(--aviso-fondo); color: var(--aviso); margin-top: 8px; }
+.chip.copa-plata  { background: var(--gris-fondo); color: var(--gris-tinta); margin-top: 8px; }
+.chip.copa-bronce { background: var(--peligro-fondo); color: var(--ambar-oscuro); margin-top: 8px; }
+.resumen-semana b.gana { color: var(--exito); }
+.resumen-semana b.pierde { color: var(--peligro); }
+@media (max-width: 1100px) { .tres-cajas { grid-template-columns: 1fr; } }
+@media (max-width: 900px) { .inscripcion-torneo { grid-template-columns: 1fr; } }
+/* Las fechas no caben en un campo corto: «12/05/2…». */
+input[type="date"].campo.corto { min-width: 160px; }

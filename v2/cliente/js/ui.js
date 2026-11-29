@@ -112,7 +112,7 @@ export function confirmar(titulo, texto, textoSi = 'Sí') {
  * Pide un texto obligatorio (por ejemplo, el motivo de una cancelación).
  * Devuelve el texto, o null si se arrepintió.
  */
-export function pedirTexto(titulo, etiqueta, { sugerencias = [] } = {}) {
+export function pedirTexto(titulo, etiqueta, { sugerencias = [], valor = '' } = {}) {
   const chips = sugerencias.length
     ? `<div class="sugerencias">${sugerencias
         .map((s) => `<button type="button" data-sug="${esc(s)}">${esc(s)}</button>`).join('')}</div>`
@@ -122,7 +122,7 @@ export function pedirTexto(titulo, etiqueta, { sugerencias = [] } = {}) {
     titulo,
     cuerpo: `
       <label class="etiqueta-campo">${esc(etiqueta)}</label>
-      <input type="text" id="campo-ventana" class="campo" autocomplete="off">
+      <input type="text" id="campo-ventana" class="campo" autocomplete="off" value="${esc(valor)}">
       ${chips}
       <div class="error-campo" id="error-ventana" hidden></div>`,
     botones: [

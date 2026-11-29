@@ -22,6 +22,7 @@ import {
   DIAS, textoHora, textoDuracion, diaDeLaSemana, palasFuera, pelotasFuera,
 } from '/nucleo/canchas.js';
 import { htmlRetas, iniciarRetas, abrirReta, alCambiarRetas } from './retas.js';
+import { htmlTorneos, iniciarTorneos, alCambiarTorneos } from './torneos.js';
 
 const C = {
   activo: false,
@@ -54,11 +55,17 @@ export function iniciarCanchas(cuandoAbraCuenta) {
   $('pantalla-canchas').addEventListener('click', alTocar);
   $('pantalla-canchas').addEventListener('change', alCambiarConfig);
   iniciarRetas({ leerConfig: () => C.config, abrirCuenta: (c) => alAbrirCuenta?.(c) });
+  iniciarTorneos({ leerConfig: () => C.config, abrirCuenta: (c) => alAbrirCuenta?.(c) });
 }
 
 /** Otra tablet movió una reta: si se está mirando, se refresca. */
 export function alCambiarLasRetas() {
   if (estado.vista === 'canchas' && C.vista === 'retas') alCambiarRetas();
+}
+
+/** Otra tablet movió un torneo (inscribió, cobró, armó grupos). */
+export function alCambiarLosTorneos() {
+  if (estado.vista === 'canchas' && C.vista === 'torneos') alCambiarTorneos();
 }
 
 /** ¿Hay canchas en este bar? Se pregunta al entrar con el PIN. */
@@ -214,7 +221,7 @@ export function pintarCanchas() {
   const cont = $('canchas-contenido');
   if (!C.config) { cont.innerHTML = '<p class="vacio">Cargando…</p>'; return; }
 
-  const pestañas = [['agenda', '📅 Agenda del día'], ['vivo', '🏓 Las canchas en vivo'], ['semana', '🗓 La semana'], ['retas', '🏆 Retas']];
+  const pestañas = [['agenda', '📅 Agenda del día'], ['vivo', '🏓 Las canchas en vivo'], ['semana', '🗓 La semana'], ['retas', '🏆 Retas'], ['torneos', '🏅 Torneos']];
   if (puede('ajustes.cambiar')) pestañas.push(['config', '⚙️ Precios y reglas']);
 
   const fecha = C.fecha ?? C.hoy;
@@ -226,7 +233,7 @@ export function pintarCanchas() {
   $('sub-canchas').textContent = esHoy
     ? `${dia} · ahora ${textoHora(C.minuto)} · tarifa de ${franja ? 'tarde' : 'mañana'}: ${formatear(tarifa)} ${C.config.unidad === 60 ? 'la hora' : 'la media hora'}`
     : `${dia} ${fecha.split('-').reverse().join('/')}`;
-  $('boton-nueva-reserva').hidden = !operar() || C.vista === 'config' || C.vista === 'retas';
+  $('boton-nueva-reserva').hidden = !operar() || C.vista === 'config' || C.vista === 'retas' || C.vista === 'torneos';
 
   let cuerpo = '';
   if (C.vista === 'agenda') cuerpo = htmlAgenda();
@@ -234,6 +241,7 @@ export function pintarCanchas() {
   if (C.vista === 'semana') cuerpo = htmlSemana();
   if (C.vista === 'config') cuerpo = htmlConfig();
   if (C.vista === 'retas') cuerpo = htmlRetas();
+  if (C.vista === 'torneos') cuerpo = htmlTorneos();
 
   const conFicha = C.vista === 'agenda' || C.vista === 'vivo';
   // Sin nada elegido, la ficha enseña la primera cancha en juego (o la próxima reserva).
@@ -590,7 +598,7 @@ async function guardarConfig() {
 
 async function alTocar(e) {
   // Lo de adentro de 🏆 Retas lo atiende retas.js.
-  if (e.target.closest('#retas-zona')) return;
+  if (e.target.closest('#retas-zona') || e.target.closest('#torneos-zona')) return;
   const g = (s) => e.target.closest(s);
   let b;
   if ((b = g('[data-ir-reta]'))) { C.vista = 'retas'; pintarCanchas(); return abrirReta(Number(b.dataset.irReta)); }

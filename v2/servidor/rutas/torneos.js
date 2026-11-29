@@ -1,0 +1,61 @@
+/**
+ * SERVIDOR · RUTAS DE LOS TORNEOS
+ * ─────────────────────────────────────────────────────────────────────────────
+ * Ver el torneo: todos los que ven canchas (el mesero también, para contestar
+ * «¿contra quién me toca?»). Armarlo, inscribir, cobrar y premios: caja.
+ *
+ * El costo-beneficio va dentro del torneo y lo ve quien ve canchas. Si algún
+ * día se quiere esconder al mesero, es aquí donde se recorta.
+ */
+
+import {
+  listarTorneos, buscarTorneo, crearTorneo, guardarTorneo, sugerirPremios, cancelarTorneo,
+  agregarParejas, editarPareja, bajaPareja, armarGrupos, abrirCuentaPareja,
+} from '../../datos/repos/torneos.js';
+import { exigir } from '../auth.js';
+import { conFolio } from '../idempotencia.js';
+import { avisarATodos } from '../tiempo-real.js';
+
+export function registrarRutasTorneos(app) {
+
+  app.get('/api/torneos', async (peticion) => {
+    exigir(peticion, 'canchas.ver');
+    return { ok: true, torneos: listarTorneos() };
+  });
+
+  app.get('/api/torneos/:id', async (peticion) => {
+    exigir(peticion, 'canchas.ver');
+    const torneo = buscarTorneo(Number(peticion.params.id));
+    if (!torneo) { const e = new Error('Ese torneo ya no existe.'); e.statusCode = 404; throw e; }
+    return { ok: true, torneo };
+  });
+
+  const accion = (ruta, hacer) => app.post(ruta, async (peticion) => {
+    const usuario = exigir(peticion, 'canchas.operar');
+    const id = peticion.params.id ? Number(peticion.params.id) : null;
+    let r;
+    try {
+      r = conFolio(peticion, ruta, () => {
+        const hecho = hacer({ ...(peticion.body ?? {}), id, usuario });
+        return hecho.torneo ? hecho : { torneo: hecho };
+      });
+    } catch (e) {
+      // Los avisos del repositorio («ya no hay cupo») son para la persona, no fallas.
+      if (!e.statusCode) e.statusCode = 400;
+      throw e;
+    }
+    avisarATodos('torneos.cambio', { torneoId: r.torneo?.id ?? id });
+    avisarATodos('cuentas.cambio', {});
+    return { ok: true, ...r };
+  });
+
+  accion('/api/torneos', (c) => crearTorneo(c));
+  accion('/api/torneos/:id/ajustes', (c) => guardarTorneo(c));
+  accion('/api/torneos/:id/premios-sugeridos', (c) => sugerirPremios(c));
+  accion('/api/torneos/:id/cancelar', (c) => cancelarTorneo(c));
+  accion('/api/torneos/:id/parejas', (c) => agregarParejas(c));
+  accion('/api/torneos/:id/pareja', (c) => editarPareja(c));
+  accion('/api/torneos/:id/baja', (c) => bajaPareja(c));
+  accion('/api/torneos/:id/grupos', (c) => armarGrupos(c));
+  accion('/api/torneos/:id/cuenta', (c) => abrirCuentaPareja(c));
+}

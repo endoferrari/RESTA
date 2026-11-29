@@ -184,3 +184,11 @@ test('repartir la renta: el precio baja con cada uno que llega y la suma cuadra'
   assert.equal(precios.reduce((s, p) => s + p, 0), renta);
   assert.deepEqual(precios, [13334, 13333, 13333]);
 });
+
+test('el renglón de la reta no se borra desde Mesas (sólo cortesía)', () => {
+  // Una cuenta que siga abierta: las cobradas ya no dejan quitar nada.
+  const c = R.buscarReta(reta.id).jugadores.filter((x) => x.cuentaId)
+    .map((x) => cuentas.buscarCuenta(x.cuentaId)).find((k) => k.estado === 'abierta');
+  const l = c.items.find((i) => i.familia === 'retas');
+  assert.throws(() => cuentas.quitarLinea({ cuentaId: c.id, lineaId: l.id, usuario: CAJA }), /cortesía/);
+});

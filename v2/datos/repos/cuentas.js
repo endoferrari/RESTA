@@ -255,7 +255,7 @@ export function anotarLinea({ cuentaId, productoId, detalle = '', cant = 1, usua
  * preparando, tiene que enterarse la caja. Esa comprobación la hace quien
  * llama, según el rol.
  */
-export function quitarLinea({ cuentaId, lineaId, cant = null, motivo = null, usuario }) {
+export function quitarLinea({ cuentaId, lineaId, cant = null, motivo = null, usuario, desdeCanchas = false }) {
   return enTransaccion(() => {
     exigirAbierta(cuentaId);
 
@@ -268,6 +268,15 @@ export function quitarLinea({ cuentaId, lineaId, cant = null, motivo = null, usu
     // quedaría jugada y sin cobrar. Se regala o se cancela desde Canchas.
     if (l.familia === 'canchas') {
       throw new Error('La renta de la cancha se maneja desde Canchas: ahí se le pone cortesía o se cancela.');
+    }
+    // La reta y la inscripción al torneo están atadas a su jugador o pareja:
+    // borradas desde aquí, Canchas seguiría creyendo que tienen su renglón (y
+    // la base ni siquiera lo deja). Se quitan dando de baja desde Canchas.
+    if (!desdeCanchas && l.familia === 'torneos') {
+      throw new Error('La inscripción se quita desde 🏓 Canchas → Torneos, dando de baja a la pareja. Si es cortesía, ponle cortesía.');
+    }
+    if (!desdeCanchas && l.familia === 'retas') {
+      throw new Error('La reta no se quita de la cuenta: si no se le cobra, ponle cortesía.');
     }
 
     const quitar = cant === null ? l.cant : Math.trunc(cant);
