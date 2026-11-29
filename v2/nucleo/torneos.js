@@ -576,7 +576,7 @@ export function opcionesLiga(n, canchas = 3, vueltas = 1, liguilla = 4) {
     const jornadas = (max % 2 ? max : max - 1) * vueltas;
     const porJornada = tam.reduce((s, t) => s + Math.floor(t / 2), 0);
     const turnos = Math.ceil(porJornada / canchas);
-    const L = Math.min(liguilla, n >= 4 ? liguilla : 0);
+    const L = tamLiguilla(liguilla, n);
     ops.push({
       grupos: g, tam, jornadas, porJornada, turnos,
       partidos: tam.reduce((s, t) => s + (t * (t - 1)) / 2, 0) * vueltas,
@@ -589,6 +589,17 @@ export function opcionesLiga(n, canchas = 3, vueltas = 1, liguilla = 4) {
   const mejor = Math.min(...ops.map((o) => o.puntaje));
   for (const o of ops) o.recomendada = o.puntaje === mejor;
   return ops;
+}
+
+/**
+ * Cuántos pasan a la liguilla de verdad: la que se pidió (2, 4 u 8) pero
+ * siempre MENOS que las parejas inscritas. Una liguilla de 8 con 7 parejas
+ * es pura vuelta de más: entraban todas. Se baja a la siguiente que deje
+ * a alguien fuera.
+ */
+export function tamLiguilla(liguilla, n) {
+  for (const k of [8, 4, 2]) if (k <= liguilla && k < n) return k;
+  return 0;
 }
 
 /**

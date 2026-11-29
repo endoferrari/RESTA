@@ -86,7 +86,7 @@ function htmlRol(t) {
   const atraso = j.empezo && j.atraso > 0 ? ` · vamos ${j.atraso} min tarde` : '';
   const fin = j.lista.length ? j.lista[j.lista.length - 1].hora + j.minutos : null;
   return `<div class="tb-ronda">
-      <div class="tb-ronda-num"><small>${esc(j.que)}${j.empezo ? '' : ' · empiezan a las ' + hora(actual?.hora)}</small>Turno ${actual?.numero ?? '–'} de ${j.total}</div>
+      <div class="tb-ronda-num"><small>${esc(j.que)}${actual?.jornada ? ` · jornada ${actual.jornada}, ${esc(actual.fechaTexto ?? '')}` : ''}${j.empezo ? '' : ' · empieza a las ' + hora(actual?.hora)}</small>Turno ${actual?.local ?? actual?.numero ?? '–'} de ${actual?.local ? t.porJornada : j.total}</div>
       <div class="tt-fin">Terminan ≈ <b>${hora(fin)}</b>${atraso}</div>
     </div>
     <div class="tb-canchas" style="--n:${Math.max(t.canchas.length, actual?.partidos.length ?? 0)}">${(actual?.partidos ?? []).map((p) => tarjeta(t, p)).join('')}</div>
@@ -99,7 +99,7 @@ function htmlRol(t) {
 function htmlGrupos(t) {
   if (!t.tablas.length) return '<p class="tb-espera">Los grupos salen cuando esté el rol.</p>';
   return `<div class="tt-grupos" style="--g:${Math.min(4, t.tablas.length)}">${t.tablas.map((g) => `
-    <div class="tb-tabla"><h3>Grupo ${esc(g.letra)}</h3>
+    <div class="tb-tabla"><h3>${t.tipo === 'liga' ? (t.tablas.length > 1 ? `División ${esc(g.letra)}` : 'Tabla general') : `Grupo ${esc(g.letra)}`}</h3>
       <table><thead><tr><th></th><th>Pareja</th><th>J</th><th>G</th><th>P</th><th>Dif</th></tr></thead>
       <tbody>${g.filas.map((f) => `<tr><td>${f.lugar}</td><td>${esc(f.nombre)}</td><td>${f.jugados}</td><td><b>${f.ganados}</b></td><td>${f.perdidos}</td><td>${f.dif > 0 ? '+' : ''}${f.dif}</td></tr>`).join('')}</tbody></table>
     </div>`).join('')}</div>`;
@@ -108,7 +108,11 @@ function htmlGrupos(t) {
 /* ── Llaves ──────────────────────────────────────────────────────────── */
 
 function htmlLlaves(t) {
-  if (!t.llaves.length) return '<p class="tb-espera">Las copas se arman al terminar los grupos.</p>';
+  if (!t.llaves.length) {
+    return `<p class="tb-espera">${t.tipo === 'liga'
+      ? `La liguilla se arma al terminar las jornadas${t.fechaLiguilla ? ` · ${t.fechaLiguilla.split('-').reverse().join('/')}` : ''}.`
+      : 'Las copas se arman al terminar los grupos.'}</p>`;
+  }
   // Las tres copas juntas no caben en una tele: va una a la vez, en grande,
   // y cambia sola cada 12 segundos (por la hora, así no se reinicia con cada
   // pregunta a la caja).

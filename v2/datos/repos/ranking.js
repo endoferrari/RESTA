@@ -59,7 +59,9 @@ function partidosDeTorneos(desde) {
     fecha: fechaDePartido(p),
     orden: (p.dia ?? 1) * 1000 + (p.turno ?? 0) * 10 + (p.cancha ?? 0),
     tipo: 'torneo', evento: p.torneo_id, nombreEvento: p.torneo,
-    etapa: p.fase === 'grupos' ? `grupo ${String.fromCharCode(64 + (p.llave ?? 1))}` : `${NOMBRE_COPA[p.fase]} · ${NOMBRE_RONDA[p.ronda] ?? p.ronda}`,
+    etapa: p.tipo === 'liga'
+      ? (p.fase === 'grupos' ? `jornada ${p.dia ?? 1}` : `liguilla · ${NOMBRE_RONDA[p.ronda] ?? p.ronda}`)
+      : p.fase === 'grupos' ? `grupo ${String.fromCharCode(64 + (p.llave ?? 1))}` : `${NOMBRE_COPA[p.fase]} · ${NOMBRE_RONDA[p.ronda] ?? p.ronda}`,
     equipoA: [p.a1, p.a2], equipoB: [p.b1, p.b2], puntosA: p.puntos_a, puntosB: p.puntos_b,
   })).filter((p) => p.fecha >= desde);
 }
@@ -92,10 +94,10 @@ function extras(desde) {
     out.push({ fecha: j.fecha, nombre: j.nombre, puntos: PUNTOS.reta, motivo: `Fue a ${j.titulo}`, tipo: 'reta' });
   }
   for (const p of base().prepare(`
-    SELECT p.jugador1, p.jugador2, t.nombre, t.fecha1 FROM torneos_parejas p JOIN torneos t ON t.id = p.torneo_id
+    SELECT p.jugador1, p.jugador2, t.nombre, t.fecha1, t.tipo FROM torneos_parejas p JOIN torneos t ON t.id = p.torneo_id
      WHERE p.estado = 'inscrita' AND t.estado IN ('grupos','copas','cerrado') AND t.fecha1 >= ?`).all(desde)) {
     for (const n of [p.jugador1, p.jugador2].filter(Boolean)) {
-      out.push({ fecha: p.fecha1, nombre: n, puntos: PUNTOS.torneo, motivo: `Jugó el ${p.nombre}`, tipo: 'torneo' });
+      out.push({ fecha: p.fecha1, nombre: n, puntos: PUNTOS.torneo, motivo: `Jugó ${p.tipo === 'liga' ? 'la liga' : 'el torneo'} ${p.nombre}`, tipo: 'torneo' });
     }
   }
   // Campeones y subcampeones de cada copa: las finales con marcador.
@@ -109,8 +111,9 @@ function extras(desde) {
        AND t.estado <> 'cancelado'`).all().map((f) => ({ ...f, fecha: fechaDePartido(f) })).filter((f) => f.fecha >= desde)) {
     const [campeon, sub] = f.puntos_a > f.puntos_b ? [[f.a1, f.a2], [f.b1, f.b2]] : [[f.b1, f.b2], [f.a1, f.a2]];
     const [pc, ps] = PUNTOS.copa[f.fase];
-    for (const n of campeon.filter(Boolean)) out.push({ fecha: f.fecha, nombre: n, puntos: pc, motivo: `🏆 Campeón ${NOMBRE_COPA[f.fase]} · ${f.nombre}`, trofeo: true, tipo: 'torneo' });
-    for (const n of sub.filter(Boolean)) out.push({ fecha: f.fecha, nombre: n, puntos: ps, motivo: `🥈 Subcampeón ${NOMBRE_COPA[f.fase]} · ${f.nombre}`, tipo: 'torneo' });
+    const copa = f.tipo === 'liga' ? 'de la liga' : NOMBRE_COPA[f.fase];
+    for (const n of campeon.filter(Boolean)) out.push({ fecha: f.fecha, nombre: n, puntos: pc, motivo: `🏆 Campeón ${copa} · ${f.nombre}`, trofeo: true, tipo: 'torneo' });
+    for (const n of sub.filter(Boolean)) out.push({ fecha: f.fecha, nombre: n, puntos: ps, motivo: `🥈 Subcampeón ${copa} · ${f.nombre}`, tipo: 'torneo' });
   }
   return out;
 }

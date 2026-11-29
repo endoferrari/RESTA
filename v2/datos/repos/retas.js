@@ -429,7 +429,7 @@ export function darDeBaja({ id, jugadorId, usuario, ahora = Date.now() }) {
  * escogió cuál, se anota de cortesía (así sale en la comanda de barra y el
  * almacén sabe que se fue una cerveza, aunque no se cobre).
  */
-export function llego({ id, jugadorId, productoId = null, usuario, ahora = Date.now() }) {
+export function llego({ id, jugadorId, productoId = null, detalle = '', usuario, ahora = Date.now() }) {
   const f = exigirReta(id, ['abierta', 'jugando']);
   const r = comoReta(f);
   return enTransaccion(() => {
@@ -466,7 +466,7 @@ export function llego({ id, jugadorId, productoId = null, usuario, ahora = Date.
     }
 
     if (r.bebida && productoId) {
-      anotarLinea({ cuentaId: cuenta.id, productoId: Number(productoId), cant: personas, usuario });
+      anotarLinea({ cuentaId: cuenta.id, productoId: Number(productoId), detalle: String(detalle ?? '').slice(0, 200), cant: personas, usuario });
       const bebida = base().prepare(
         'SELECT id FROM lineas WHERE cuenta_id = ? AND producto_id = ? ORDER BY id DESC LIMIT 1'
       ).get(cuenta.id, Number(productoId));

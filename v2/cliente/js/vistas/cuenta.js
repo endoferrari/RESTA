@@ -354,7 +354,7 @@ async function anotar(p, detalle) {
  *
  * Devuelve el detalle ya resumido («Puesto · Coca · Con hielo») o null.
  */
-function preguntarOpciones(p) {
+export function preguntarOpciones(p) {
   const elegidas = new Map();       // pregunta → respuesta (o lista)
 
   const respuestasPlanas = () => [...elegidas.values()].flat();

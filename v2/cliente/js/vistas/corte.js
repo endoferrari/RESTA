@@ -14,7 +14,7 @@
  */
 
 import { api } from '../api.js';
-import { estado } from '../estado.js';
+import { estado, puede } from '../estado.js';
 import { $, esc, avisar, confirmar, ventana } from '../ui.js';
 import { pedirComprobante } from '../comprobante.js';
 import { formatear } from '/nucleo/dinero.js';
@@ -50,7 +50,8 @@ export async function cargarCorte() {
     const t = await api.turno();
     datos.turno = t.turno;
     datos.fondoSugerido = t.fondoSugerido;
-    datos.corte = t.turno ? (await api.corte()).corte : null;
+    // El mesero no ve el corte: pedirlo sólo daba un 403 en la consola al entrar.
+    datos.corte = t.turno && puede('corte.ver') ? (await api.corte()).corte : null;
     contado = '';
     pintarCorte();
     pintarAvisoDeCaja();

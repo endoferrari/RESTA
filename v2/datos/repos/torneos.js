@@ -22,7 +22,7 @@ import {
   opcionesEstructura, asignarGrupos, leerParejas, cuentasDelTorneo, premiosPorPorcentaje,
   partidosDeGrupos, armarRol, medirRol, tablaDeGrupo, horasDeTurnos,
   repartoDeCopas, clasificar, armarLlave, siguienteDeLlave, rolDeCopas, planDelDia,
-  opcionesLiga, calendarioLiga,
+  opcionesLiga, calendarioLiga, tamLiguilla,
 } from '../../nucleo/torneos.js';
 
 export const FAMILIA_TORNEO = 'torneos';
@@ -257,7 +257,8 @@ function rolDe(t, parejas, grupos) {
       const locales = {};
       for (const [k, v] of Object.entries(t.turnosReales)) if (jornadaDe(Number(k)) === j) locales[Number(k) - (j - 1) * T] = v;
       const r = horasDeTurnos(T, t.inicio1, t.minutos1, locales);
-      for (let l = 1; l <= T; l++) horas[(j - 1) * T + l] = { ...r.horas[l], jornada: j, fecha: fechaJornada(t, j), fechaTexto: fechaTexto(fechaJornada(t, j)) };
+      // `local`: el turno dentro de su jornada («turno 2 de 2», no «turno 14 de 28»).
+      for (let l = 1; l <= T; l++) horas[(j - 1) * T + l] = { ...r.horas[l], jornada: j, local: l, fecha: fechaJornada(t, j), fechaTexto: fechaTexto(fechaJornada(t, j)) };
       if (j === actual) atraso = r.atraso;
     }
   } else {
@@ -321,6 +322,8 @@ function copasDe(t, parejas, est, rol) {
     SELECT * FROM torneos_partidos WHERE torneo_id = ? AND fase IN ('oro','plata','bronce') ORDER BY turno, cancha`).all(t.id);
   if (!filas.length) return null;
   const nombre = new Map(parejas.map((p) => [p.id, p.nombre]));
+  // En la liga no hay copas: hay liguilla.
+  const nombreCopa = (fase) => (t.tipo === 'liga' ? 'Liguilla' : NOMBRE_COPA[fase]);
   const total = Math.max(...filas.map((p) => p.turno));
   const inicio = inicioCopas(t, est, rol);
   const { horas, atraso } = horasDeTurnos(total, inicio, t.minutos2, t.turnosReales2);
@@ -333,8 +336,8 @@ function copasDe(t, parejas, est, rol) {
       return `Ganador de ${NOMBRE_RONDA[r].toLowerCase()} ${p.llave * 2 - (lado === 'a' ? 1 : 0)}`;
     };
     return {
-      id: p.id, fase: p.fase, copa: NOMBRE_COPA[p.fase], ronda: p.ronda, nivel, llave: p.llave,
-      etiqueta: `${NOMBRE_COPA[p.fase].replace('Copa ', '')} · ${NOMBRE_RONDA[p.ronda]}${p.ronda === 'final' ? '' : ` ${p.llave}`}`,
+      id: p.id, fase: p.fase, copa: nombreCopa(p.fase), ronda: p.ronda, nivel, llave: p.llave,
+      etiqueta: `${nombreCopa(p.fase).replace('Copa ', '')} · ${NOMBRE_RONDA[p.ronda]}${p.ronda === 'final' ? '' : ` ${p.llave}`}`,
       turno: p.turno, cancha: p.cancha, hora: horas[p.turno]?.hora,
       a: p.pareja_a, b: p.pareja_b,
       nombreA: p.pareja_a ? nombre.get(p.pareja_a) : espera('a'),
@@ -354,7 +357,7 @@ function copasDe(t, parejas, est, rol) {
     const rondas = ['cuartos', 'semis', 'final'].filter((r) => suyos.some((p) => p.ronda === r))
       .map((r) => ({ ronda: r, nombre: NOMBRE_RONDA[r], partidos: suyos.filter((p) => p.ronda === r).sort((x, y) => x.llave - y.llave) }));
     return {
-      fase, nombre: NOMBRE_COPA[fase], rondas,
+      fase, nombre: nombreCopa(fase), rondas,
       campeon: final?.ganador ? nombre.get(final.ganador) : null,
       subcampeon: final?.ganador ? nombre.get(final.ganador === final.a ? final.b : final.a) : null,
       finalHora: final?.hora ?? null,
@@ -1204,7 +1207,8 @@ export function armarCopas({ id, usuario }) {
   if (faltan) throw alto(`Faltan ${faltan === 1 ? '1 marcador' : `${faltan} marcadores`} de los grupos (paso 5).`);
   if (t.rol.empates) throw alto('Hay parejas empatadas en todo: desempátalas en «6 · Grupos».');
 
-  const copas = t.tipo === 'liga' ? { oro: Math.min(t.ligaLiguilla, t.inscritas), plata: 0, bronce: 0 } : repartoDeCopas(t.inscritas);
+  const copas = t.tipo === 'liga' ? { oro: tamLiguilla(t.ligaLiguilla, t.inscritas), plata: 0, bronce: 0 } : repartoDeCopas(t.inscritas);
+  if (t.tipo === 'liga' && !copas.oro) throw alto('Con tan pocas parejas la liguilla no deja a nadie fuera: cierra la liga con la tabla.');
   const clasif = clasificar(t.rol.tablas, copas);
   return enTransaccion(() => {
     base().prepare("DELETE FROM torneos_partidos WHERE torneo_id = ? AND fase IN ('oro','plata','bronce')").run(id);
@@ -1313,9 +1317,12 @@ export function tableroTorneo(id = null) {
     torneo: {
       id: t.id, nombre: t.nombre, categoria: t.categoria, estado: t.estado,
       canchas: t.canchas.map((c) => ({ numero: c, nombre: cfg.canchas[c - 1]?.nombre ?? `Cancha ${c}` })),
+      tipo: t.tipo, porJornada: t.rol?.porJornada ?? null,
+      fechaLiguilla: t.tipo === 'liga' && t.horario ? t.horario.dia2.fecha : null,
       juego: t.juego ? {
         ...t.juego,
-        lista: t.juego.lista.map((k) => ({ numero: k.numero, hora: k.hora, real: k.real, partidos: k.partidos.map(limpio) })),
+        lista: t.juego.lista.map((k) => ({ numero: k.numero, hora: k.hora, real: k.real, jornada: k.jornada ?? null, local: k.local ?? null,
+          fechaTexto: k.fechaTexto ?? null, partidos: k.partidos.map(limpio) })),
       } : null,
       tablas: t.rol?.tablas.map((g) => ({
         letra: g.letra,

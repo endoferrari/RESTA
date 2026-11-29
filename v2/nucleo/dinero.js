@@ -59,6 +59,9 @@ export function redondear(n) {
 /** Formatea centavos para mostrar: 4550 → "$45.50" */
 export function formatear(centavos) {
   const n = (centavos ?? 0) / 100;
+  // El signo va antes del peso: «-$1,120.00», no «$-1,120.00». Guion normal y
+  // no «−»: la impresora térmica (CP850) no tiene el signo de menos tipográfico.
+  if (n < 0) return '-' + formatear(-(centavos ?? 0));
   return '$' + n.toLocaleString('es-MX', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,

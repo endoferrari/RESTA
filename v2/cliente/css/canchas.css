@@ -574,3 +574,9 @@ input[type="date"].campo.corto { min-width: 160px; }
    hasta desaparecer («Sus últimas cuentas» salía vacía): la ficha va en bloque. */
 .ficha-cliente { display: block; }
 .ficha-cliente > * + * { margin-top: 10px; }
+
+/* En tablet, las cuentas del torneo y «¿y si se inscriben…?» una debajo de la
+   otra: lado a lado, la columna «Con el bar» quedaba escondida. */
+@media (max-width: 1200px) { .dos-cajas.cuentas-torneo { grid-template-columns: 1fr; } }
+/* Los otros nombres de un jugador (uniones) se guardan en minúsculas. */
+.ficha-ranking [data-k="separar"] { text-transform: capitalize; }

@@ -192,3 +192,12 @@ test('buscar con +52 y no dar de alta un número como cliente', () => {
   assert.equal(K.clienteDeCuentaNueva({ cuentaId: cuenta.id, nombre: '1234' }), null);
   assert.throws(() => K.crearCliente({ nombre: 'Zulema', telefono: '5577778888', usuario: CAJA }), /ya es de Rocío/);
 });
+
+test('la liguilla siempre deja a alguien fuera: de 8 con 7 parejas se baja a 4', async () => {
+  const { tamLiguilla } = await import('../nucleo/torneos.js');
+  assert.equal(tamLiguilla(8, 7), 4);
+  assert.equal(tamLiguilla(8, 16), 8);
+  assert.equal(tamLiguilla(4, 4), 2);
+  assert.equal(tamLiguilla(2, 2), 0);
+  assert.equal(tamLiguilla(0, 20), 0);
+});

@@ -20,6 +20,7 @@ import { $, esc, avisar, ventana, confirmar, pedirTexto, pintarConservando } fro
 import { formatear, aCentavos } from '/nucleo/dinero.js';
 import { textoHora } from '/nucleo/canchas.js';
 import { svgQR } from '../qr.js';
+import { preguntarOpciones } from './cuenta.js';
 
 const R = {
   lista: null,       // las retas de la semana
@@ -548,7 +549,15 @@ async function llegoVentana(r, jugadorId) {
     });
     if (productoId === null) return;
   }
-  return mandar(`/api/retas/${r.id}/llego`, { jugadorId, productoId: productoId || null }, `${j.nombre} llegó: su cuenta ya está abierta en Mesas`);
+  // La bebida pregunta su submenú (qué cerveza, cómo va) igual que al anotarla en la cuenta:
+  // antes salía a barra sin decir cuál.
+  let detalle = '';
+  const prod = productoId ? estado.menu.productos.find((p) => p.id === productoId) : null;
+  if (prod?.opciones) {
+    detalle = await preguntarOpciones(prod);
+    if (detalle === null) return;
+  }
+  return mandar(`/api/retas/${r.id}/llego`, { jugadorId, productoId: productoId || null, detalle }, `${j.nombre} llegó: su cuenta ya está abierta en Mesas`);
 }
 
 async function ventanaTele() {
