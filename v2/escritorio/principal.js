@@ -11,7 +11,7 @@
  *  · Cerrar la base de datos correctamente al apagar
  */
 
-import { app, BrowserWindow, Tray, Menu, dialog, shell, clipboard, powerSaveBlocker } from 'electron';
+import { app, BrowserWindow, WebContentsView, Tray, Menu, dialog, shell, clipboard, powerSaveBlocker, ipcMain } from 'electron';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { arrancar, detener } from '../servidor/index.js';
@@ -71,6 +71,13 @@ function crearVentana() {
   });
 
   ventana.loadURL(`http://localhost:${PUERTO}`);
+
+  // Si el panel de WhatsApp está abierto, se acomoda cada vez que cambia el
+  // tamaño de la ventana, y le avisa a RESTA cuánto espacio le deja.
+  ventana.on('resize', () => {
+    acomodarWhatsapp();
+    if (whatsappAbierto) ventana.webContents.send('resta:whatsapp-ancho', anchoWhatsapp());
+  });
   ventana.once('ready-to-show', () => {
     ventana.show();
     ventana.maximize();
@@ -91,6 +98,65 @@ function crearVentana() {
     ventana.hide();
   });
 }
+
+/* ── WhatsApp Web, pegado a la derecha ───────────────────────────────────
+   Rosendo lo pidió el 29-nov-2026 para las retas: ver el chat del grupo y
+   copiar de ahí sin andar con el teléfono en la mano.
+
+   No se puede meter dentro de la página de RESTA: WhatsApp prohíbe que lo
+   muestren adentro de otra página y sale en blanco. Lo que sí se puede es
+   que la ventana de la caja lo muestre como un panel suyo, a la derecha.
+
+   · Se escanea el QR UNA vez: la sesión se guarda aparte («persist:whatsapp»)
+     y no se mezcla con nada de RESTA.
+   · Se presenta como Chrome: con el nombre de Electron, WhatsApp contesta
+     «actualiza tu navegador» y no deja entrar.
+   · Esconderlo no cierra la sesión: el panel se quita de la vista pero sigue
+     vivo, y al volver a abrirlo el chat está donde se dejó. */
+let whatsapp = null;
+let whatsappAbierto = false;
+
+function anchoWhatsapp() {
+  const { width } = ventana.getContentBounds();
+  return Math.round(Math.min(640, Math.max(420, width * 0.38)));
+}
+
+function acomodarWhatsapp() {
+  if (!whatsapp || !whatsappAbierto) return;
+  const { width, height } = ventana.getContentBounds();
+  const ancho = anchoWhatsapp();
+  whatsapp.setBounds({ x: width - ancho, y: 0, width: ancho, height });
+}
+
+function alternarWhatsapp(abrir) {
+  if (!ventana) return { abierto: false, ancho: 0 };
+  const quiere = typeof abrir === 'boolean' ? abrir : !whatsappAbierto;
+  if (quiere && !whatsapp) {
+    whatsapp = new WebContentsView({
+      webPreferences: { partition: 'persist:whatsapp', contextIsolation: true, nodeIntegration: false },
+    });
+    // Los enlaces que manden en el grupo se abren en el navegador, no aquí.
+    whatsapp.webContents.setWindowOpenHandler(({ url }) => {
+      shell.openExternal(url);
+      return { action: 'deny' };
+    });
+    whatsapp.webContents.loadURL('https://web.whatsapp.com/', {
+      userAgent: `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome} Safari/537.36`,
+    });
+  }
+  if (quiere && !whatsappAbierto) {
+    ventana.contentView.addChildView(whatsapp);
+    whatsappAbierto = true;
+    acomodarWhatsapp();
+  } else if (!quiere && whatsappAbierto) {
+    ventana.contentView.removeChildView(whatsapp);
+    whatsappAbierto = false;
+  }
+  return { abierto: whatsappAbierto, ancho: whatsappAbierto ? anchoWhatsapp() : 0 };
+}
+
+ipcMain.handle('resta:whatsapp', (_e, abrir) => alternarWhatsapp(abrir));
+ipcMain.handle('resta:version', () => app.getVersion());
 
 function crearBandeja() {
   try {

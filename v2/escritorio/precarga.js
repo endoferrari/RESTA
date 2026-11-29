@@ -17,4 +17,14 @@ contextBridge.exposeInMainWorld('resta', {
 
   /** Versión de la aplicación instalada */
   version: () => ipcRenderer.invoke('resta:version'),
+
+  /**
+   * WhatsApp Web en un panel a la derecha de la ventana (para las retas).
+   * `alternar()` lo abre o lo esconde; devuelve { abierto, ancho } para que
+   * la pantalla se recorra y no quede nada tapado.
+   */
+  whatsapp: {
+    alternar: (abrir) => ipcRenderer.invoke('resta:whatsapp', abrir),
+    alCambiarAncho: (fn) => ipcRenderer.on('resta:whatsapp-ancho', (_e, ancho) => fn(ancho)),
+  },
 });

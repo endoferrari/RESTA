@@ -45,6 +45,71 @@ export function iniciarRetas({ leerConfig, abrirCuenta }) {
   const pantalla = $('pantalla-canchas');
   pantalla.addEventListener('click', (e) => { if (e.target.closest('#retas-zona')) alTocar(e); });
   pantalla.addEventListener('change', (e) => { if (e.target.closest('#retas-zona')) alCambiar(e); });
+  // Pegar el chat ya lo lee: un paso menos con el grupo abierto al lado.
+  pantalla.addEventListener('paste', (e) => {
+    if (e.target.id === 'reta-chat' && operar()) setTimeout(leerPegado, 60);
+  });
+  globalThis.resta?.whatsapp?.alCambiarAncho?.(ponerAnchoWhatsapp);
+}
+
+/* ── WhatsApp al lado ──────────────────────────────────────────────────────
+   En la ventana de la caja (la laptop), WhatsApp Web se abre como panel a la
+   derecha de la MISMA ventana y RESTA se recorre para no quedar tapado. En un
+   navegador (tablet, otra computadora) no se puede meter WhatsApp adentro
+   —WhatsApp lo prohíbe—, así que se abre en una ventana aparte, acomodada a
+   la derecha de la pantalla. */
+const enLaCaja = () => Boolean(globalThis.resta?.whatsapp);
+let whatsappAbierto = false;
+
+function ponerAnchoWhatsapp(ancho) {
+  whatsappAbierto = ancho > 0;
+  document.documentElement.style.setProperty('--ancho-whatsapp', `${ancho}px`);
+  document.body.classList.toggle('con-whatsapp', whatsappAbierto);
+  // Fuera de Retas también tiene que haber cómo cerrarlo.
+  let x = document.getElementById('cerrar-whatsapp');
+  if (!x) {
+    x = document.createElement('button');
+    x.id = 'cerrar-whatsapp';
+    x.className = 'cerrar-whatsapp';
+    x.textContent = '✕ Cerrar WhatsApp';
+    x.addEventListener('click', () => alternarWhatsapp(false));
+    document.body.appendChild(x);
+  }
+  x.hidden = !whatsappAbierto;
+}
+
+async function alternarWhatsapp(abrir) {
+  if (enLaCaja()) {
+    try {
+      const r = await globalThis.resta.whatsapp.alternar(abrir);
+      ponerAnchoWhatsapp(r.ancho);
+      if (r.abierto) avisar('WhatsApp al lado. La primera vez escanea el código con tu teléfono; después ya no.');
+    } catch (e) { avisar(`No se pudo abrir WhatsApp: ${e.message}`, true); }
+    return repintar();
+  }
+  const ancho = Math.round(Math.min(640, Math.max(420, screen.availWidth * 0.38)));
+  const v = window.open('https://web.whatsapp.com/', 'resta-whatsapp',
+    `popup,width=${ancho},height=${screen.availHeight},left=${screen.availWidth - ancho},top=0`);
+  if (!v) avisar('El navegador no dejó abrir la ventana. Permite las ventanas emergentes para RESTA y vuelve a tocar el botón.', true);
+}
+
+async function leerPegado() {
+  const r = R.reta;
+  const texto = $('reta-chat')?.value ?? '';
+  if (!r || !texto.trim()) return;
+  return mandar(`/api/retas/${r.id}/lista`, { texto }, 'Lista al día');
+}
+
+async function pegarYLeer() {
+  try {
+    const texto = await navigator.clipboard.readText();
+    if (!texto.trim()) return avisar('No hay nada copiado. Selecciona los mensajes en WhatsApp y cópialos.', true);
+    $('reta-chat').value = texto;
+    return leerPegado();
+  } catch {
+    $('reta-chat')?.focus();
+    avisar('Este navegador no deja leer lo copiado: pega con Ctrl+V dentro del recuadro y se lee solo.', true);
+  }
 }
 
 /** Cuando otra tablet cambió una reta. */
@@ -196,6 +261,7 @@ function htmlReta(r) {
         <div class="poco">${esc(r.fechaTexto)} · ${textoHora(r.inicio)} a ${textoHora(r.fin)} · ${r.canchas.map((c) => esc(config().canchas[c - 1]?.nombre ?? c)).join(', ')} ·
           ${r.formato === 'parejas' ? 'parejas fijas' : 'individual'} · ${r.partido === 'tiempo' ? `${r.minutos} min` : `a ${r.puntos} puntos`} ·
           ${r.cobro === 'fijo' ? `${formatear(r.precio)} por persona` : 'renta repartida'}</div></div>
+      <button class="btn btn-chico btn-wa" data-r="whatsapp">${whatsappAbierto ? '✕ Cerrar WhatsApp' : '💬 WhatsApp al lado'}</button>
       <button class="btn btn-chico" data-r="tele">📺 Tele</button>
     </div>
     <div class="resumen-semana">
@@ -229,7 +295,9 @@ function htmlLista(r) {
   const bajas = r.jugadores.filter((j) => j.estado === 'baja');
   return `<div class="dos-cajas">
     <div class="caja-config"><h3>Pega aquí el chat del grupo</h3>
-      <p class="poco">En el celular: abre el grupo → ⋮ → Más → <b>Exportar chat</b> → sin archivos, y cópialo. O mantén apretado un mensaje, selecciona los demás y copia.</p>
+      <p class="poco"><b>Desde la caja:</b> toca «💬 WhatsApp al lado», en el grupo selecciona los mensajes desde la invitación y cópialos (Ctrl+C). Al pegarlos aquí, RESTA los lee solo.<br>
+        <b>Desde el celular:</b> grupo → ⋮ → Más → <b>Exportar chat</b> → sin archivos.</p>
+      ${operar() ? '<button class="btn btn-wa" data-r="pegar">📋 Pegar lo copiado y leer</button>' : ''}
       <textarea class="campo texto-chat" id="reta-chat" placeholder="6/12/26, 3:05 p. m. - Carlos Luna: yo&#10;6/12/26, 3:07 p. m. - Ana: yo + Janet&#10;…"></textarea>
       ${operar() ? '<button class="btn btn-ambar" data-r="leer">🔎 Leer la lista</button>' : ''}
       ${L ? `<div class="leido-resumen"><b>Lo que entendió RESTA del chat:</b>
@@ -389,10 +457,11 @@ async function alTocar(e) {
     return;
   }
   if (que === 'leer') {
-    const texto = $('reta-chat').value;
-    if (!texto.trim()) return avisar('Primero pega el chat del grupo.', true);
-    return mandar(`/api/retas/${r.id}/lista`, { texto }, 'Lista al día');
+    if (!$('reta-chat').value.trim()) return avisar('Primero pega el chat del grupo.', true);
+    return leerPegado();
   }
+  if (que === 'pegar') return pegarYLeer();
+  if (que === 'whatsapp') return alternarWhatsapp();
   if (que === 'agregar') {
     const nombre = $('reta-nombre').value.trim();
     if (!nombre) return avisar('Escribe el nombre.', true);
