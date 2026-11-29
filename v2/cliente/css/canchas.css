@@ -333,3 +333,59 @@
   .arranque-cara { width: 54px; height: 54px; }
   .arranque-t1, .arranque-t2 { display: none; }
 }
+
+/* ═══ Retas ═══════════════════════════════════════════════════════════════ */
+.retas-arriba { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.retas-lista { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+.reta-tarjeta {
+  background: var(--tarjeta); border: 1px solid var(--linea); border-left: 5px solid var(--ambar);
+  border-radius: var(--radio); padding: 14px; text-align: left; color: var(--tinta);
+  display: flex; flex-direction: column; gap: 6px; box-shadow: var(--sombra);
+}
+.reta-titulo { font-weight: 800; font-size: 1.1rem; }
+.reta-cabeza { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.reta-cabeza > div { flex: 1; min-width: 220px; }
+.reta-cabeza h2 { margin: 0; font-size: 1.25rem; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dos-cajas, .rondas-reta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.rondas-reta { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
+.mensaje-wa {
+  background: var(--wa-mensaje); color: var(--wa-tinta); border-radius: 12px; padding: 10px 12px;
+  white-space: pre-wrap; font-size: .88rem; max-height: 360px; overflow: auto;
+}
+.btn-wa { background: var(--wa-mensaje); border-color: var(--wa-mensaje); color: var(--wa-tinta); }
+.como-se-anotan { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.texto-chat { min-height: 180px; font-size: .82rem; font-family: inherit; resize: vertical; width: 100%; }
+.leido-resumen { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; background: var(--fondo); border-radius: 10px; padding: 10px; }
+.leido-resumen .poco { width: 100%; }
+.lista-reta { display: flex; flex-direction: column; gap: 5px; max-height: 460px; overflow: auto; }
+.fila-jugador { display: flex; align-items: center; gap: 8px; border: 1px solid var(--linea); border-radius: 10px; padding: 6px 9px; font-size: .9rem; }
+.fila-jugador .n { width: 26px; font-weight: 800; color: var(--tinta-suave); text-align: right; flex: none; }
+.fila-jugador .q { flex: 1; min-width: 0; font-weight: 600; }
+.fila-jugador .q small { display: block; color: var(--tinta-suave); font-weight: 500; font-size: .76rem; }
+.jugadores-reta { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; }
+.jug-reta { border: 1px solid var(--linea); border-radius: 12px; padding: 9px 11px; background: var(--tarjeta); display: flex; flex-direction: column; gap: 6px; }
+.jug-reta.llego { border-color: var(--exito); background: var(--exito-fondo); }
+.jug-reta .top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.jug-reta .acc { display: flex; gap: 6px; }
+.jug-reta .acc .btn { flex: 1; min-height: 42px; }
+.ronda-cabeza { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.ronda-cabeza h3 { margin: 0; }
+.crono {
+  font-size: 1.8rem; font-weight: 900; font-variant-numeric: tabular-nums;
+  background: var(--verde-medio); color: var(--sobre-oscuro); border-radius: 10px; padding: 2px 12px;
+}
+.crono.poco { background: var(--ambar); }
+.crono.fin { background: var(--peligro); }
+.partidos-reta { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; }
+.partido-reta { border-radius: 12px; overflow: hidden; border: 1px solid var(--linea); background: var(--tarjeta); }
+.partido-reta .pcab { background: var(--pista); color: var(--sobre-oscuro); padding: 6px 10px; font-weight: 800; font-size: .86rem; }
+.equipo-reta { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-top: 1px solid var(--linea); font-weight: 700; font-size: .86rem; }
+.equipo-reta.gana { background: var(--exito-fondo); }
+.equipo-reta .pts {
+  width: 58px; min-height: 44px; border: 1px solid var(--linea); border-radius: 8px; font: inherit;
+  font-size: 1.2rem; font-weight: 900; text-align: center; background: var(--fondo); color: var(--tinta);
+}
+.tele-qr { display: grid; place-items: center; background: var(--tarjeta); padding: 10px; border-radius: 12px; }
+.tele-qr svg { width: 220px; height: 220px; }
+.url-tele { text-align: center; font-size: 1.1rem; word-break: break-all; }
+@media (max-width: 900px) { .dos-cajas, .rondas-reta { grid-template-columns: 1fr; } }

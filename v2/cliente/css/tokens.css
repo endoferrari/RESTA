@@ -82,4 +82,7 @@
   --lateral-suave: #9fb5a8;           /* el gris verdoso de la barra lateral */
   --lateral-linea: #3c5a4f;
   --velo:          rgba(16,28,24,.55);
+  /* La burbuja de WhatsApp: el mensaje se ve como va a quedar en el grupo. */
+  --wa-mensaje:    #005c4b;
+  --wa-tinta:      #e9edef;
 }

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Canchas — ONCE</title>
+  <!-- La pantalla de la tele de los jugadores. No pide PIN y no enseña nada
+       de dinero: sólo tiempos, marcadores, quién sigue y la tabla. -->
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/tablero.css">
+</head>
+<body>
+  <header class="tb-cabeza">
+    <div class="tb-marca"><span class="tb-pala">🏓</span><span id="tb-negocio">ONCE</span></div>
+    <div class="tb-titulo" id="tb-titulo">Canchas</div>
+    <div class="tb-reloj" id="tb-reloj">--:--</div>
+  </header>
+  <main id="tb-cuerpo"><p class="tb-espera">Conectando con la caja…</p></main>
+  <button id="tb-completa" class="tb-completa">⛶ Pantalla completa</button>
+  <div id="tb-sin-red" class="tb-sin-red" hidden>Sin conexión con la caja · reintentando…</div>
+  <script type="module" src="/js/tablero.js"></script>
+</body>
+</html>

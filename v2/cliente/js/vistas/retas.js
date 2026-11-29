@@ -1,0 +1,476 @@
+/**
+ * CLIENTE · RETAS
+ * ─────────────────────────────────────────────────────────────────────────────
+ * La pestaña 🏆 Retas dentro de Canchas. Cinco pasos, los mismos del
+ * prototipo que escogió Rosendo:
+ *
+ *   1. Invitación  → RESTA la escribe, caja la pega en el grupo
+ *   2. Lista       → caja pega el chat, RESTA arma la lista
+ *   3. Llegadas    → «Llegó» abre su cuenta con la reta (y su bebida)
+ *   4. Rondas      → cronómetro, marcadores y tabla
+ *   5. Cierre      → ganadores y el mensaje de resultados
+ *
+ * Igual que todo el cliente: no calcula dinero ni arma rondas. Manda lo que
+ * pasó y pinta lo que el servidor contesta.
+ */
+
+import { api } from '../api.js';
+import { estado, puede } from '../estado.js';
+import { $, esc, avisar, ventana, confirmar, pedirTexto } from '../ui.js';
+import { formatear, aCentavos } from '/nucleo/dinero.js';
+import { textoHora } from '/nucleo/canchas.js';
+import { svgQR } from '../qr.js';
+
+const R = {
+  lista: null,       // las retas de la semana
+  reta: null,        // la que se está mirando
+  paso: 'invitacion',
+  leido: null,       // lo que entendió RESTA del último chat pegado
+  creando: false,
+  borrador: null,
+  cargando: false,
+};
+
+let config = () => null;          // la configuración de canchas, la presta canchas.js
+let alAbrirCuenta = null;
+let temporizador = null;
+
+const operar = () => puede('canchas.operar');
+const PASOS = [['invitacion', '1 · Invitación'], ['lista', '2 · Lista'], ['llegadas', '3 · Llegadas'], ['rondas', '4 · Rondas'], ['cierre', '5 · Cierre']];
+
+export function iniciarRetas({ leerConfig, abrirCuenta }) {
+  config = leerConfig;
+  alAbrirCuenta = abrirCuenta;
+  const pantalla = $('pantalla-canchas');
+  pantalla.addEventListener('click', (e) => { if (e.target.closest('#retas-zona')) alTocar(e); });
+  pantalla.addEventListener('change', (e) => { if (e.target.closest('#retas-zona')) alCambiar(e); });
+}
+
+/** Cuando otra tablet cambió una reta. */
+export async function alCambiarRetas() {
+  if (!document.getElementById('retas-zona')) return;
+  await cargar();
+}
+
+export async function abrirReta(id) {
+  R.creando = false;
+  await cargar(id, { cerrar: true });
+  if (R.reta) { R.paso = pasoSugerido(R.reta); repintar(); }
+}
+
+async function cargar(id = R.reta?.id ?? null, { cerrar = false } = {}) {
+  try {
+    R.lista = (await api.obtener('/api/retas')).retas;
+    // El aviso de «algo cambió» puede llegar ANTES que la respuesta de lo que
+    // esta misma tablet hizo: si mientras tanto se abrió una reta, no se cierra.
+    const quiero = cerrar ? id : (R.reta?.id ?? id);
+    R.reta = quiero ? (await api.obtener(`/api/retas/${quiero}`)).reta : null;
+    recibido = Date.now();
+    if (R.reta && !id) R.paso = pasoSugerido(R.reta);
+  } catch (e) { avisar(e.message, true); }
+  repintar();
+}
+
+function pasoSugerido(r) {
+  if (r.estado === 'cerrada') return 'cierre';
+  if (r.estado === 'jugando') return 'rondas';
+  if (r.llegaron) return 'llegadas';
+  if (r.jugadores.length) return 'lista';
+  return 'invitacion';
+}
+
+function repintar() {
+  const zona = document.getElementById('retas-zona');
+  if (zona) zona.innerHTML = htmlInterior();
+  // El cronómetro corre solo mientras se mira una reta en juego.
+  clearInterval(temporizador);
+  if (R.reta?.estado === 'jugando') { temporizador = setInterval(moverCronometro, 1000); moverCronometro(); }
+}
+
+/** Lo que canchas.js pone dentro de su pantalla cuando la pestaña es 🏆. */
+export function htmlRetas() {
+  if (R.lista === null && !R.cargando) { R.cargando = true; cargar().finally(() => { R.cargando = false; }); }
+  return `<div id="retas-zona">${htmlInterior()}</div>`;
+}
+
+function htmlInterior() {
+  if (R.lista === null) return '<p class="vacio">Cargando las retas…</p>';
+  if (R.creando) return htmlNueva();
+  if (R.reta) return htmlReta(R.reta);
+  return htmlListaDeRetas();
+}
+
+/* ── La lista de retas ─────────────────────────────────────────────────── */
+
+function htmlListaDeRetas() {
+  const ESTADO = { abierta: ['Anotándose', 'chip-res'], jugando: ['● Jugando', 'chip-juego'], cerrada: ['Terminó', 'chip-fin'] };
+  return `<div class="retas-arriba">
+      ${operar() ? '<button class="btn btn-ambar" data-r="nueva">＋ Nueva reta</button>' : ''}
+      <button class="btn" data-r="tele">📺 Pantalla para la tele</button>
+    </div>
+    ${R.lista.length ? `<div class="retas-lista">${R.lista.map((r) => `
+      <button class="reta-tarjeta" data-r="abrir" data-id="${r.id}">
+        <span class="reta-titulo">🏆 ${esc(r.titulo)}</span>
+        <span class="poco">${esc(r.fechaTexto)} · ${textoHora(r.inicio)} a ${textoHora(r.fin)} · ${r.canchas.length} ${r.canchas.length === 1 ? 'cancha' : 'canchas'}</span>
+        <span class="chips"><span class="chip ${ESTADO[r.estado][1]}">${ESTADO[r.estado][0]}</span>
+          <span class="chip chip-libre">${r.personas}/${r.max} anotados</span>
+          ${r.llegaron ? `<span class="chip chip-termino">${r.llegaron} llegaron</span>` : ''}</span>
+      </button>`).join('')}</div>`
+      : `<div class="vacio"><div class="vacio-icono">🏆</div><div class="vacio-titulo">No hay retas próximas</div>
+         <div class="vacio-nota">Arma una con «＋ Nueva reta»: RESTA escribe la invitación para el grupo.</div></div>`}`;
+}
+
+/* ── Nueva reta ────────────────────────────────────────────────────────── */
+
+function borradorNuevo() {
+  const cfg = config();
+  const hoy = new Date();
+  // De fábrica, el próximo domingo de 2 a 5, como la reta de ONCE.
+  const domingo = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() + ((7 - hoy.getDay()) % 7 || 7));
+  return {
+    titulo: 'Retas domingo', fecha: domingo.toLocaleDateString('sv-SE'), inicio: 14 * 60, fin: 17 * 60,
+    canchas: cfg.canchas.map((c, i) => (c.activa ? i + 1 : null)).filter(Boolean),
+    max: 18, formato: 'individual', partido: 'tiempo', minutos: 15, puntos: 11,
+    cobro: 'fijo', precio: 15000, bebida: true,
+  };
+}
+
+function htmlNueva() {
+  const b = R.borrador ?? (R.borrador = borradorNuevo());
+  const cfg = config();
+  const seg = (campo, ops) => `<span class="seg">${ops.map(([v, t]) =>
+    `<button type="button" class="${b[campo] === v ? 'on' : ''}" data-r="set" data-campo="${campo}" data-v="${v}">${t}</button>`).join('')}</span>`;
+  const horas = [];
+  for (let t = cfg.abre; t <= cfg.cierra; t += 30) horas.push(t);
+  const listaHoras = (campo) => `<select class="campo corto" data-campo-r="${campo}">${horas.map((t) =>
+    `<option value="${t}" ${b[campo] === t ? 'selected' : ''}>${t === 1440 ? '24:00' : textoHora(t)}</option>`).join('')}</select>`;
+
+  return `<div class="config-canchas">
+    <div class="caja-config"><h3>La reta</h3>
+      <div class="fila-config"><span>Nombre</span><input class="campo" data-campo-r="titulo" value="${esc(b.titulo)}"></div>
+      <div class="fila-config"><span>Día</span><input class="campo corto" type="date" data-campo-r="fecha" value="${b.fecha}"></div>
+      <div class="fila-config"><span>De</span>${listaHoras('inicio')}<span>a</span>${listaHoras('fin')}</div>
+      <div class="fila-config"><span>Canchas</span><span class="seg">${cfg.canchas.map((c, i) =>
+        `<button type="button" class="${b.canchas.includes(i + 1) ? 'on' : ''}" data-r="cancha" data-v="${i + 1}" ${c.activa ? '' : 'disabled'}>${esc(c.nombre)}</button>`).join('')}</span></div>
+      <div class="fila-config"><span>Máximo de jugadores</span><input class="campo corto" type="number" min="4" max="64" data-campo-r="max" value="${b.max}"></div>
+    </div>
+    <div class="caja-config"><h3>Cómo se juega</h3>
+      <div class="fila-config"><span>Formato</span>${seg('formato', [['individual', 'Individual (rota pareja)'], ['parejas', 'Parejas fijas']])}</div>
+      <div class="fila-config"><span>Cada partido</span>${seg('partido', [['tiempo', 'Por tiempo'], ['puntos', 'A puntos']])}</div>
+      ${b.partido === 'tiempo'
+        ? `<div class="fila-config"><span>Minutos</span>${seg('minutos', [[10, '10'], [12, '12'], [15, '15'], [20, '20']])}</div>`
+        : `<div class="fila-config"><span>Puntos</span>${seg('puntos', [[7, '7'], [11, '11'], [15, '15'], [21, '21']])}</div>`}
+      <div class="fila-config"><span>Se cobra</span>${seg('cobro', [['fijo', 'Precio fijo por persona'], ['repartir', 'Repartir la renta']])}</div>
+      ${b.cobro === 'fijo'
+        ? `<div class="fila-config"><span>Precio por persona</span><label class="precio">$<input inputmode="decimal" data-campo-r="precio" value="${(b.precio / 100).toFixed(2)}"></label></div>
+           <label class="interruptor-config"><span>Incluye una bebida de cortesía<small>Al llegar se escoge cuál; se anota de cortesía en su cuenta.</small></span>
+           <input type="checkbox" data-campo-r="bebida" ${b.bebida ? 'checked' : ''}></label>`
+        : '<p class="poco">La renta de las canchas (según tus precios) se divide entre los que lleguen, sin perder centavos. Cada vez que llega alguien, a los que no han pagado les baja.</p>'}
+    </div>
+    <div class="barra-guardar"><button class="btn" data-r="cancelar-nueva">Cancelar</button>
+      <button class="btn btn-ambar" data-r="crear">Crear la reta y apartar las canchas</button></div>
+  </div>`;
+}
+
+/* ── Una reta ──────────────────────────────────────────────────────────── */
+
+function htmlReta(r) {
+  const ESTADO = { abierta: ['Anotándose', 'chip-res'], jugando: ['● Jugando', 'chip-juego'], cerrada: ['Terminó', 'chip-fin'], cancelada: ['Cancelada', 'chip-pala'] };
+  const cuerpo = { invitacion: htmlInvitacion, lista: htmlLista, llegadas: htmlLlegadas, rondas: htmlRondas, cierre: htmlCierre }[R.paso](r);
+  return `<div class="reta-cabeza">
+      <button class="btn btn-chico" data-r="volver">← Retas</button>
+      <div><h2>🏆 ${esc(r.titulo)} <span class="chip ${ESTADO[r.estado][1]}">${ESTADO[r.estado][0]}</span></h2>
+        <div class="poco">${esc(r.fechaTexto)} · ${textoHora(r.inicio)} a ${textoHora(r.fin)} · ${r.canchas.map((c) => esc(config().canchas[c - 1]?.nombre ?? c)).join(', ')} ·
+          ${r.formato === 'parejas' ? 'parejas fijas' : 'individual'} · ${r.partido === 'tiempo' ? `${r.minutos} min` : `a ${r.puntos} puntos`} ·
+          ${r.cobro === 'fijo' ? `${formatear(r.precio)} por persona` : 'renta repartida'}</div></div>
+      <button class="btn btn-chico" data-r="tele">📺 Tele</button>
+    </div>
+    <div class="resumen-semana">
+      <div><b>${r.personas}/${r.max}</b><small>anotados</small></div>
+      <div><b>${r.llegaron}</b><small>llegaron</small></div>
+      <div><b>${r.pagaron}</b><small>ya pagaron</small></div>
+      <div><b>${formatear(r.cobrado)}</b><small>cobrado de la reta</small></div>
+    </div>
+    <div class="pestanas-canchas">${PASOS.map(([k, t]) =>
+      `<button class="pestana" aria-selected="${R.paso === k}" data-r="paso" data-v="${k}">${t}</button>`).join('')}</div>
+    ${cuerpo}`;
+}
+
+function htmlInvitacion(r) {
+  return `<div class="dos-cajas">
+    <div class="caja-config"><h3>El mensaje para el grupo</h3>
+      <div class="mensaje-wa">${esc(r.textos.invitacion)}</div>
+      <button class="btn btn-wa" data-r="copiar" data-texto="invitacion">📋 Copiar para WhatsApp</button>
+      <p class="poco">Cópialo y pégalo en el grupo. RESTA no manda mensajes solo: no tiene internet ni WhatsApp.</p></div>
+    <div class="caja-config"><h3>Cómo se anotan</h3>
+      <p>Ya nadie copia y pega la lista. En el grupo cada quien escribe sólo:</p>
+      <ul class="como-se-anotan"><li><b>«yo»</b> para anotarse</li><li><b>«yo + Ana»</b> si trae pareja</li><li><b>«ya no voy»</b> para darse de baja</li></ul>
+      <p class="poco">Cuando quieras ver cómo va, pasa al paso 2 y pega el chat.</p>
+      ${r.estado === 'abierta' && operar() ? '<button class="btn" data-r="cancelar-reta">Cancelar la reta</button>' : ''}</div></div>`;
+}
+
+function htmlLista(r) {
+  const L = R.leido;
+  const dentro = r.jugadores.filter((j) => j.estado === 'dentro');
+  const espera = r.jugadores.filter((j) => j.estado === 'espera');
+  const bajas = r.jugadores.filter((j) => j.estado === 'baja');
+  return `<div class="dos-cajas">
+    <div class="caja-config"><h3>Pega aquí el chat del grupo</h3>
+      <p class="poco">En el celular: abre el grupo → ⋮ → Más → <b>Exportar chat</b> → sin archivos, y cópialo. O mantén apretado un mensaje, selecciona los demás y copia.</p>
+      <textarea class="campo texto-chat" id="reta-chat" placeholder="6/12/26, 3:05 p. m. - Carlos Luna: yo&#10;6/12/26, 3:07 p. m. - Ana: yo + Janet&#10;…"></textarea>
+      ${operar() ? '<button class="btn btn-ambar" data-r="leer">🔎 Leer la lista</button>' : ''}
+      ${L ? `<div class="leido-resumen"><b>Lo que entendió RESTA del chat:</b>
+        <span class="chip chip-juego">${L.dentro.length} dentro</span><span class="chip chip-termino">${L.espera.length} en espera</span>
+        <span class="chip chip-pala">${L.bajas.length} se bajaron</span><span class="chip chip-fin">${L.repetidos.length} repetidos</span>
+        ${L.dudas.length ? `<p class="poco">No eran para anotarse: ${L.dudas.map((d) => `${esc(d.nombre)} («${esc(d.texto.slice(0, 40))}»)`).join(', ')}</p>` : ''}</div>` : ''}
+    </div>
+    <div class="caja-config"><h3>La lista</h3>
+      <div class="lista-reta">${dentro.map((j, i) => filaJugador(j, i + 1)).join('')}
+        ${espera.length ? `<div class="ficha-t">Lista de espera</div>${espera.map((j, i) => filaJugador(j, `E${i + 1}`)).join('')}` : ''}
+        ${bajas.length ? `<div class="ficha-t">Se bajaron</div>${bajas.map((j) => filaJugador(j, '✕')).join('')}` : ''}
+        ${!r.jugadores.length ? '<p class="poco">Todavía no hay nadie. Pega el chat o agrega a mano.</p>' : ''}</div>
+      ${operar() ? `<div class="fila-config"><input class="campo" id="reta-nombre" placeholder="Agregar a mano (llegó sin anotarse)">
+        <button class="btn btn-chico" data-r="agregar">＋</button></div>` : ''}
+      <button class="btn btn-wa" data-r="copiar" data-texto="lista">📋 Copiar la lista para el grupo</button>
+    </div></div>`;
+}
+
+function filaJugador(j, n) {
+  const chip = j.estado === 'baja' ? '<span class="chip chip-pala">baja</span>'
+    : j.llego ? '<span class="chip chip-juego">llegó</span>'
+    : j.estado === 'espera' ? '<span class="chip chip-termino">espera</span>' : '<span class="chip chip-res">dentro</span>';
+  return `<div class="fila-jugador"><span class="n">${n}</span>
+    <span class="q">${esc(j.nombre)}${j.pareja ? ` 🤝 ${esc(j.pareja)}` : ''}${j.invitadoPor ? `<small>lo trajo ${esc(j.invitadoPor)}</small>` : ''}</span>
+    ${chip}${operar() && j.estado !== 'baja' && !j.llego ? `<button class="quitar" data-r="baja" data-id="${j.id}" aria-label="Dar de baja a ${esc(j.nombre)}">✕</button>` : ''}</div>`;
+}
+
+function htmlLlegadas(r) {
+  const anotados = r.jugadores.filter((j) => j.estado !== 'baja');
+  return `<div class="caja-config">
+    <h3>Toca «Llegó» y se le abre su cuenta</h3>
+    <p class="poco">Cada jugador queda con su cuenta en Mesas («Reta · Carlos Luna») con la reta a ${formatear(r.precioPorPersona)}${r.cobro === 'repartir' ? ' (la renta repartida entre los que van llegando)' : ''}${r.bebida ? ' y su bebida de cortesía' : ''}. Lo que pida aparte se suma ahí. Se paga al llegar o al irse.</p>
+    ${r.sobraSinPareja ? `<p class="nota-roja">${esc(r.sobraSinPareja)} llegó sin pareja: en parejas fijas no puede jugar hasta que llegue alguien más.</p>` : ''}
+    <div class="jugadores-reta">${anotados.map((j) => `<div class="jug-reta${j.llego ? ' llego' : ''}">
+      <div class="top"><b>${esc(j.nombre)}</b>${j.pago ? '<span class="chip chip-juego">pagó</span>' : j.llego ? '<span class="chip chip-termino">por pagar</span>' : j.estado === 'espera' ? '<span class="chip chip-fin">en espera</span>' : '<span class="chip chip-libre">no ha llegado</span>'}</div>
+      ${j.llego ? `<span class="poco">⛓ Reta · ${esc(j.nombre)}${j.precio != null ? ` — ${formatear(j.precio)}` : ''}</span>` : ''}
+      <div class="acc">${!j.llego && operar() ? `<button class="btn btn-oscuro" data-r="llego" data-id="${j.id}">Llegó</button>`
+        : j.llego ? `<button class="btn" data-r="cuenta" data-id="${j.cuentaId}">Abrir su cuenta</button>` : ''}</div></div>`).join('')}</div>
+    ${!anotados.length ? '<p class="poco">Primero arma la lista en el paso 2.</p>' : ''}
+    ${operar() && r.llegaron >= 4 ? `<button class="btn btn-ambar" data-r="armar">Armar las rondas con los ${r.llegaron} que llegaron →</button>` : ''}
+  </div>`;
+}
+
+function htmlRondas(r) {
+  if (!r.rondas.length) {
+    return `<div class="caja-config"><h3>Todavía no hay rondas</h3>
+      <p class="poco">Se arman solas con los que ya llegaron: ${r.formato === 'individual' ? 'cada ronda te toca otra pareja y nadie descansa dos veces seguidas si se puede evitar' : 'cada pareja juega contra todas las demás'}.</p>
+      ${operar() ? `<button class="btn btn-ambar" data-r="armar" ${r.llegaron < 4 ? 'disabled' : ''}>Armar las rondas (${r.llegaron} llegaron)</button>` : ''}</div>`;
+  }
+  const actual = r.estado === 'jugando' ? r.rondaActual : 1;
+  const ronda = r.rondas.find((x) => x.numero === actual) ?? r.rondas[0];
+  const nombre = (c) => esc(config().canchas[c - 1]?.nombre ?? `Cancha ${c}`);
+  return `<div class="rondas-reta">
+    <div class="caja-config">
+      <div class="ronda-cabeza"><h3>Ronda ${ronda.numero} de ${r.totalRondas}</h3>
+        ${r.estado === 'jugando' ? `<span class="crono" id="reta-crono">--:--</span>` : ''}
+        <span>${r.estado === 'jugando' && operar() ? `<button class="btn btn-chico" data-r="ronda" data-v="-1" ${actual > 1 ? '' : 'disabled'}>‹</button>
+          <button class="btn btn-chico btn-ambar" data-r="ronda" data-v="1" ${actual < r.totalRondas ? '' : 'disabled'}>Siguiente ronda ›</button>` : ''}</span></div>
+      ${r.estado === 'abierta' && operar() ? `<div class="fila-config"><button class="btn btn-ambar" data-r="empezar">▶ Empezar la reta (arranca el cronómetro)</button>
+        <button class="btn" data-r="armar">Rehacer las rondas</button></div>` : ''}
+      <div class="partidos-reta">${ronda.partidos.map((p) => {
+        const g1 = p.puntos1 != null && p.puntos1 > p.puntos2, g2 = p.puntos2 != null && p.puntos2 > p.puntos1;
+        return `<div class="partido-reta"><div class="pcab">${nombre(p.cancha)} 🏓</div>
+          <div class="equipo-reta${g1 ? ' gana' : ''}"><span>${p.equipo1.map(esc).join('<br>')}</span>
+            <input inputmode="numeric" class="pts" data-partido="${p.id}" data-lado="1" value="${p.puntos1 ?? ''}" ${operar() ? '' : 'disabled'} aria-label="Puntos"></div>
+          <div class="equipo-reta${g2 ? ' gana' : ''}"><span>${p.equipo2.map(esc).join('<br>')}</span>
+            <input inputmode="numeric" class="pts" data-partido="${p.id}" data-lado="2" value="${p.puntos2 ?? ''}" ${operar() ? '' : 'disabled'} aria-label="Puntos"></div></div>`;
+      }).join('')}</div>
+      ${ronda.descansan.length ? `<p class="poco">🪑 Descansan: ${ronda.descansan.map(esc).join(', ')}</p>` : ''}
+      ${r.estado === 'jugando' && operar() ? `<div class="fila-config"><button class="btn" data-r="armar">Llegó alguien: rehacer las rondas que faltan</button>
+        <button class="btn btn-oscuro" data-r="paso" data-v="cierre">Terminar la reta →</button></div>` : ''}
+    </div>
+    <div class="caja-config"><h3>📊 Tabla</h3>${htmlTabla(r)}</div></div>`;
+}
+
+function htmlTabla(r) {
+  if (!r.tabla.length) return '<p class="poco">Aparece en cuanto se anoten marcadores.</p>';
+  return `<table class="tarifas"><thead><tr><th>#</th><th>${r.formato === 'parejas' ? 'Pareja' : 'Jugador'}</th><th>PJ</th><th>G</th><th>Dif</th></tr></thead><tbody>${
+    r.tabla.map((x, i) => `<tr><td><b>${['🥇', '🥈', '🥉'][i] ?? i + 1}</b></td><td>${esc(x.nombre)}</td><td>${x.jugados}</td><td><b>${x.ganados}</b></td><td>${x.diferencia > 0 ? '+' : ''}${x.diferencia}</td></tr>`).join('')}</tbody></table>`;
+}
+
+function htmlCierre(r) {
+  const sinPagar = r.jugadores.filter((j) => j.llego && !j.pago);
+  return `<div class="dos-cajas">
+    <div class="caja-config"><h3>🏆 Ganadores</h3>${htmlTabla(r)}
+      ${sinPagar.length ? `<p class="nota-roja">⚠ Falta que paguen: ${sinPagar.map((j) => esc(j.nombre)).join(', ')}. Sus cuentas siguen abiertas en Mesas.</p>` : r.llegaron ? '<p class="nota-verde">✓ Todos pagaron.</p>' : ''}
+      ${r.estado !== 'cerrada' && operar() ? '<button class="btn btn-ambar" data-r="cerrar">Cerrar la reta y liberar las canchas</button>' : ''}</div>
+    <div class="caja-config"><h3>El mensaje de resultados</h3><div class="mensaje-wa">${esc(r.textos.resultados)}</div>
+      <button class="btn btn-wa" data-r="copiar" data-texto="resultados">📋 Copiar para WhatsApp</button></div></div>`;
+}
+
+/* ── El cronómetro de la ronda ─────────────────────────────────────────── */
+
+let recibido = Date.now();
+function moverCronometro() {
+  const el = document.getElementById('reta-crono');
+  const k = R.reta?.cronometro;
+  if (!el || !k) return;
+  const pasa = Math.floor((Date.now() - recibido) / 1000);
+  const s = k.tipo === 'cuenta-atras' ? k.segundos - pasa : k.segundos + pasa;
+  const t = `${Math.floor(Math.abs(s) / 60)}:${String(Math.abs(s) % 60).padStart(2, '0')}`;
+  el.textContent = k.tipo === 'cuenta-atras' && s <= 0 ? '¡Tiempo!' : t;
+  el.classList.toggle('poco', k.tipo === 'cuenta-atras' && s > 0 && s <= 60);
+  el.classList.toggle('fin', k.tipo === 'cuenta-atras' && s <= 0);
+}
+
+/* ── Toques ────────────────────────────────────────────────────────────── */
+
+async function mandar(ruta, cuerpo, ok) {
+  try {
+    const r = await api.enviar(ruta, cuerpo);
+    if (r.reta) { R.reta = r.reta; recibido = Date.now(); }
+    if (r.leido) R.leido = r.leido;
+    R.lista = (await api.obtener('/api/retas')).retas;
+    if (ok) avisar(ok);
+    repintar();
+    return r;
+  } catch (e) { avisar(e.message, true); return null; }
+}
+
+async function copiar(texto) {
+  try { await navigator.clipboard.writeText(texto); avisar('Copiado. Ahora pégalo en el grupo de WhatsApp.'); }
+  catch {
+    await ventana({ titulo: 'Copia este mensaje', cuerpo: `<textarea class="campo texto-whatsapp" rows="10" readonly>${esc(texto)}</textarea>`,
+      botones: [{ texto: 'Listo', valor: true }], alAbrir: (f) => f.querySelector('textarea').select() });
+  }
+}
+
+async function alTocar(e) {
+  const b = e.target.closest('[data-r]');
+  if (!b || b.disabled) return;
+  const que = b.dataset.r, id = Number(b.dataset.id);
+  const r = R.reta;
+
+  if (que === 'nueva') { R.creando = true; R.borrador = null; return repintar(); }
+  if (que === 'cancelar-nueva') { R.creando = false; return repintar(); }
+  if (que === 'set') { const v = b.dataset.v; R.borrador[b.dataset.campo] = isNaN(Number(v)) ? v : Number(v); return repintar(); }
+  if (que === 'cancha') {
+    const n = Number(b.dataset.v), c = R.borrador.canchas;
+    R.borrador.canchas = c.includes(n) ? c.filter((x) => x !== n) : [...c, n].sort();
+    return repintar();
+  }
+  if (que === 'crear') {
+    const hecho = await mandar('/api/retas', R.borrador, 'Reta creada: las canchas quedaron apartadas en la agenda');
+    if (hecho) { R.creando = false; R.paso = 'invitacion'; }
+    return repintar();
+  }
+  if (que === 'abrir') { R.paso = 'invitacion'; await cargar(id, { cerrar: true }); R.paso = pasoSugerido(R.reta); return repintar(); }
+  if (que === 'volver') { R.reta = null; R.leido = null; return cargar(null, { cerrar: true }); }
+  if (que === 'paso') { R.paso = b.dataset.v; return repintar(); }
+  if (que === 'tele') return ventanaTele();
+  if (que === 'copiar') return copiar(r.textos[b.dataset.texto]);
+  if (que === 'cancelar-reta') {
+    const motivo = await pedirTexto('Cancelar la reta', '¿Por qué se cancela?', { sugerencias: ['Lluvia', 'No se juntaron suficientes', 'Se cambió de día'] });
+    if (motivo) { await mandar(`/api/retas/${r.id}/cancelar`, { motivo }, 'Reta cancelada: las canchas quedaron libres'); R.reta = null; return cargar(null, { cerrar: true }); }
+    return;
+  }
+  if (que === 'leer') {
+    const texto = $('reta-chat').value;
+    if (!texto.trim()) return avisar('Primero pega el chat del grupo.', true);
+    return mandar(`/api/retas/${r.id}/lista`, { texto }, 'Lista al día');
+  }
+  if (que === 'agregar') {
+    const nombre = $('reta-nombre').value.trim();
+    if (!nombre) return avisar('Escribe el nombre.', true);
+    return mandar(`/api/retas/${r.id}/agregar`, { nombre }, `${nombre} quedó en la lista`);
+  }
+  if (que === 'baja') {
+    const j = r.jugadores.find((x) => x.id === id);
+    if (await confirmar('Dar de baja', `¿Quitar a ${esc(j.nombre)} de la lista? Sube el primero de la espera.`, 'Quitar')) {
+      return mandar(`/api/retas/${r.id}/baja`, { jugadorId: id }, `${j.nombre} salió de la lista`);
+    }
+    return;
+  }
+  if (que === 'llego') return llegoVentana(r, id);
+  if (que === 'cuenta') {
+    try { const { cuenta } = await api.cuenta(id); alAbrirCuenta?.(cuenta); } catch (err) { avisar(err.message, true); }
+    return;
+  }
+  if (que === 'armar') {
+    const hecho = await mandar(`/api/retas/${r.id}/rondas`, {}, 'Rondas armadas');
+    if (hecho) R.paso = 'rondas';
+    return repintar();
+  }
+  if (que === 'empezar') return mandar(`/api/retas/${r.id}/empezar`, {}, '▶ ¡A jugar! Corre el cronómetro de la primera ronda');
+  if (que === 'ronda') return mandar(`/api/retas/${r.id}/ronda`, { delta: Number(b.dataset.v) }, null);
+  if (que === 'cerrar') {
+    if (await confirmar('Cerrar la reta', 'Las canchas quedan libres y la tabla queda como resultado final.', 'Cerrar')) {
+      return mandar(`/api/retas/${r.id}/cerrar`, {}, 'Reta cerrada. Copia los resultados para el grupo.');
+    }
+  }
+}
+
+async function alCambiar(e) {
+  const t = e.target;
+  if (t.dataset.campoR && R.borrador) {
+    const c = t.dataset.campoR;
+    if (c === 'bebida') R.borrador.bebida = t.checked;
+    else if (c === 'precio') {
+      const v = aCentavos(t.value);
+      if (v == null) return avisar('Ese precio no se entiende. Escribe sólo números, por ejemplo 150.', true);
+      R.borrador.precio = v;
+    } else if (['inicio', 'fin', 'max'].includes(c)) R.borrador[c] = Number(t.value);
+    else R.borrador[c] = t.value;
+    return repintar();
+  }
+  if (t.dataset.partido) {
+    // Se manda cuando están los dos marcadores del partido.
+    const id = Number(t.dataset.partido);
+    const p1 = document.querySelector(`[data-partido="${id}"][data-lado="1"]`).value.trim();
+    const p2 = document.querySelector(`[data-partido="${id}"][data-lado="2"]`).value.trim();
+    if ((p1 === '') !== (p2 === '')) return;
+    return mandar(`/api/retas/${R.reta.id}/marcador`, { partidoId: id, puntos1: p1, puntos2: p2 }, null);
+  }
+}
+
+async function llegoVentana(r, jugadorId) {
+  const j = r.jugadores.find((x) => x.id === jugadorId);
+  let productoId = null;
+  if (r.bebida) {
+    // La bebida de cortesía: se escoge cuál, para que salga a barra y el
+    // almacén sepa qué se fue, aunque no se cobre.
+    const bebidas = estado.menu.productos.filter((p) => ['Bebidas', 'Refrescos'].includes(p.familia));
+    productoId = await ventana({
+      titulo: `${j.nombre} llegó · ¿qué bebida de cortesía?`,
+      cuerpo: `<p class="poco">Se anota de cortesía en su cuenta. Lo demás que pida se cobra normal.</p>
+        <input class="campo" id="beb-buscar" placeholder="Buscar… (cerveza, agua)" autocomplete="off">
+        <div class="opciones-duracion" id="beb-lista">${bebidas.map((p) => `<button type="button" class="opcion" data-beb="${p.id}" data-n="${esc(p.nombre.toLowerCase())}">${esc(p.icono ?? '')} ${esc(p.nombre)}</button>`).join('')}</div>`,
+      botones: [{ texto: 'Cancelar', valor: null }, { texto: 'Después, sin bebida', valor: 0 }],
+      alAbrir: (f, terminar) => {
+        f.querySelectorAll('[data-beb]').forEach((x) => x.addEventListener('click', () => terminar(Number(x.dataset.beb))));
+        f.querySelector('#beb-buscar').addEventListener('input', (e) => {
+          const q = e.target.value.toLowerCase().trim();
+          f.querySelectorAll('[data-beb]').forEach((x) => { x.hidden = q && !x.dataset.n.includes(q); });
+        });
+      },
+    });
+    if (productoId === null) return;
+  }
+  return mandar(`/api/retas/${r.id}/llego`, { jugadorId, productoId: productoId || null }, `${j.nombre} llegó: su cuenta ya está abierta en Mesas`);
+}
+
+async function ventanaTele() {
+  let url = `${location.protocol}//${location.host}/tablero.html`;
+  try {
+    const red = await api.red();
+    if (red?.principal?.url) url = `${red.principal.url.replace(/\/$/, '')}/tablero.html`;
+  } catch { /* se queda la de esta pantalla */ }
+  await ventana({
+    titulo: '📺 Pantalla para la tele de los jugadores',
+    cuerpo: `<p>Ábrela en cualquier tele con navegador, una computadora vieja o una tablet conectada al WiFi del bar. <b>No pide PIN</b> y no enseña nada de dinero: sólo tiempos, marcadores, quién sigue y la tabla. Si no hay reta, enseña cómo van las canchas.</p>
+      <div class="tele-qr">${svgQR(url)}</div>
+      <p class="url-tele"><b>${esc(url)}</b></p>
+      <p class="poco">Escríbela en el navegador de la tele, o escanea el código con la tablet. Luego toca «Pantalla completa».</p>`,
+    botones: [{ texto: 'Abrir aquí', valor: 'abrir' }, { texto: 'Listo', clase: 'btn-ambar', valor: true }],
+  }).then((v) => { if (v === 'abrir') window.open('/tablero.html', '_blank'); });
+}

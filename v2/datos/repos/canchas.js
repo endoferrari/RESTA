@@ -103,6 +103,8 @@ export function minutosJugados(f, cfgHoy, ahora) {
 /** Lo que cuesta esta reserva AHORA, según la configuración vigente. */
 function cobroDe(f, cfgHoy, ahora) {
   if (!['jugando', 'terminada', 'cobrada'].includes(f.estado)) return null;
+  // Las canchas de una reta no se cobran como renta: cada jugador paga la reta.
+  if (f.reta_id) return null;
   const cfg = configDe(f, cfgHoy);
   return cobroDeCancha(cfg, {
     dia: diaDeLaSemana(f.fecha),
@@ -125,6 +127,7 @@ function armar(f, cfg, ahora) {
     palasPrestadas: f.palas_prestadas, palasRentadas: f.palas_rentadas, palasDevueltas: f.palas_devueltas,
     pelotasPrestadas: f.pelotas_prestadas, pelotasDevueltas: f.pelotas_devueltas,
     semanal: f.semanal === 1, motivo: f.motivo, creadaPor: f.creada_nom, version: f.version,
+    retaId: f.reta_id ?? null,
     tramos: tramosDe(f.id),
   };
   r.palasFuera = palasFuera(r);
@@ -189,9 +192,11 @@ function exigirCancha(cfg, cancha) {
   return c;
 }
 
-function exigirReserva(id, estados) {
+function exigirReserva(id, estados, { deReta = false } = {}) {
   const f = fila(id);
   if (!f) throw alto('Esa reserva ya no existe.');
+  // Las canchas apartadas por una reta se manejan desde la reta.
+  if (f.reta_id && !deReta) throw alto('Esa cancha es de una reta: se maneja desde 🏆 Retas.');
   if (estados && !estados.includes(f.estado)) {
     const dice = {
       reservada: 'todavía no empieza', jugando: 'está jugando', terminada: 'ya terminó',
@@ -351,7 +356,7 @@ export function prestar({ id, palas = 0, rentadas = 0, pelotas = 0, usuario, aho
 
 export function devolver({ id, palas = 0, pelotas = 0, usuario, ahora = Date.now() }) {
   return enTransaccion(() => {
-    const f = exigirReserva(id);
+    const f = exigirReserva(id, null, { deReta: true });
     const r = armar(f, leerConfig(), ahora);
     palas = Math.min(r.palasFuera, Math.max(0, Math.trunc(Number(palas) || 0)));
     pelotas = Math.min(r.pelotasFuera, Math.max(0, Math.trunc(Number(pelotas) || 0)));
@@ -527,7 +532,7 @@ export function revisarRelojes(ahora = Date.now()) {
   const cfg = leerConfig();
   const cambiaron = [];
   const avisos = [];
-  const jugando = base().prepare("SELECT * FROM reservas_cancha WHERE estado = 'jugando'").all();
+  const jugando = base().prepare("SELECT * FROM reservas_cancha WHERE estado = 'jugando' AND reta_id IS NULL").all();
   for (const f of jugando) {
     if (sincronizar(f.id, ahora)) cambiaron.push(f.cuenta_id);
     const jug = minutosJugados(f, cfg, ahora);

@@ -49,10 +49,8 @@ El plan completo está en `PROPUESTA-RESTA-v2.md`.
    Chrome de la laptop del bar, Windows se quedó sin saber con qué abrir un
    enlace, y el botón viejo —que era un `<a target="_blank">`— dejó de hacer
    absolutamente nada, sin error ni aviso.
-2. **Canchas: lo que falta** — la pantalla para la tele de los jugadores,
-   repetir reservas cada semana (hoy sólo queda marcada) y las **retas**
-   (todos contra todos con lista de WhatsApp). Ver la nota de memoria del
-   proyecto y el prototipo «RESTA Canchas Prototipo».
+2. **Canchas: lo que falta** — repetir reservas cada semana (hoy sólo queda
+   marcada). Las retas y la pantalla de la tele ya están (29-nov-2026).
 3. **La lista de «lo vendido hoy» con cantidades**, que Rosendo pidió.
    El servidor ya la calcula —`vendidoHoy()` en `datos/repos/almacen.js`,
    ruta `GET /api/almacen/vendido`, y `api.vendidoHoy()` en el cliente—
@@ -144,7 +142,7 @@ tablas).
 ```bash
 cd v2
 npm install          # una sola vez
-npm test             # las pruebas (deben pasar 481/481)
+npm test             # las pruebas (deben pasar 519/519)
 npm run servidor     # levanta RESTA en http://localhost:8080
 npm run dev          # lo mismo, en la ventana de escritorio
 ```
@@ -243,6 +241,10 @@ v2/
 | Canchas: quién | Sólo caja (y admin) reserva, empieza, mueve, presta y aplica cortesías (`canchas.operar`). El mesero ve cómo van (`canchas.ver`) y anota en su cuenta. Precios: sólo admin. |
 | Canchas: palas | Se prestan (renta opcional, apagada de fábrica). Se piden al terminar, con «se quedan a consumir / ya se van», y otra vez al cobrar si faltan. No deja prestar más de las que hay. El botón de arranque dice cuántas hay fuera. |
 | Botón de arranque | Arriba de la barra lateral. Un toque va a Canchas, otro regresa a donde estabas. La clase es `boton-arranque`: `.arranque` ya era la pantalla de inicio en `base.css` (alto de pantalla completa) y lo estiraba como óvalo. |
+| Retas | Pestaña 🏆 Retas dentro de Canchas, en 5 pasos: invitación → lista → llegadas → rondas → cierre. Los jugadores se anotan en el grupo de WhatsApp escribiendo sólo «yo», «yo + Ana» o «ya no voy»; caja **pega el chat** y `leerChat()` (`nucleo/retas.js`) arma la lista: entiende el «Exportar chat» de Android y de iPhone, lo copiado en la computadora y la lista numerada vieja, quita repetidos y bajas, y respeta el máximo (en parejas fijas una pareja ocupa 2 lugares). RESTA **no manda mensajes**: escribe el texto y caja lo copia. Cada reta escoge: individual (pareja que rota) o parejas fijas; por tiempo o a puntos; precio fijo por persona o la renta repartida con `repartir()`. |
+| Retas: el cobro | **Sin pagos anticipados.** «Llegó» abre la cuenta «Reta · Nombre» con un renglón 🏆 (`familia = 'retas'`) y, si incluye bebida, se escoge cuál y se anota **de cortesía** (sale a barra y el almacén se entera). La reta aparta sus canchas con reservas normales (`reservas_cancha.reta_id`): nadie reserva encima, no dan avisos de reloj y no se cobran como renta. |
+| Retas: las rondas | `rondasIndividual()` prueba varias combinaciones por ronda (semilla fija: misma lista, mismas rondas) y se queda con la que menos repite pareja; juega primero quien lleva menos partidos y quien descansó la ronda pasada. Parejas fijas: todas contra todas por el método del círculo. Si llega alguien tarde, «rehacer» sólo toca las rondas sin marcador. |
+| Pantalla de la tele | `/tablero.html`, **sin PIN**, lee `GET /api/tablero` cada 5 s: ronda, cronómetro, marcadores, quién sigue, quién descansa y la tabla; sin reta, cómo van las canchas. **Nada de dinero, cuentas ni teléfonos** (lo comprueba una prueba). Se abre desde 🏆 Retas → «📺 Pantalla para la tele», con su QR. |
 | Plantilla de la carta | Se baja **llena** (`GET /api/carta/plantilla`), se corrige en Excel y se sube. La columna **Clave** ata cada renglón a su producto: permite renombrar sin duplicar, y es lo que distingue «mi carta completa» de «la lista del proveedor». Sólo con ella se ofrece dar de baja lo que falte — y **dar de baja, nunca borrar**, con la lista enfrente y la casilla apagada. |
 
 ---

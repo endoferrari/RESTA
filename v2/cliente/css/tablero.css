@@ -1,0 +1,94 @@
+/* ═════════════════════════════════════════════════════════════════════════
+   LA PANTALLA DE LA TELE
+   ─────────────────────────────────────────────────────────────────────────
+   Se lee desde la cancha, a varios metros: letras enormes, mucho contraste
+   y nada que no sirva para saber «¿cuánto queda?» y «¿cuándo me toca?».
+   Los colores salen de tokens.css, como en el resto de RESTA.
+   ═════════════════════════════════════════════════════════════════════════ */
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--negro-2); color: var(--fondo);
+  font-family: var(--letra); overflow: hidden;
+  display: flex; flex-direction: column;
+  font-size: clamp(14px, 1.35vw, 28px);
+}
+.tb-cabeza {
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
+  padding: .6em 1.2em; background: var(--verde-oscuro); border-bottom: 4px solid var(--ambar);
+}
+.tb-marca { font-weight: 900; font-size: 1.5em; letter-spacing: .08em; display: flex; gap: .4em; align-items: center; }
+.tb-titulo { font-weight: 800; font-size: 1.6em; text-align: center; }
+.tb-reloj { justify-self: end; font-size: 1.6em; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--lateral-suave); }
+#tb-cuerpo { flex: 1; min-height: 0; padding: 1em 1.2em; display: flex; flex-direction: column; gap: 1em; }
+.tb-espera { margin: auto; font-size: 2em; color: var(--lateral-suave); }
+
+/* El cronómetro de la ronda */
+.tb-ronda { display: flex; align-items: center; justify-content: space-between; gap: 1em; }
+.tb-ronda-num { font-size: 1.8em; font-weight: 800; }
+.tb-ronda-num small { display: block; font-size: .5em; color: var(--lateral-suave); font-weight: 600; letter-spacing: .1em; text-transform: uppercase; }
+.tb-crono {
+  font-size: 4.2em; font-weight: 900; font-variant-numeric: tabular-nums; line-height: 1;
+  padding: .1em .4em; border-radius: .25em; background: var(--verde-medio);
+}
+.tb-crono.poco { background: var(--ambar); }
+.tb-crono.fin { background: var(--peligro); animation: latido 1s steps(2) infinite; }
+@keyframes latido { 50% { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) { .tb-crono.fin { animation: none; } }
+
+.tb-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr); gap: 1em; }
+.tb-izq { display: flex; flex-direction: column; gap: 1em; min-height: 0; }
+
+/* Las canchas */
+.tb-canchas { display: grid; grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr)); gap: .8em; }
+.tb-cancha { border-radius: .6em; overflow: hidden; background: var(--pista); border: .25em solid var(--pista-afuera); display: flex; flex-direction: column; }
+.tb-cancha-cab { background: var(--pista-afuera); padding: .3em .6em; font-weight: 800; font-size: 1.05em; display: flex; justify-content: space-between; }
+.tb-equipo { display: flex; align-items: center; justify-content: space-between; gap: .5em; padding: .55em .7em; }
+.tb-equipo + .tb-equipo { border-top: .15em dashed var(--pista-raya); }
+.tb-nombres { font-weight: 800; font-size: 1.25em; line-height: 1.2; min-width: 0; overflow-wrap: anywhere; }
+.tb-pts { font-size: 2.4em; font-weight: 900; font-variant-numeric: tabular-nums; min-width: 1.6em; text-align: right; }
+.tb-equipo.gana { background: rgba(255,255,255,.14); }
+.tb-equipo.gana .tb-pts { color: var(--aviso-linea); }
+
+/* Lo que sigue */
+.tb-sigue { background: var(--verde-oscuro); border-radius: .6em; padding: .7em .9em; }
+.tb-sigue h3, .tb-tabla h3 { margin: 0 0 .4em; font-size: 1em; letter-spacing: .14em; text-transform: uppercase; color: var(--ambar); }
+.tb-sigue ul { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr)); gap: .6em; }
+.tb-sigue li { font-size: 1.05em; font-weight: 700; }
+.tb-sigue li small { display: block; color: var(--lateral-suave); font-weight: 600; }
+.tb-descansan { margin-top: .5em; color: var(--lateral-suave); font-size: .95em; }
+
+/* La tabla */
+.tb-tabla { background: var(--verde-oscuro); border-radius: .6em; padding: .7em .9em; min-height: 0; overflow: hidden; }
+.tb-tabla table { width: 100%; border-collapse: collapse; font-size: 1.05em; }
+.tb-tabla th { text-align: left; font-size: .7em; color: var(--lateral-suave); font-weight: 700; padding: .2em; text-transform: uppercase; letter-spacing: .08em; }
+.tb-tabla td { padding: .3em .2em; border-top: 1px solid var(--lateral-linea); font-variant-numeric: tabular-nums; }
+.tb-tabla td.n { font-weight: 900; width: 1.8em; }
+.tb-tabla tr.p1 td.n { color: var(--aviso-linea); }
+.tb-tabla td.g { font-weight: 900; text-align: right; }
+
+/* Sin reta: cómo van las canchas */
+.tb-libres { display: grid; grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr)); gap: 1em; flex: 1; }
+.tb-libre { border-radius: .7em; background: var(--pista); border: .3em solid var(--pista-afuera); padding: 1em; display: flex; flex-direction: column; gap: .5em; justify-content: center; text-align: center; }
+.tb-libre h2 { margin: 0; font-size: 1.6em; }
+.tb-libre .quien { font-size: 1.8em; font-weight: 900; }
+.tb-libre .tiempo { font-size: 3em; font-weight: 900; font-variant-numeric: tabular-nums; }
+.tb-libre .tiempo.extra { color: var(--aviso-linea); }
+.tb-libre .disp { font-size: 2em; font-weight: 900; color: var(--encendido); }
+.tb-libre .luego { color: var(--fondo); opacity: .85; font-size: 1.05em; }
+.tb-libre.apagada { background: var(--negro-1); border-color: var(--lateral-linea); }
+
+.tb-completa {
+  position: fixed; right: 1em; bottom: 1em; border: 0; border-radius: 99px; padding: .6em 1.1em;
+  background: var(--verde-medio); color: var(--fondo); font: inherit; font-weight: 700; opacity: .8; cursor: pointer;
+}
+.tb-completa[hidden] { display: none; }
+.tb-sin-red { position: fixed; left: 0; right: 0; bottom: 0; background: var(--peligro); color: var(--fondo); text-align: center; padding: .5em; font-weight: 800; }
+.tb-sin-red[hidden] { display: none; }
+
+@media (max-width: 900px) {
+  body { overflow: auto; font-size: 15px; }
+  .tb-grid { grid-template-columns: 1fr; }
+  .tb-canchas, .tb-libres, .tb-sigue ul { grid-template-columns: 1fr; }
+  .tb-crono { font-size: 2.6em; }
+}
