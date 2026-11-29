@@ -375,3 +375,51 @@ test('la tele enseña rol, tablas y llaves, sin dinero', () => {
     assert.ok(!texto.toLowerCase().includes(prohibido), `la tele no debe llevar «${prohibido}»`);
   }
 });
+
+/* ── Parte 4: el ranking ────────────────────────────────────────────────── */
+
+test('el ranking sale solo de los marcadores del torneo, con los campeones', async () => {
+  const Rk = await import('../datos/repos/ranking.js');
+  const lista = Rk.ranking();
+  assert.equal(lista.length, 40);                              // 20 parejas, 40 personas
+  assert.equal(lista[0].lugar, 1);
+  assert.ok(lista[0].puntos >= lista[lista.length - 1].puntos);
+  const campeones = lista.filter((j) => j.trofeos.length);
+  assert.equal(campeones.length, 6);                           // campeones de Oro, Plata y Bronce
+  // Quien no llegó a ninguna final: 5 por jugar el torneo, 3 por ganado y 1 por perdido.
+  const j = lista.find((x) => !x.historial.some((h) => /campeón/i.test(h.evento ?? '')));
+  assert.equal(j.puntos, 5 + j.ganados * 3 + j.perdidos * 1);
+  const sub = lista.find((x) => x.historial.some((h) => /Subcampeón Copa Oro/.test(h.evento ?? '')));
+  assert.equal(sub.puntos, 5 + sub.ganados * 3 + sub.perdidos * 1 + 20);
+  assert.ok(j.historial.length >= j.partidos);
+});
+
+test('ajustar el nivel de inicio y unir dos nombres de la misma persona', async () => {
+  const Rk = await import('../datos/repos/ranking.js');
+  const nuevo = Rk.ajustarJugador({ nombre: 'Doña Pelos', estrellas: 5, usuario: CAJA });
+  assert.equal(nuevo.estrellas, 5);
+  assert.equal(nuevo.partidos, 0);
+  const [a, b] = Rk.ranking().filter((x) => x.partidos);
+  const unido = Rk.unirJugadores({ clave: b.clave, con: a.clave, usuario: CAJA });
+  assert.equal(unido.partidos, a.partidos + b.partidos);
+  assert.deepEqual(unido.alias, [b.clave]);
+  assert.ok(!Rk.ranking().some((x) => x.clave === b.clave));
+  const separado = Rk.separarJugador({ clave: b.clave, usuario: CAJA });
+  assert.equal(separado.partidos, b.partidos);
+});
+
+test('un torneo nuevo toma el nivel de sus parejas del ranking', async () => {
+  const Rk = await import('../datos/repos/ranking.js');
+  Rk.ajustarJugador({ nombre: 'Estrella Uno', estrellas: 5, usuario: CAJA });
+  Rk.ajustarJugador({ nombre: 'Estrella Dos', estrellas: 5, usuario: CAJA });
+  const n = T.crearTorneo({ nombre: 'Winter', fecha1: '2027-01-09', usuario: CAJA });
+  const r = T.agregarParejas({ id: n.id, texto: 'Estrella Uno y Estrella Dos\nNuevo Uno y Nuevo Dos', usuario: CAJA });
+  const [fuerte, nueva] = r.torneo.parejas;
+  assert.equal(fuerte.nivel, 5);
+  assert.equal(nueva.nivel, 3);
+  Rk.ajustarJugador({ nombre: 'Nuevo Uno', estrellas: 1, usuario: CAJA });
+  Rk.ajustarJugador({ nombre: 'Nuevo Dos', estrellas: 1, usuario: CAJA });
+  const x = T.nivelesDelRanking({ id: n.id, usuario: CAJA });
+  assert.equal(x.cambiaron, 1);
+  assert.equal(x.torneo.parejas[1].nivel, 1);
+});

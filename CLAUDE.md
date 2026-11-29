@@ -54,8 +54,8 @@ El plan completo está en `PROPUESTA-RESTA-v2.md`.
    **Torneos** se construye por partes (pedido el 29-nov-2026, con el Excel
    del Fall Brawl): ✅ parte 1 (armar, inscripción y cobro, premios y
    costo-beneficio) · ✅ parte 2 (rol, en vivo, grupos) · ✅ parte 3
-   (copas del domingo, horario de cada día con hora meta, tele).
-   Faltan: 4 ranking e historial · 5 ligas.
+   (copas del domingo, horario de cada día con hora meta, tele) ·
+   ✅ parte 4 (ranking e historial). Falta: 5 ligas.
 3. **La lista de «lo vendido hoy» con cantidades**, que Rosendo pidió.
    El servidor ya la calcula —`vendidoHoy()` en `datos/repos/almacen.js`,
    ruta `GET /api/almacen/vendido`, y `api.vendidoHoy()` en el cliente—
@@ -147,7 +147,7 @@ tablas).
 ```bash
 cd v2
 npm install          # una sola vez
-npm test             # las pruebas (deben pasar 579/579)
+npm test             # las pruebas (deben pasar 590/590)
 npm run servidor     # levanta RESTA en http://localhost:8080
 npm run dev          # lo mismo, en la ventana de escritorio
 ```
@@ -260,6 +260,8 @@ v2/
 | Torneos: las copas | Al terminar los grupos (todos los marcadores, sin empates) se arman Oro / Plata / Bronce: `clasificar()` ordena por lugar en el grupo y luego ganados → diferencia → PF (con 4 grupos de 5 sale como el Excel: 1.º-2.º Oro, 3.º-4.º Plata, 5.º Bronce). `armarLlave()` siembra 1 contra la última y **cambia cruces para que en la primera ronda no se repita un partido del sábado**; si una copa no es de 2, 4 u 8, las mejores pasan directo. El ganador **avanza solo** a la siguiente ronda; corregir un marcador lo cambia allá, salvo que ese partido ya se haya jugado. Con las copas armadas, los marcadores del sábado no se tocan: se «deshacen las copas» (sólo sin marcadores de copa). `rolDeCopas()` pone cada ronda después de la que la alimenta y las finales al final, la de Oro la última, **sin dejarla sola en su turno**: así el Fall Brawl da 6 turnos el domingo, como el Excel (sola eran 7). |
 | Torneos: el horario de cada día | En «1 · Armar», cada día dice a qué hora empieza y acaba (turnos × minutos) y acepta una **hora meta** (`meta1`, `meta2`: «que el domingo acabe a la 1»). Si no da, ofrece con un toque **empezar antes** o **turnos más cortos** (`planDelDia()`, redondeado a 5 min hacia el lado seguro; nunca menos de 10 min por partido). En «4 · Rol», la tabla «El día de cada pareja»: a qué hora llega, en qué turnos juega, a qué hora se va y su espera más larga. Las copas el mismo día empiezan cuando acaban los grupos. |
 | Torneos: la tele | `/torneo-tele.html?id=N&vista=rotar|rol|grupos|llaves`, **sin PIN**, lee `GET /api/tablero/torneo/:id` cada 5 s (sin id: el torneo que se esté jugando). **Nada de dinero, cuotas, premios ni cuentas** (lo comprueba una prueba). Las llaves van **una copa a la vez**, cambiando cada 12 s por la hora: las tres juntas no caben en una tele. |
+| Ranking | Pestaña 📈 Ranking en Canchas. **Se calcula siempre** desde los marcadores de retas y torneos (`nucleo/ranking.js`, `datos/repos/ranking.js`): corregir un marcador viejo corrige el ranking solo. Dos números, como escogió Rosendo: **PUNTOS** visibles que nunca bajan (ganar 3, perder 1, ir a una reta 2, jugar un torneo 5, campeón Oro/Plata/Bronce 30/20/12, subcampeón 20/12/6) y **NIVEL** por dentro (Elo: 1000 = 3 ★, cada 100 una estrella; sube más si le ganas a alguien mejor; los primeros 10 partidos mueven más; con menos de 5 es «nuevo»). El periodo (este año, 3 meses) cambia los puntos, nunca el nivel. Lo único guardado es la tabla `jugadores`: el **nivel de inicio** que caja pone a alguien nuevo y las **uniones** («Carlos» = «Carlos Luna»), que se deshacen. |
+| Ranking: para qué sirve | Las parejas del torneo entran con el nivel del ranking (promedio de los dos; quien no ha jugado cuenta 3 ★) y «Poner los niveles del ranking» los pone al día, para que la serpentina arme grupos parejos. En las retas individuales, `rondasIndividual()` recibe el nivel de cada quien y prefiere partidos parejos (cada 50 de diferencia pesa como un rival repetido), sin dejar de evitar parejas repetidas. |
 | Plantilla de la carta | Se baja **llena** (`GET /api/carta/plantilla`), se corrige en Excel y se sube. La columna **Clave** ata cada renglón a su producto: permite renombrar sin duplicar, y es lo que distingue «mi carta completa» de «la lista del proveedor». Sólo con ella se ofrece dar de baja lo que falte — y **dar de baja, nunca borrar**, con la lista enfrente y la casilla apagada. |
 
 ---

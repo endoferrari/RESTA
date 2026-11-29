@@ -13,6 +13,7 @@ import { base, enTransaccion } from '../conexion.js';
 import { anotarEvento } from './eventos.js';
 import { leerAjuste } from './ajustes.js';
 import { abrirCuenta, anotarLinea, ponerCortesia, tocar } from './cuentas.js';
+import { nivelesPorNombre } from './ranking.js';
 import { leerConfig, reservasDelDia, hoyCanchas, minutoDelDia } from './canchas.js';
 import {
   plano, leerChat, rondasIndividual, rondasParejas, rondasQueCaben,
@@ -443,7 +444,8 @@ export function armarRondas({ id, usuario, ahora = Date.now() }) {
     if (r.formato === 'individual') {
       if ((quienes.nombres ?? []).length < 4) throw alto('Hacen falta al menos 4 jugadores que ya hayan llegado.');
       const caben = rondasQueCaben(r);
-      nuevas = rondasIndividual(quienes.nombres, r.canchas.length, Math.max(1, caben - desde + 1));
+      // Con el ranking, las parejas que rotan salen más parejas en nivel.
+      nuevas = rondasIndividual(quienes.nombres, r.canchas.length, Math.max(1, caben - desde + 1), nivelesPorNombre(quienes.nombres));
     } else {
       if ((quienes.parejas ?? []).length < 2) throw alto('Hacen falta al menos 2 parejas que ya hayan llegado.');
       nuevas = rondasParejas(quienes.parejas, r.canchas.length);

@@ -147,7 +147,12 @@ const clave = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
  * —así nadie descansa dos veces seguidas si se puede evitar— y se buscan
  * parejas y rivales que todavía no se hayan tocado.
  */
-export function rondasIndividual(nombres, canchas, cuantas) {
+export function rondasIndividual(nombres, canchas, cuantas, niveles = null) {
+  // Con el ranking, además de no repetir pareja, se buscan partidos parejos:
+  // cada 50 puntos de diferencia entre las dos parejas pesan como un rival
+  // repetido. Sin niveles, todo queda como antes.
+  const nivel = (i) => niveles?.[nombres[i]] ?? 0;
+  const disparejo = (a, b, c, d) => (niveles ? Math.floor(Math.abs(nivel(a) + nivel(b) - nivel(c) - nivel(d)) / 50) : 0);
   const n = nombres.length;
   const jugados = Array(n).fill(0);
   const juntos = {}, contra = {};
@@ -188,7 +193,8 @@ export function rondasIndividual(nombres, canchas, cuantas) {
             const c = libres[i], d = libres[j];
             const k = (juntos[clave(c, d)] ?? 0) * 100
               + (contra[clave(a, c)] ?? 0) + (contra[clave(a, d)] ?? 0)
-              + (contra[clave(b, c)] ?? 0) + (contra[clave(b, d)] ?? 0);
+              + (contra[clave(b, c)] ?? 0) + (contra[clave(b, d)] ?? 0)
+              + disparejo(a, b, c, d);
             if (k < cp) { cp = k; par = [i, j]; }
           }
         }

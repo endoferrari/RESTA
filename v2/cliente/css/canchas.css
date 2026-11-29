@@ -512,3 +512,24 @@ input[type="date"].campo.corto { min-width: 160px; }
 .llave-partido span.por-saber { color: var(--tinta-suave); font-style: italic; }
 .vistas-tele { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
 @media (max-width: 900px) { .plan-dias { grid-template-columns: 1fr; } }
+
+/* ── 📈 Ranking ─────────────────────────────────────────────────────────── */
+.ranking-arriba { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
+.ranking-arriba .campo { max-width: 260px; }
+.ranking-cuerpo { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr); gap: 14px; align-items: start; }
+.tabla-torneo.ranking tbody tr { cursor: pointer; }
+.tabla-torneo.ranking tbody tr:hover td { background: var(--gris-fondo); }
+.tabla-torneo.ranking tbody tr.sel td { background: var(--aviso-fondo); }
+.estrellas { color: var(--ambar); white-space: nowrap; letter-spacing: 1px; }
+.estrellas .apagada { color: var(--linea); }
+.estrellas small { color: var(--tinta-suave); letter-spacing: 0; }
+.estrellas.grande { font-size: 1.4rem; }
+.ficha-ranking { background: var(--tarjeta); border: 1px solid var(--linea); border-radius: 14px; padding: 12px 14px; position: sticky; top: 10px; display: grid; gap: 10px; }
+.ficha-ranking-cabeza { display: grid; gap: 4px; }
+.ficha-ranking-cabeza h3 { margin: 0; }
+.ficha-ranking-caja { border: 1px solid var(--linea); border-radius: 12px; padding: 8px 10px; }
+.ficha-ranking h4 { margin: 4px 0 0; }
+.historial-ranking { max-height: 420px; overflow-y: auto; }
+.historial-ranking .gano { color: var(--exito); font-weight: 800; white-space: nowrap; }
+.historial-ranking .perdio { color: var(--peligro); font-weight: 700; white-space: nowrap; }
+@media (max-width: 1000px) { .ranking-cuerpo { grid-template-columns: 1fr; } .ficha-ranking { position: static; } }

@@ -13,6 +13,8 @@ import { base, enTransaccion } from '../conexion.js';
 import { anotarEvento } from './eventos.js';
 import { abrirCuenta, quitarLinea, tocar } from './cuentas.js';
 import { leerConfig, minutoDelDia } from './canchas.js';
+import { nivelesPorNombre } from './ranking.js';
+import { estrellasDe } from '../../nucleo/ranking.js';
 import { plano } from '../../nucleo/retas.js';
 import { cobroDeCancha, diaDeLaSemana, textoHora, choqueCon, DIAS } from '../../nucleo/canchas.js';
 import {
@@ -604,6 +606,7 @@ export function agregarParejas({ id, texto, usuario }) {
 
   return enTransaccion(() => {
     const agregadas = [], repetidas = [], sinCupo = [], incompletas = [];
+    const niveles = nivelesPorNombre(leidas.flatMap((p) => [p.jugador1, p.jugador2]).filter(Boolean));
     let n = base().prepare("SELECT COUNT(*) AS n FROM torneos_parejas WHERE torneo_id = ? AND estado = 'inscrita'").get(id).n;
     let orden = base().prepare('SELECT COALESCE(MAX(orden), 0) AS o FROM torneos_parejas WHERE torneo_id = ?').get(id).o;
     for (const p of leidas) {
@@ -616,9 +619,10 @@ export function agregarParejas({ id, texto, usuario }) {
       if (ya) {
         base().prepare("UPDATE torneos_parejas SET estado = 'inscrita', orden = ? WHERE id = ?").run(++orden, ya.id);
       } else {
+        // Si ya jugaron antes, la pareja entra con su nivel del ranking (si no, 3 ★).
         base().prepare(`
-          INSERT INTO torneos_parejas (torneo_id, jugador1, jugador2, clave, orden) VALUES (?, ?, ?, ?, ?)
-        `).run(id, p.jugador1.slice(0, 40), p.jugador2.slice(0, 40), k, ++orden);
+          INSERT INTO torneos_parejas (torneo_id, jugador1, jugador2, clave, orden, nivel) VALUES (?, ?, ?, ?, ?, ?)
+        `).run(id, p.jugador1.slice(0, 40), p.jugador2.slice(0, 40), k, ++orden, nivelDePareja(p.jugador1, p.jugador2, niveles));
       }
       agregadas.push(nombre);
       n++;
@@ -1123,4 +1127,32 @@ export function tableroTorneo(id = null) {
       horario: t.plan ? { dia1: { inicio: t.plan.dia1.inicio, fin: t.plan.dia1.fin }, dia2: { inicio: t.plan.dia2.inicio, fin: t.plan.dia2.fin } } : null,
     },
   };
+}
+
+/* ── El nivel de las parejas, desde el ranking ─────────────────────────── */
+
+function nivelDePareja(j1, j2, n = null) {
+  const nombres = [j1, j2].filter(Boolean);
+  n ??= nivelesPorNombre(nombres);
+  return estrellasDe(nombres.reduce((s, x) => s + n[x], 0) / nombres.length);
+}
+
+/**
+ * Poner a todas las parejas el nivel que dice el ranking (el promedio de
+ * los dos). Así la serpentina arma grupos parejos sin que caja tenga que
+ * acordarse de quién juega bien.
+ */
+export function nivelesDelRanking({ id, usuario }) {
+  exigirTorneo(id, ['inscripcion']);
+  return enTransaccion(() => {
+    const parejas = base().prepare("SELECT * FROM torneos_parejas WHERE torneo_id = ? AND estado = 'inscrita'").all(id);
+    const niveles = nivelesPorNombre(parejas.flatMap((p) => [p.jugador1, p.jugador2]).filter(Boolean));
+    let cambiaron = 0;
+    for (const p of parejas) {
+      const nv = nivelDePareja(p.jugador1, p.jugador2, niveles);
+      if (nv !== p.nivel) { base().prepare('UPDATE torneos_parejas SET nivel = ? WHERE id = ?').run(nv, p.id); cambiaron++; }
+    }
+    anotarEvento({ tipo: 'torneo.niveles', referencia: `torneo:${id}`, usuario, detalle: { cambiaron } });
+    return { torneo: buscarTorneo(id), cambiaron };
+  });
 }

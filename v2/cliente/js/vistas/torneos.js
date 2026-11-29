@@ -42,15 +42,18 @@ const PASOS = [
   ['rol', '4 · Rol'], ['vivo', '5 · En vivo'], ['grupos', '6 · Grupos'],
   ['copas', '7 · Copas'], ['tele', '8 · Tele'], ['ranking', '9 · Ranking'],
 ];
-const LISTOS = new Set(['armar', 'inscripcion', 'premios', 'rol', 'vivo', 'grupos', 'copas', 'tele']);
+const LISTOS = new Set(['armar', 'inscripcion', 'premios', 'rol', 'vivo', 'grupos', 'copas', 'tele', 'ranking']);
 const COPAS = [['oro', '🥇 Copa Oro'], ['plata', '🥈 Copa Plata'], ['bronce', '🥉 Copa Bronce']];
 const ESTADO = {
   inscripcion: ['Inscripción abierta', 'chip-res'], grupos: ['● Grupos', 'chip-juego'],
   copas: ['● Copas', 'chip-juego'], cerrado: ['Terminó', 'chip-fin'], cancelado: ['Cancelado', 'chip-pala'],
 };
 
-export function iniciarTorneos({ leerConfig, abrirCuenta }) {
+let irARanking = () => {};
+
+export function iniciarTorneos({ leerConfig, abrirCuenta, irARanking: alRanking }) {
   config = leerConfig;
+  if (alRanking) irARanking = alRanking;
   alAbrirCuenta = abrirCuenta;
   const pantalla = $('pantalla-canchas');
   pantalla.addEventListener('click', (e) => { if (e.target.closest('#torneos-zona')) alTocar(e); });
@@ -218,7 +221,7 @@ function htmlNuevo() {
 function htmlTorneo(t) {
   const cuerpo = {
     armar: htmlArmar, inscripcion: htmlInscripcion, premios: htmlPremios,
-    rol: htmlRol, vivo: htmlVivo, grupos: htmlGrupos, copas: htmlCopas, tele: htmlTele,
+    rol: htmlRol, vivo: htmlVivo, grupos: htmlGrupos, copas: htmlCopas, tele: htmlTele, ranking: htmlRankingTorneo,
   }[T.paso]?.(t) ?? htmlProximamente();
   const nombres = t.canchas.map((c) => esc(config().canchas[c - 1]?.nombre ?? c)).join(', ');
   const porCobrar = (t.inscritas - t.pagaron) * t.cuota;
@@ -659,6 +662,12 @@ async function alTocar(e) {
     if (!(await confirmar('Cerrar el torneo', 'Quedan los campeones y la lista de premios para entregar.', '🏁 Cerrar'))) return;
     return mandar(`/api/torneos/${t.id}/cerrar`, {}, '🏁 Torneo cerrado. ¡Felicidades a los campeones!');
   }
+  if (que === 'niveles') {
+    const r = await mandar(`/api/torneos/${t.id}/niveles`, {}, null);
+    if (r) avisar(r.cambiaron ? `${nParejas(r.cambiaron)} con nivel nuevo. Vuelve a armar los grupos para que queden parejos.` : 'Los niveles ya estaban como dice el ranking');
+    return;
+  }
+  if (que === 'ir-ranking') return irARanking();
   if (que === 'abrir-tele') { window.open(urlTele(t, b.dataset.v), '_blank'); return; }
   if (que === 'qr-tele') return qrTele(t, b.dataset.v);
 
@@ -1029,4 +1038,22 @@ async function qrTele(t, vista) {
       <p class="poco">Escríbela en el navegador de la tele, o escanea el código con la tablet. Luego toca «Pantalla completa».</p>`,
     botones: [{ texto: 'Listo', clase: 'btn-ambar', valor: true }],
   });
+}
+
+/* ── Paso 9 · Ranking ──────────────────────────────────────────────────── */
+
+function htmlRankingTorneo(t) {
+  const inscritas = t.parejas.filter((p) => p.estado === 'inscrita').slice().sort((a, b) => b.nivel - a.nivel);
+  return `<div class="dos-cajas">
+    <div class="caja-config"><h3>El nivel de las parejas</h3>
+      <p class="poco">El nivel de cada pareja es el promedio de sus dos jugadores en el ranking (los que nunca han jugado cuentan como 3 ★). Con él, «Parejos por nivel» arma grupos sin un grupo «de la muerte».</p>
+      ${t.estado === 'inscripcion' && operar() ? '<div class="retas-arriba"><button class="btn btn-ambar" data-t="niveles">Poner los niveles del ranking</button></div>' : ''}
+      <table class="tabla-torneo"><thead><tr><th>Pareja</th><th>Nivel</th></tr></thead>
+        <tbody>${inscritas.map((p) => `<tr><td>${esc(p.nombre)}</td><td class="estrellas">${'★'.repeat(p.nivel)}</td></tr>`).join('')}</tbody></table>
+    </div>
+    <div class="caja-config"><h3>📈 El ranking</h3>
+      <p class="poco">Los marcadores de este torneo ya cuentan en el ranking de todos: puntos por jugar y por ganar, y los campeones de cada copa suman extra. Lo mismo las retas.</p>
+      <button class="btn" data-t="ir-ranking">Ver el ranking completo</button>
+    </div>
+  </div>`;
 }

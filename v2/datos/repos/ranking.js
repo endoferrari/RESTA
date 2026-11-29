@@ -1,0 +1,179 @@
+/**
+ * DATOS · RANKING E HISTORIAL
+ * ─────────────────────────────────────────────────────────────────────────────
+ * Junta todos los marcadores de retas y torneos y se los pasa a
+ * `nucleo/ranking.js`. No guarda puntos ni niveles: los calcula cada vez, así
+ * corregir un marcador de hace un mes corrige el ranking solo.
+ */
+
+import { base, enTransaccion } from '../conexion.js';
+import { anotarEvento } from './eventos.js';
+import { plano } from '../../nucleo/retas.js';
+import { calcularRanking, claveDe, PUNTOS } from '../../nucleo/ranking.js';
+
+function alto(mensaje) {
+  const e = new Error(mensaje);
+  e.statusCode = 400;
+  return e;
+}
+
+const NOMBRE_COPA = { oro: 'Copa Oro', plata: 'Copa Plata', bronce: 'Copa Bronce' };
+const NOMBRE_RONDA = { cuartos: 'cuartos', semis: 'semifinal', final: 'final' };
+
+/* ── Lo guardado a mano ────────────────────────────────────────────────── */
+
+function ajustes() {
+  const filas = base().prepare('SELECT * FROM jugadores').all();
+  const jugadores = {}, uniones = {};
+  for (const f of filas) {
+    if (f.unido_a) uniones[f.clave] = f.unido_a;
+    else jugadores[f.clave] = { nombre: f.nombre, estrellas: f.estrellas };
+  }
+  return { jugadores, uniones };
+}
+
+/* ── Juntar los marcadores ─────────────────────────────────────────────── */
+
+function partidosDeRetas(desde) {
+  return base().prepare(`
+    SELECT p.*, r.fecha, r.titulo FROM retas_partidos p JOIN retas r ON r.id = p.reta_id
+     WHERE r.estado <> 'cancelada' AND r.fecha >= ? AND p.puntos1 IS NOT NULL AND p.puntos2 IS NOT NULL
+  `).all(desde).map((p) => ({
+    fecha: p.fecha, orden: p.ronda * 10 + p.cancha, tipo: 'reta', evento: p.reta_id, nombreEvento: p.titulo,
+    etapa: `ronda ${p.ronda}`,
+    equipoA: JSON.parse(p.equipo1), equipoB: JSON.parse(p.equipo2), puntosA: p.puntos1, puntosB: p.puntos2,
+  }));
+}
+
+function partidosDeTorneos(desde) {
+  return base().prepare(`
+    SELECT p.*, t.nombre AS torneo, t.fecha1, t.fecha2,
+           a.jugador1 AS a1, a.jugador2 AS a2, b.jugador1 AS b1, b.jugador2 AS b2
+      FROM torneos_partidos p
+      JOIN torneos t ON t.id = p.torneo_id
+      JOIN torneos_parejas a ON a.id = p.pareja_a
+      JOIN torneos_parejas b ON b.id = p.pareja_b
+     WHERE t.estado <> 'cancelado' AND p.puntos_a IS NOT NULL AND p.puntos_b IS NOT NULL
+  `).all().map((p) => ({
+    fecha: p.dia === 2 ? (p.fecha2 || p.fecha1) : p.fecha1,
+    orden: (p.dia ?? 1) * 1000 + (p.turno ?? 0) * 10 + (p.cancha ?? 0),
+    tipo: 'torneo', evento: p.torneo_id, nombreEvento: p.torneo,
+    etapa: p.fase === 'grupos' ? `grupo ${String.fromCharCode(64 + (p.llave ?? 1))}` : `${NOMBRE_COPA[p.fase]} · ${NOMBRE_RONDA[p.ronda] ?? p.ronda}`,
+    equipoA: [p.a1, p.a2], equipoB: [p.b1, p.b2], puntosA: p.puntos_a, puntosB: p.puntos_b,
+  })).filter((p) => p.fecha >= desde);
+}
+
+/** Lo que suma sin ser partido: ir a una reta, jugar un torneo, quedar en una copa. */
+function extras(desde) {
+  const out = [];
+  for (const j of base().prepare(`
+    SELECT j.nombre, r.fecha, r.titulo FROM retas_jugadores j JOIN retas r ON r.id = j.reta_id
+     WHERE j.llego = 1 AND r.estado <> 'cancelada' AND r.fecha >= ?`).all(desde)) {
+    out.push({ fecha: j.fecha, nombre: j.nombre, puntos: PUNTOS.reta, motivo: `Fue a ${j.titulo}`, tipo: 'reta' });
+  }
+  for (const p of base().prepare(`
+    SELECT p.jugador1, p.jugador2, t.nombre, t.fecha1 FROM torneos_parejas p JOIN torneos t ON t.id = p.torneo_id
+     WHERE p.estado = 'inscrita' AND t.estado IN ('grupos','copas','cerrado') AND t.fecha1 >= ?`).all(desde)) {
+    for (const n of [p.jugador1, p.jugador2].filter(Boolean)) {
+      out.push({ fecha: p.fecha1, nombre: n, puntos: PUNTOS.torneo, motivo: `Jugó el ${p.nombre}`, tipo: 'torneo' });
+    }
+  }
+  // Campeones y subcampeones de cada copa: las finales con marcador.
+  for (const f of base().prepare(`
+    SELECT p.fase, p.puntos_a, p.puntos_b, t.nombre, COALESCE(t.fecha2, t.fecha1) AS fecha,
+           a.jugador1 AS a1, a.jugador2 AS a2, b.jugador1 AS b1, b.jugador2 AS b2
+      FROM torneos_partidos p JOIN torneos t ON t.id = p.torneo_id
+      JOIN torneos_parejas a ON a.id = p.pareja_a JOIN torneos_parejas b ON b.id = p.pareja_b
+     WHERE p.ronda = 'final' AND p.fase IN ('oro','plata','bronce') AND p.puntos_a IS NOT NULL
+       AND t.estado <> 'cancelado' AND COALESCE(t.fecha2, t.fecha1) >= ?`).all(desde)) {
+    const [campeon, sub] = f.puntos_a > f.puntos_b ? [[f.a1, f.a2], [f.b1, f.b2]] : [[f.b1, f.b2], [f.a1, f.a2]];
+    const [pc, ps] = PUNTOS.copa[f.fase];
+    for (const n of campeon.filter(Boolean)) out.push({ fecha: f.fecha, nombre: n, puntos: pc, motivo: `🏆 Campeón ${NOMBRE_COPA[f.fase]} · ${f.nombre}`, trofeo: true, tipo: 'torneo' });
+    for (const n of sub.filter(Boolean)) out.push({ fecha: f.fecha, nombre: n, puntos: ps, motivo: `🥈 Subcampeón ${NOMBRE_COPA[f.fase]} · ${f.nombre}`, tipo: 'torneo' });
+  }
+  return out;
+}
+
+/* ── Leer ──────────────────────────────────────────────────────────────── */
+
+/**
+ * El ranking. `desde` = AAAA-MM-DD para «este año» o «los últimos 3 meses».
+ * El NIVEL se calcula siempre con toda la historia (un buen jugador no deja
+ * de serlo porque cambie el periodo); los PUNTOS, sólo con el periodo.
+ */
+export function ranking({ desde = '0000-01-01' } = {}) {
+  const { jugadores, uniones } = ajustes();
+  const todo = calcularRanking([...partidosDeRetas('0000-01-01'), ...partidosDeTorneos('0000-01-01')], [], jugadores, uniones);
+  const periodo = calcularRanking([...partidosDeRetas(desde), ...partidosDeTorneos(desde)], extras(desde), jugadores, uniones);
+  const nivel = new Map(todo.map((j) => [j.clave, j]));
+  return periodo.map((j) => {
+    const t = nivel.get(j.clave);
+    return { ...j, nivel: t?.nivel ?? j.nivel, estrellas: t?.estrellas ?? j.estrellas, provisional: t?.provisional ?? true };
+  });
+}
+
+/** Un jugador con todo su historial. */
+export function fichaJugador(clave) {
+  const { uniones } = ajustes();
+  const k = claveDe(clave, uniones);
+  const j = ranking().find((x) => x.clave === k);
+  if (!j) return null;
+  const alias = Object.entries(uniones).filter(([, v]) => v === k).map(([a]) => a);
+  return { ...j, alias };
+}
+
+/** El nivel por dentro de cada nombre: { nombre: nivel }. Para armar canchas parejas. */
+export function nivelesPorNombre(nombres) {
+  const { uniones } = ajustes();
+  const porClave = new Map(ranking().map((j) => [j.clave, j.nivel]));
+  return Object.fromEntries(nombres.map((n) => [n, porClave.get(claveDe(n, uniones)) ?? 1000]));
+}
+
+/* ── Lo que caja ajusta ────────────────────────────────────────────────── */
+
+/** El nivel de inicio de alguien (y cómo se escribe su nombre). Vacío = 3 ★. */
+export function ajustarJugador({ clave, nombre, estrellas, usuario }) {
+  const k = plano(clave ?? nombre);
+  if (!k) throw alto('Escribe el nombre del jugador.');
+  const e = estrellas == null || estrellas === '' ? null : Math.trunc(Number(estrellas));
+  if (e != null && !(e >= 1 && e <= 5)) throw alto('El nivel va de 1 a 5 estrellas.');
+  const ya = base().prepare('SELECT * FROM jugadores WHERE clave = ?').get(k);
+  const limpio = String(nombre ?? ya?.nombre ?? clave).trim().replace(/\s+/g, ' ').slice(0, 40);
+  if (plano(limpio) !== k) throw alto('Sólo se pueden cambiar mayúsculas y acentos del nombre; si es otra persona, únelos.');
+  base().prepare(`
+    INSERT INTO jugadores (clave, nombre, estrellas) VALUES (?, ?, ?)
+    ON CONFLICT(clave) DO UPDATE SET nombre = excluded.nombre, estrellas = excluded.estrellas, cambiado = datetime('now','localtime')
+  `).run(k, limpio, e);
+  anotarEvento({ tipo: 'jugador.ajustar', referencia: `jugador:${k}`, usuario, detalle: { estrellas: e } });
+  return fichaJugador(k);
+}
+
+/**
+ * «Carlos» es el mismo que «Carlos Luna»: lo de `clave` pasa a contar para
+ * `con`. No se pierde nada: se deshace con `separarJugador`.
+ */
+export function unirJugadores({ clave, con, usuario }) {
+  const { uniones } = ajustes();
+  const k = plano(clave), destino = claveDe(con, uniones);
+  if (!k || !destino) throw alto('Escoge a las dos personas.');
+  if (k === destino) throw alto('Es la misma persona.');
+  return enTransaccion(() => {
+    const nombre = base().prepare('SELECT nombre FROM jugadores WHERE clave = ?').get(k)?.nombre ?? clave;
+    base().prepare(`
+      INSERT INTO jugadores (clave, nombre, unido_a) VALUES (?, ?, ?)
+      ON CONFLICT(clave) DO UPDATE SET unido_a = excluded.unido_a, cambiado = datetime('now','localtime')
+    `).run(k, String(nombre).trim(), destino);
+    // Quien apuntaba al que se une, ahora apunta al bueno.
+    base().prepare('UPDATE jugadores SET unido_a = ? WHERE unido_a = ?').run(destino, k);
+    anotarEvento({ tipo: 'jugador.unir', referencia: `jugador:${k}`, usuario, detalle: { con: destino } });
+    return fichaJugador(destino);
+  });
+}
+
+export function separarJugador({ clave, usuario }) {
+  const k = plano(clave);
+  const r = base().prepare("UPDATE jugadores SET unido_a = NULL, cambiado = datetime('now','localtime') WHERE clave = ? AND unido_a IS NOT NULL").run(k);
+  if (!r.changes) throw alto('Ese nombre no estaba unido con nadie.');
+  anotarEvento({ tipo: 'jugador.separar', referencia: `jugador:${k}`, usuario, detalle: {} });
+  return fichaJugador(k);
+}

@@ -228,7 +228,7 @@ conectar({
     }
     // Otra tablet movió una reta (llegó alguien, un marcador, otra ronda).
     if (mensaje.tipo === 'retas.cambio') alCambiarLasRetas();
-    if (mensaje.tipo === 'torneos.cambio') alCambiarLosTorneos();
+    if (mensaje.tipo === 'torneos.cambio' || mensaje.tipo === 'ranking.cambio' || mensaje.tipo === 'retas.cambio') alCambiarLosTorneos();
     // El reloj de una cancha cumplió la hora o la media: sale en todas.
     if (mensaje.tipo === 'canchas.aviso' && canchasActivas()) alAvisoDelReloj(mensaje);
 
