@@ -15,7 +15,7 @@
 
 import { api } from '../api.js';
 import { puede } from '../estado.js';
-import { $, esc, avisar, confirmar, pedirTexto, ventana } from '../ui.js';
+import { $, esc, avisar, confirmar, pedirTexto, ventana, pintarConservando } from '../ui.js';
 import { formatear, aCentavos } from '/nucleo/dinero.js';
 import { textoHora } from '/nucleo/canchas.js';
 import { svgQR } from '../qr.js';
@@ -101,10 +101,8 @@ async function cargar(id = T.torneo?.id ?? null, { cerrar = false } = {}) {
 function repintar() {
   const zona = document.getElementById('torneos-zona');
   if (!zona) return;
-  // Repintar no debe tirar lo que alguien está escribiendo en la lista de parejas.
-  const texto = document.getElementById('torneo-parejas')?.value;
-  zona.innerHTML = htmlInterior();
-  if (texto) { const t = document.getElementById('torneo-parejas'); if (t) t.value = texto; }
+  // Repintar no debe tirar lo que alguien está escribiendo (la lista de parejas, un marcador).
+  pintarConservando(zona, htmlInterior());
 }
 
 /** Lo que canchas.js pone dentro de su pantalla cuando la pestaña es 🏅. */
@@ -717,13 +715,21 @@ async function alCambiar(e) {
   if (el.dataset.campoT && T.borrador && T.creando) {
     const c = el.dataset.campoT;
     T.borrador[c] = ['inicio1', 'inicio2', 'maxParejas'].includes(c) ? Number(el.value) : el.value;
-    return repintar();
+    // Las copas, al día siguiente de los grupos (antes se quedaban en la
+    // fecha de fábrica y salía «las copas no pueden ser antes que los grupos»).
+    if (c === 'fecha1' && T.borrador.dosDias) {
+      const [a, m, d] = el.value.split('-').map(Number);
+      T.borrador.fecha2 = new Date(a, m - 1, d + 1).toLocaleDateString('sv-SE');
+      return repintar();
+    }
+    // Sin redibujar: el «change» llega justo al tocar otro botón y se perdía ese toque.
+    return;
   }
   if (el.dataset.dinero) {
     const v = aCentavos(el.value || '0');
     if (v == null) { avisar('Esa cantidad no se entiende. Escribe sólo números, por ejemplo 1200.', true); return repintar(); }
     const campo = el.dataset.dinero;
-    if (T.creando) { T.borrador[campo] = v; return repintar(); }
+    if (T.creando) { T.borrador[campo] = v; return; }
     if (campo.startsWith('premio:')) {
       const [, copa, k] = campo.split(':');
       const premios = structuredClone(t.premios);

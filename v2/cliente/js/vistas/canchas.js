@@ -92,7 +92,13 @@ export async function cargarCanchas(fecha = null) {
     Object.assign(C, { fecha: r.fecha, hoy: r.hoy, minuto: r.minuto, reservas: r.reservas, config: r.config });
     if (C.vista === 'semana') await cargarSemana();
     pintarLeds();
-    if (estado.vista === 'canchas') pintarCanchas();
+    if (estado.vista === 'canchas') {
+      // En Retas, Torneos, Ranking y Precios la pantalla es de quien escribe:
+      // el reloj de cada 30 s sólo pone al día los avisos de arriba. Antes la
+      // redibujaba entera y se borraba el chat a medio pegar o el marcador.
+      if (['retas', 'torneos', 'ranking', 'config'].includes(C.vista) && document.getElementById('avisos-canchas-zona')) pintarAvisosSolos();
+      else pintarCanchas();
+    }
   } catch (e) {
     if (e.codigo !== 401) avisar(e.message, true);
   }
@@ -181,8 +187,17 @@ function avisosActuales() {
     lista.push({ k, tipo: 'tiempo', r, txt: `${nombreCancha(r.cancha)} · ${r.nombre} lleva ${textoDuracion(r.ultimoAviso)} jugando`, sub });
   }
   for (const s of C.reservas.filter((x) => x.estado === 'reservada' && !x.retaId && !x.torneoId && x.inicio <= C.minuto)) {
-    const ocupa = C.reservas.find((x) => x.estado === 'jugando' && x.cancha === s.cancha);
-    if (ocupa) {
+    // Una reta o un torneo no «ocupan» la cancha fuera de su horario.
+    const ocupa = C.reservas.find((x) => x.estado === 'jugando' && x.cancha === s.cancha && !x.retaId && !x.torneoId);
+    const vencida = s.fin != null && C.minuto >= s.fin;
+    if (vencida && !C.vistos.has(`v${s.id}`)) {
+      // Antes seguía diciendo «ya puede empezar» a las 4 de la tarde por una reserva de 9 a 10.
+      lista.push({ k: `v${s.id}`, tipo: 'vencida', r: s,
+        txt: `Ya pasó la hora de ${s.nombre} en ${nombreCancha(s.cancha)} y no empezó`,
+        sub: `Reservó de ${textoHora(s.inicio)} a ${textoHora(s.fin)}. ¿No llegó?` });
+    } else if (vencida) {
+      continue;
+    } else if (ocupa) {
       lista.push({ k: `c${s.id}`, tipo: 'choque', r: ocupa, s,
         txt: `Ya es hora de ${s.nombre} en ${nombreCancha(s.cancha)}, y ${ocupa.nombre} sigue jugando`,
         sub: 'Pasa a uno de los dos a otra cancha libre para que nadie espere.' });
@@ -209,17 +224,25 @@ function htmlAvisos() {
         ? `<button class="btn btn-chico btn-oscuro" data-accion="mover" data-id="${a.r.id}">Pasar a ${esc(a.r.nombre)}</button>
            <button class="btn btn-chico" data-accion="mover" data-id="${a.s.id}">Pasar a ${esc(a.s.nombre)}</button>`
         : '<small>Avisa a caja</small>';
+    } else if (a.tipo === 'vencida') {
+      b = operar() ? `<button class="btn btn-chico btn-oscuro" data-accion="no-llego" data-id="${a.r.id}">No llegó</button>
+           <button class="btn btn-chico" data-enterado="${a.k}">Enterado</button>` : '<small>Avisa a caja</small>';
     } else if (operar()) {
       b = `<button class="btn btn-chico btn-oscuro" data-accion="empezar" data-id="${a.r.id}">▶ Empezar</button>
            <button class="btn btn-chico" data-enterado="${a.k}">Aún no llega</button>`;
     }
-    const icono = { tiempo: '⏱', choque: '⚠️', listo: '🟦' }[a.tipo];
+    const icono = { tiempo: '⏱', choque: '⚠️', listo: '🟦', vencida: '⌛' }[a.tipo];
     return `<div class="aviso-cancha aviso-${a.tipo}"><span class="aviso-icono">${icono}</span>
       <span class="aviso-texto">${esc(a.txt)}<small>${esc(a.sub)}</small></span>${b}</div>`;
   }).join('')}</div>`;
 }
 
 /* ── La pantalla ───────────────────────────────────────────────────────── */
+
+function pintarAvisosSolos() {
+  const z = document.getElementById('avisos-canchas-zona');
+  if (z) z.innerHTML = C.vista !== 'config' ? htmlAvisos() : '';
+}
 
 export function pintarCanchas() {
   const cont = $('canchas-contenido');
@@ -254,7 +277,7 @@ export function pintarCanchas() {
     C.sel = (C.reservas.find((r) => r.estado === 'jugando') ?? C.reservas.find((r) => r.estado === 'reservada'))?.id ?? null;
   }
   cont.innerHTML = `
-    ${C.vista !== 'config' ? htmlAvisos() : ''}
+    <div id="avisos-canchas-zona">${C.vista !== 'config' ? htmlAvisos() : ''}</div>
     <div class="pestanas-canchas" role="tablist">${pestañas.map(([k, t]) =>
       `<button class="pestana" role="tab" aria-selected="${C.vista === k || (k === 'retas' && C.vista === 'config')}" data-vista="${k}">${t}</button>`).join('')}</div>
     ${conFicha ? htmlDias() : ''}

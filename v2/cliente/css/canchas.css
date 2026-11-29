@@ -106,6 +106,7 @@
 .aviso-tiempo { background: var(--aviso-fondo); color: var(--aviso); border-color: var(--aviso-linea); }
 .aviso-choque { background: var(--peligro-fondo); color: var(--peligro); border-color: var(--peligro); }
 .aviso-listo  { background: var(--azul-fondo); color: var(--azul); border-color: var(--azul); }
+.aviso-vencida { background: var(--aviso-fondo); color: var(--aviso); border-color: var(--aviso-linea); }
 
 .pestanas-canchas { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
 .pestana {

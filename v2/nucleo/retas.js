@@ -31,7 +31,15 @@ const ANDROID = /^\d{1,2}\/\d{1,2}\/\d{2,4},?\s+\d{1,2}:\d{2}(?::\d{2})?\s*(?:[a
 const CORCHETES = /^\[[^\]]*\d{1,2}:\d{2}[^\]]*\]\s*([^:]+?):\s?(.*)$/;
 const NUMERADA = /^\s*\d{1,2}[.)-]\s*(.+)$/;
 
-const BAJA = /\b(ya no voy|no voy|me bajo|bajame|borrame|cancelo|no podre|no puedo ir|ya no puedo)\b/;
+const BAJA = /\b(ya no voy|no voy|me bajo|bajame|borrame|cancelo|no podre|no puedo ir|ya no puedo|no puedo|no voy a poder|no alcanzo|no llego|no asisto|no ire)\b/;
+
+// Lo que viene después de «con», «y», «más» o «+» y NO es el nombre de una
+// pareja: «llego más tarde», «voy con todo», «yo y ella». Encontrado en la
+// revisión del 29-nov-2026: creaba jugadores fantasma («tarde», «todo»).
+const NO_ES_NOMBRE = new Set(['tarde', 'temprano', 'todo', 'toda', 'todos', 'todas', 'gusto', 'ganas', 'mucho', 'poco',
+  'rato', 'retraso', 'ustedes', 'ellos', 'ellas', 'ella', 'el', 'la', 'los', 'las', 'mi', 'mis', 'un', 'una', 'alguien',
+  'quien', 'pareja', 'cualquiera', 'que', 'lo', 'nosotros', 'gente', 'hambre', 'sed', 'pala', 'palas', 'raqueta',
+  'tiempo', 'calma', 'prisa', 'retardo', 'bebida', 'cerveza', 'amigos', 'amigo', 'amiga', 'otro', 'otra', 'uno']);
 const ALTA = /^(yo|voy|va|vamos|me apunto|me anoto|apuntame|anotame|\+ ?1|presente|dentro|confirmo|entro|yo voy|yo entro|cuenten conmigo)\b/;
 const PAREJA = /(?:\+\s*1?\s*|\s(?:y|con|m[aá]s)\s+)([A-Za-zÁÉÍÓÚÜÑáéíóúüñ][A-Za-zÁÉÍÓÚÜÑáéíóúüñ .]{1,24})$/i;
 
@@ -111,7 +119,8 @@ export function leerChat(texto, { formato = 'individual', max = 18, ignorar = []
     if (BAJA.test(t)) { baja(de, linea); continue; }
     if (ALTA.test(t) || t === '+1') {
       const p = msg.replace(/[!¡.,🙋‍♂️🙋‍♀️]+$/u, '').trim().match(PAREJA);
-      const pareja = p && !/^1$/.test(p[1].trim()) ? p[1].trim() : null;
+      const primera = p ? plano(p[1]).split(' ')[0] : '';
+      const pareja = p && !/^1$/.test(p[1].trim()) && !NO_ES_NOMBRE.has(primera) ? p[1].trim() : null;
       alta(de, pareja, linea);
       continue;
     }
@@ -147,7 +156,7 @@ const clave = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
  * —así nadie descansa dos veces seguidas si se puede evitar— y se buscan
  * parejas y rivales que todavía no se hayan tocado.
  */
-export function rondasIndividual(nombres, canchas, cuantas, niveles = null) {
+export function rondasIndividual(nombres, canchas, cuantas, niveles = null, previos = []) {
   // Con el ranking, además de no repetir pareja, se buscan partidos parejos:
   // cada 50 puntos de diferencia entre las dos parejas pesan como un rival
   // repetido. Sin niveles, todo queda como antes.
@@ -160,6 +169,19 @@ export function rondasIndividual(nombres, canchas, cuantas, niveles = null) {
   const porCancha = Math.min(canchas, Math.floor(n / 4));
   if (!porCancha) return rondas;
   let descansoAnterior = new Set();
+
+  // Lo que ya se jugó cuenta: al rehacer las rondas (llegó alguien tarde) no
+  // se repiten las parejas de antes. Antes se empezaba de cero y volvía a
+  // salir la pareja Ana/Beto de la ronda 1.
+  const idx = new Map(nombres.map((n, i) => [n, i]));
+  for (const p of previos ?? []) {
+    const e1 = (p.equipo1 ?? []).map((n) => idx.get(n)).filter((x) => x != null);
+    const e2 = (p.equipo2 ?? []).map((n) => idx.get(n)).filter((x) => x != null);
+    if (e1.length === 2) juntos[clave(e1[0], e1[1])] = (juntos[clave(e1[0], e1[1])] ?? 0) + 1;
+    if (e2.length === 2) juntos[clave(e2[0], e2[1])] = (juntos[clave(e2[0], e2[1])] ?? 0) + 1;
+    for (const x of e1) for (const y of e2) contra[clave(x, y)] = (contra[clave(x, y)] ?? 0) + 1;
+    for (const x of [...e1, ...e2]) jugados[x]++;
+  }
 
   for (let r = 0; r < cuantas; r++) {
     // Juegan primero los que llevan menos partidos; entre iguales, quien

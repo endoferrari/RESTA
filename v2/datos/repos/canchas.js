@@ -273,7 +273,9 @@ function prestarEnFila(f, { palas = 0, rentadas = 0, pelotas = 0 }, cfg, usuario
   // quedan 2. Mejor saberlo en la tablet que en la cancha.
   const fuera = base().prepare(`
     SELECT COALESCE(SUM(palas_prestadas + palas_rentadas - palas_devueltas), 0) AS n
-      FROM reservas_cancha WHERE estado IN ('jugando','terminada')
+      FROM reservas_cancha WHERE palas_prestadas + palas_rentadas > palas_devueltas
+      -- Las que no regresaron siguen fuera aunque la cuenta ya se haya cobrado:
+      -- antes volvían a «haber» y se prestaban palas que no estaban (19 fuera, 12 prestadas más).
   `).get().n;
   const disponibles = cfg.palas - cfg.palasDanadas - fuera;
   if (palas + rentadas > disponibles) {
@@ -312,6 +314,7 @@ export function empezar({ id, palas = 0, rentadas = 0, pelotas = 0, usuario, aho
   return enTransaccion(() => {
     const f = exigirReserva(id, ['reservada']);
     exigirCancha(cfg, f.cancha);
+    if (f.fecha !== hoy(ahora)) throw alto(`Esa reserva es del ${f.fecha.split('-').reverse().join('/')}: sólo se empieza el día que toca.`);
     const ocupada = base().prepare(
       "SELECT nombre FROM reservas_cancha WHERE cancha = ? AND estado = 'jugando' AND id <> ?"
     ).get(f.cancha, id);

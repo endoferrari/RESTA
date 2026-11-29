@@ -123,8 +123,16 @@ export function registrarRutasCuentas(app) {
       );
     }
 
-    const cuenta = conFolio(peticion, '/api/cuentas/:id/lineas/:lineaId', () =>
-      quitarLinea({ cuentaId, lineaId, cant, motivo, usuario }));
+    let cuenta;
+    try {
+      cuenta = conFolio(peticion, '/api/cuentas/:id/lineas/:lineaId', () =>
+        quitarLinea({ cuentaId, lineaId, cant, motivo, usuario }));
+    } catch (e) {
+      // «La reta no se quita de la cuenta…» es un aviso para la persona, no una
+      // falla: sin esto salía «Algo falló» (revisión del 29-nov-2026).
+      if (!e.statusCode) e.statusCode = 400;
+      throw e;
+    }
 
     avisarCambio(cuenta);
     return { ok: true, cuenta };

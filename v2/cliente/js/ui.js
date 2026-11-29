@@ -152,3 +152,29 @@ export function pedirTexto(titulo, etiqueta, { sugerencias = [], valor = '' } = 
     },
   });
 }
+
+/**
+ * Redibujar una zona sin perder lo que alguien está escribiendo en ella.
+ * Cuando otra tablet cambia algo, la pantalla se vuelve a pintar; sin esto
+ * se borraba el chat a medio pegar, el nombre a medio escribir o el
+ * marcador, y el cursor se iba. Se respetan: el campo que tiene el cursor y
+ * los recuadros de texto largos (textarea) que traían algo escrito.
+ */
+export function pintarConservando(zona, html) {
+  if (!zona) return;
+  const clave = (el) => el.id ? `#${el.id}` : [...el.attributes].filter((a) => a.name.startsWith('data-')).map((a) => `[${a.name}="${a.value}"]`).join('');
+  const activo = zona.contains(document.activeElement) && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName) ? document.activeElement : null;
+  const guardados = [];
+  for (const el of zona.querySelectorAll('textarea')) if (el.value && clave(el)) guardados.push([clave(el), el.value]);
+  const foco = activo && clave(activo) ? { k: clave(activo), v: activo.value, i: activo.selectionStart, f: activo.selectionEnd } : null;
+  zona.innerHTML = html;
+  for (const [k, v] of guardados) { const el = zona.querySelector(k); if (el && el.tagName === 'TEXTAREA') el.value = v; }
+  if (foco) {
+    const el = zona.querySelector(foco.k);
+    if (el) {
+      el.value = foco.v;
+      el.focus();
+      try { el.setSelectionRange(foco.i, foco.f); } catch { /* number/date no dejan */ }
+    }
+  }
+}

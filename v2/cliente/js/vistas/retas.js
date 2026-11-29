@@ -16,7 +16,7 @@
 
 import { api } from '../api.js';
 import { estado, puede } from '../estado.js';
-import { $, esc, avisar, ventana, confirmar, pedirTexto } from '../ui.js';
+import { $, esc, avisar, ventana, confirmar, pedirTexto, pintarConservando } from '../ui.js';
 import { formatear, aCentavos } from '/nucleo/dinero.js';
 import { textoHora } from '/nucleo/canchas.js';
 import { svgQR } from '../qr.js';
@@ -157,7 +157,7 @@ function pasoSugerido(r) {
 
 function repintar() {
   const zona = document.getElementById('retas-zona');
-  if (zona) zona.innerHTML = htmlInterior();
+  if (zona) pintarConservando(zona, htmlInterior());
   // El cronómetro corre solo mientras se mira una reta en juego.
   clearInterval(temporizador);
   if (R.reta?.estado === 'jugando') { temporizador = setInterval(moverCronometro, 1000); moverCronometro(); }
@@ -341,7 +341,7 @@ function htmlLlegadas(r) {
       <div class="acc">${!j.llego && operar() ? `<button class="btn btn-oscuro" data-r="llego" data-id="${j.id}">Llegó</button>`
         : j.llego ? `<button class="btn" data-r="cuenta" data-id="${j.cuentaId}">Abrir su cuenta</button>` : ''}</div></div>`).join('')}</div>
     ${!anotados.length ? '<p class="poco">Primero arma la lista en el paso 2.</p>' : ''}
-    ${operar() && r.llegaron >= 4 ? `<button class="btn btn-ambar" data-r="armar">Armar las rondas con los ${r.llegaron} que llegaron →</button>` : ''}
+    ${operar() && r.puedeArmar ? `<button class="btn btn-ambar" data-r="armar">Armar las rondas con los ${r.llegaron} que llegaron →</button>` : ''}
   </div>`;
 }
 
@@ -349,7 +349,7 @@ function htmlRondas(r) {
   if (!r.rondas.length) {
     return `<div class="caja-config"><h3>Todavía no hay rondas</h3>
       <p class="poco">Se arman solas con los que ya llegaron: ${r.formato === 'individual' ? 'cada ronda te toca otra pareja y nadie descansa dos veces seguidas si se puede evitar' : 'cada pareja juega contra todas las demás'}.</p>
-      ${operar() ? `<button class="btn btn-ambar" data-r="armar" ${r.llegaron < 4 ? 'disabled' : ''}>Armar las rondas (${r.llegaron} llegaron)</button>` : ''}</div>`;
+      ${operar() ? `<button class="btn btn-ambar" data-r="armar" ${r.puedeArmar ? '' : 'disabled'}>Armar las rondas (${r.llegaron} llegaron)</button>` : ''}</div>`;
   }
   const actual = r.estado === 'jugando' ? r.rondaActual : 1;
   const ronda = r.rondas.find((x) => x.numero === actual) ?? r.rondas[0];
@@ -509,7 +509,9 @@ async function alCambiar(e) {
       R.borrador.precio = v;
     } else if (['inicio', 'fin', 'max'].includes(c)) R.borrador[c] = Number(t.value);
     else R.borrador[c] = t.value;
-    return repintar();
+    // Sin redibujar: el «change» llega al salir del campo, justo cuando se toca
+    // otro botón, y redibujar hacía que ese primer toque se perdiera.
+    return;
   }
   if (t.dataset.partido) {
     // Se manda cuando están los dos marcadores del partido.
@@ -527,7 +529,9 @@ async function llegoVentana(r, jugadorId) {
   if (r.bebida) {
     // La bebida de cortesía: se escoge cuál, para que salga a barra y el
     // almacén sepa qué se fue, aunque no se cobre.
-    const bebidas = estado.menu.productos.filter((p) => ['Bebidas', 'Refrescos'].includes(p.familia));
+    // Sólo las que no cuestan más que la reta (el servidor también lo revisa):
+    // así no se va de cortesía una botella de vino.
+    const bebidas = estado.menu.productos.filter((p) => ['Bebidas', 'Refrescos'].includes(p.familia) && (r.cobro !== 'fijo' || p.precio <= r.precio));
     productoId = await ventana({
       titulo: `${j.nombre} llegó · ¿qué bebida de cortesía?`,
       cuerpo: `<p class="poco">Se anota de cortesía en su cuenta. Lo demás que pida se cobra normal.</p>

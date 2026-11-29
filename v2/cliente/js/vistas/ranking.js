@@ -11,7 +11,7 @@
 
 import { api } from '../api.js';
 import { puede } from '../estado.js';
-import { esc, avisar, confirmar } from '../ui.js';
+import { esc, avisar, confirmar, pintarConservando } from '../ui.js';
 
 const K = { lista: null, error: null, cargando: false, periodo: 'todo', buscar: '', sel: null, ficha: null };
 const operar = () => puede('canchas.operar');
@@ -53,7 +53,7 @@ async function cargar() {
 
 function repintar() {
   const z = document.getElementById('ranking-zona');
-  if (z) z.innerHTML = htmlInterior();
+  if (z) pintarConservando(z, htmlInterior());
 }
 
 export function htmlRanking() {

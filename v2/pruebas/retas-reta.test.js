@@ -118,7 +118,9 @@ test('llegan los demás, se arman las rondas y empieza', () => {
   r = R.empezarReta({ id: reta.id, usuario: CAJA, ahora: a(14) });
   assert.equal(r.estado, 'jugando');
   assert.equal(r.rondaActual, 1);
-  assert.equal(C.reservasDelDia(FECHA, a(14)).filter((x) => x.retaId && x.estado === 'jugando').length, 3);
+  // Las canchas siguen «reservadas» en su horario: marcarlas «jugando» al empezar
+  // temprano las bloqueaba fuera de la hora de la reta (revisión del 29-nov-2026).
+  assert.equal(C.reservasDelDia(FECHA, a(14)).filter((x) => x.retaId && x.estado === 'reservada').length, 3);
 });
 
 test('el cronómetro de la ronda cuenta hacia atrás', () => {
