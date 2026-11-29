@@ -14,6 +14,7 @@ import { anotarEvento } from './eventos.js';
 import { leerAjuste } from './ajustes.js';
 import { abrirCuenta, anotarLinea, ponerCortesia, tocar } from './cuentas.js';
 import { nivelesPorNombre } from './ranking.js';
+import { registrarSinFallar, vincularCuenta, anotarEventoCliente } from './clientes.js';
 import { leerConfig, reservasDelDia, hoyCanchas, minutoDelDia } from './canchas.js';
 import {
   plano, leerChat, rondasIndividual, rondasParejas, rondasQueCaben,
@@ -301,6 +302,12 @@ export function guardarLista({ id, texto, usuario, ahora = Date.now() }) {
         `).run(id, j.nombre, k, j.pareja ?? null, j.invitadoPor ?? null, orden, estado);
       }
     };
+    // Todos los que se anotan quedan en Clientes; los que escribieron sin estar
+    // guardados en el teléfono llegan con su número, y se guarda.
+    for (const j of [...leido.dentro, ...leido.espera]) {
+      anotarEventoCliente(registrarSinFallar({ nombre: j.nombre, origen: 'reta' }), 'reta', id, r.fecha);
+      if (j.pareja) anotarEventoCliente(registrarSinFallar({ nombre: j.pareja, origen: 'reta' }), 'reta', id, r.fecha);
+    }
     leido.dentro.forEach((j, i) => poner(j, 'dentro', i + 1));
     leido.espera.forEach((j, i) => poner(j, 'espera', 1000 + i));
     for (const [k, j] of ya) {
@@ -333,6 +340,7 @@ export function agregarJugador({ id, nombre, pareja = null, usuario, ahora = Dat
       INSERT INTO retas_jugadores (reta_id, nombre, nombre_clave, pareja, orden, estado) VALUES (?, ?, ?, ?, ?, ?)
     `).run(id, limpio, k, f.formato === 'parejas' ? (String(pareja ?? '').trim() || null) : null, estado === 'dentro' ? orden : 1000 + orden, estado);
   }
+  anotarEventoCliente(registrarSinFallar({ nombre: limpio, origen: 'reta' }), 'reta', id, f.fecha);
   anotarEvento({ tipo: 'reta.agregar', referencia: `reta:${id}`, usuario, detalle: { nombre: limpio } });
   return buscarReta(id, ahora);
 }
@@ -383,6 +391,9 @@ export function llego({ id, jugadorId, productoId = null, usuario, ahora = Date.
     base().prepare(`
       UPDATE retas_jugadores SET llego = 1, llego_ms = ?, estado = 'dentro', cuenta_id = ?, linea_id = ? WHERE id = ?
     `).run(ahora, cuenta.id, Number(l.lastInsertRowid), jugadorId);
+    const cli = registrarSinFallar({ nombre: j.nombre, origen: 'reta' });
+    vincularCuenta(cli, cuenta.id);
+    anotarEventoCliente(cli, 'reta', id, r.fecha);
 
     if (r.bebida && productoId) {
       anotarLinea({ cuentaId: cuenta.id, productoId: Number(productoId), usuario });

@@ -138,7 +138,7 @@ export const api = {
   /* ── Cuentas ── */
   cuentas:     () => pedir('GET', '/api/cuentas'),
   cuenta:      (id) => pedir('GET', `/api/cuentas/${id}`),
-  abrirCuenta: (nombre) => conFolio('POST', '/api/cuentas', { nombre }),
+  abrirCuenta: (nombre, clienteId = null) => conFolio('POST', '/api/cuentas', { nombre, clienteId }),
 
   anotar: (cuentaId, productoId, detalle = '', cant = 1) =>
     conFolio('POST', `/api/cuentas/${cuentaId}/lineas`, { productoId, detalle, cant }),

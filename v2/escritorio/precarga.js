@@ -25,6 +25,8 @@ contextBridge.exposeInMainWorld('resta', {
    */
   whatsapp: {
     alternar: (abrir) => ipcRenderer.invoke('resta:whatsapp', abrir),
+    /** El chat de un cliente con el aviso ya escrito, en el mismo panel. */
+    chat: (numero, texto) => ipcRenderer.invoke('resta:whatsapp-chat', numero, texto),
     alCambiarAncho: (fn) => ipcRenderer.on('resta:whatsapp-ancho', (_e, ancho) => fn(ancho)),
   },
 });

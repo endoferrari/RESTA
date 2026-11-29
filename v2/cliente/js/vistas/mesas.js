@@ -10,9 +10,10 @@
  */
 
 import { api } from '../api.js';
-import { estado } from '../estado.js';
+import { estado, puede } from '../estado.js';
 import { $, esc, avisar } from '../ui.js';
 import { formatear } from '/nucleo/dinero.js';
+import { esNombreDeMesa } from '/nucleo/clientes.js';
 import { cargarMarcas, marcasDeMesa, esMesaDeCancha } from './canchas.js';
 
 let alAbrirCuenta = null;
@@ -21,6 +22,97 @@ export function iniciarMesas(cuandoAbra) {
   alAbrirCuenta = cuandoAbra;
   $('form-nueva-mesa').addEventListener('submit', abrirMesa);
   $('lista-mesas').addEventListener('click', alTocarMesa);
+  iniciarSugerencias();
+}
+
+/* ── Escoger al cliente ya registrado ──────────────────────────────────────
+   Rosendo lo pidió el 29-nov-2026: al escribir el nombre, una lista que se
+   va filtrando con cada letra (o con el teléfono) para escoger al cliente
+   que ya existe. Así su cuenta queda ligada a su ficha (cuánto viene, qué
+   pide). Si no está, se escribe su nombre «y algo más» —apellido o apodo:
+   «Carlos (el alto)»— y queda dado de alta solo. Un número solo («4») sigue
+   siendo una mesa y no busca nada. */
+const S = { clientes: [], marcado: -1, escogido: null, espera: null, pide: 0 };
+
+function iniciarSugerencias() {
+  const campo = $('nueva-mesa');
+  const caja = document.createElement('div');
+  caja.id = 'sugerencias-mesa';
+  caja.className = 'sugerencias-mesa';
+  caja.hidden = true;
+  campo.parentElement.style.position = 'relative';
+  campo.after(caja);
+
+  campo.addEventListener('input', () => {
+    S.escogido = null;
+    clearTimeout(S.espera);
+    S.espera = setTimeout(buscar, 150);
+  });
+  campo.addEventListener('keydown', (e) => {
+    if (caja.hidden) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const n = S.clientes.length;
+      if (!n) return;
+      S.marcado = (S.marcado + (e.key === 'ArrowDown' ? 1 : -1) + n) % n;
+      pintarSugerencias();
+    } else if (e.key === 'Enter' && S.marcado >= 0) {
+      e.preventDefault();
+      escoger(S.clientes[S.marcado]);
+    } else if (e.key === 'Escape') {
+      cerrarSugerencias();
+    }
+  });
+  // pointerdown y no click: el click llega después de que el campo pierde el foco.
+  caja.addEventListener('pointerdown', (e) => {
+    const b = e.target.closest('[data-cliente]');
+    if (!b) return;
+    e.preventDefault();
+    escoger(S.clientes[Number(b.dataset.cliente)]);
+  });
+  campo.addEventListener('blur', () => setTimeout(cerrarSugerencias, 150));
+}
+
+async function buscar() {
+  const q = $('nueva-mesa').value.trim();
+  if (!q || esNombreDeMesa(q) || !puede('clientes.buscar')) { S.clientes = []; return cerrarSugerencias(); }
+  const turno = ++S.pide;
+  try {
+    const { clientes } = await api.obtener(`/api/clientes/buscar?q=${encodeURIComponent(q)}`);
+    if (turno !== S.pide) return;              // ya se escribió otra letra
+    S.clientes = clientes;
+    S.marcado = -1;
+    pintarSugerencias();
+  } catch { cerrarSugerencias(); }
+}
+
+function pintarSugerencias() {
+  const caja = $('sugerencias-mesa');
+  const q = $('nueva-mesa').value.trim();
+  const plano = (x) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const exacto = S.clientes.some((c) => plano(c.nombre) === plano(q));
+  const fecha = (f) => (f ? f.split('-').reverse().slice(0, 2).join('/') : '');
+  caja.innerHTML = `${S.clientes.map((c, i) => `
+      <button type="button" class="sugerencia ${i === S.marcado ? 'marcada' : ''}" data-cliente="${i}">
+        <b>${esc(c.nombre)}</b>
+        <small>${c.telefono ? `📱 ${esc(c.telefono)} · ` : ''}${c.visitas ? `${c.visitas} ${c.visitas === 1 ? 'visita' : 'visitas'}` : 'nuevo'}${c.ultima ? ` · última ${fecha(c.ultima)}` : ''}</small>
+      </button>`).join('')}
+    ${!exacto && !esNombreDeMesa(q) ? `<div class="sugerencia-nueva">＋ «${esc(q)}» se guarda como cliente nuevo al abrir.${S.clientes.length ? ' Si es otra persona con el mismo nombre, agrégale apellido o apodo: «Carlos (el alto)».' : ''}</div>` : ''}`;
+  caja.hidden = !S.clientes.length && (exacto || esNombreDeMesa(q) || !q);
+}
+
+function cerrarSugerencias() {
+  const caja = $('sugerencias-mesa');
+  if (caja) caja.hidden = true;
+  S.marcado = -1;
+}
+
+function escoger(c) {
+  if (!c) return;
+  S.escogido = c;
+  $('nueva-mesa').value = c.nombre;
+  cerrarSugerencias();
+  $('form-nueva-mesa').requestSubmit();
 }
 
 export async function cargarMesas() {
@@ -83,8 +175,12 @@ async function abrirMesa(e) {
   }
 
   try {
-    const r = await api.abrirCuenta(nombre);
+    // Si se escogió de la lista (y no se cambió el texto), la cuenta va ligada a ese cliente.
+    const clienteId = S.escogido && S.escogido.nombre === nombre ? S.escogido.id : null;
+    const r = await api.abrirCuenta(nombre, clienteId);
     campo.value = '';
+    S.escogido = null;
+    cerrarSugerencias();
     if (r.yaEstaba) avisar('Esa cuenta ya estaba abierta; aquí la tienes.');
     alAbrirCuenta?.(r.cuenta);
   } catch (err) {

@@ -17,6 +17,7 @@
  * «pasaron dos horas» sin esperar dos horas.
  */
 
+import { registrarSinFallar, vincularCuenta, anotarEventoCliente } from './clientes.js';
 import { base, enTransaccion } from '../conexion.js';
 import { anotarEvento } from './eventos.js';
 import { leerAjuste, escribirAjuste } from './ajustes.js';
@@ -248,6 +249,8 @@ export function crearReserva({ fecha, cancha, inicio, fin = null, nombre, telefo
     `).run(fecha, cancha, inicio, fin, limpio, String(telefono ?? '').trim(), soloDigitos(telefono),
       semanal ? 1 : 0, usuario?.id ?? null, usuario?.nombre ?? null);
     const id = Number(r.lastInsertRowid);
+    // Quien reserva queda en Clientes (con su teléfono, si lo dio).
+    anotarEventoCliente(registrarSinFallar({ nombre: limpio, telefono, origen: 'cancha' }), 'cancha', id, fecha);
     anotarEvento({ tipo: 'cancha.reservar', referencia: `reserva:${id}`, usuario,
       detalle: { fecha, cancha, inicio, fin, nombre: limpio } });
     return buscarReserva(id, ahora);
@@ -315,6 +318,11 @@ export function empezar({ id, palas = 0, rentadas = 0, pelotas = 0, usuario, aho
     if (ocupada) throw alto(`${cfg.canchas[f.cancha - 1].nombre} está ocupada por ${ocupada.nombre}. Pásalos a otra cancha primero.`);
 
     const { cuenta } = abrirCuenta({ nombre: nombreDeCuentaDe(cfg, f.cancha, f.nombre), usuario });
+    if (!f.reta_id && !f.torneo_id) {
+      const cli = registrarSinFallar({ nombre: f.nombre, telefono: f.telefono, origen: 'cancha' });
+      vincularCuenta(cli, cuenta.id);
+      anotarEventoCliente(cli, 'cancha', f.id, f.fecha);
+    }
     // El renglón de la cancha nunca va a la comanda de barra: nace «ya mandado».
     const l = base().prepare(`
       INSERT INTO lineas (cuenta_id, producto_id, nombre, icono, familia, detalle, precio, cant, comandada_cant, anotada_por, anotada_nom)

@@ -35,6 +35,7 @@ import {
   ponerAvanceDeActualizacion,
 } from './vistas/configuracion.js';
 import { iniciarAlmacen, cargarAlmacen, pintarAlmacen } from './vistas/almacen.js';
+import { iniciarClientes, cargarClientes, pintarClientes } from './vistas/clientes.js';
 import {
   iniciarCanchas, cargarEstadoCanchas, cargarCanchas, pintarCanchas, alEntrarACanchas,
   alAvisoDelReloj, marcarArranque, revisarAntesDeCobrar, canchasActivas, alCambiarLasRetas, alCambiarLosTorneos,
@@ -42,7 +43,7 @@ import {
 
 /* ── Cambiar de pantalla ────────────────────────────────────────────────── */
 
-const PANTALLAS = ['pin', 'mesas', 'cuenta', 'cobro', 'carta', 'impresora', 'corte', 'config', 'almacen', 'canchas'];
+const PANTALLAS = ['pin', 'mesas', 'cuenta', 'cobro', 'carta', 'impresora', 'corte', 'config', 'almacen', 'canchas', 'clientes'];
 
 // A dónde regresa el botón de arranque cuando se le toca estando en Canchas.
 let antesDeCanchas = 'mesas';
@@ -70,9 +71,9 @@ function ir(vista) {
   const DONDE_ESTOY = {
     mesas: 'boton-ir-mesas', cuenta: 'boton-ir-mesas', cobro: 'boton-ir-mesas',
     corte: 'boton-ir-corte', carta: 'boton-ir-carta', config: 'boton-ir-config',
-    almacen: 'boton-ir-almacen',
+    almacen: 'boton-ir-almacen', clientes: 'boton-ir-clientes',
   };
-  for (const id of ['boton-ir-mesas', 'boton-ir-corte', 'boton-ir-almacen',
+  for (const id of ['boton-ir-mesas', 'boton-ir-corte', 'boton-ir-almacen', 'boton-ir-clientes',
                     'boton-ir-carta', 'boton-ir-config']) {
     $(id).classList.toggle('activo', DONDE_ESTOY[vista] === id);
   }
@@ -86,6 +87,7 @@ function ir(vista) {
   if (vista === 'corte') pintarCorte();
   if (vista === 'config') pintarConfiguracion();
   if (vista === 'almacen') pintarAlmacen();
+  if (vista === 'clientes') pintarClientes();
   if (vista === 'canchas') pintarCanchas();
   marcarArranque(vista === 'canchas');
 }
@@ -118,6 +120,7 @@ function ponerUsuario(r) {
   if (!puedeVerImpresora()) $('foquito').hidden = true;
   // El corte es de caja y administración: el mesero no lo ve.
   $('boton-ir-corte').hidden = !estado.permisos.includes('corte.ver');
+  $('boton-ir-clientes').hidden = !estado.permisos.includes('clientes.ver');
   // Configurar la carta y dar de alta gente es sólo del administrador.
   $('boton-ir-config').hidden = !estado.permisos.includes('ajustes.cambiar');
   aplicarBotonAlmacen();
@@ -218,6 +221,8 @@ conectar({
 
     // Se abrió o se cerró una mesa.
     if (mensaje.tipo === 'cuentas.cambio') cargarMesas();
+    // La lista de clientes se mueve sola (alguien se anotó, se cobró una cuenta).
+    if (estado.vista === 'clientes' && ['clientes.cambio', 'retas.cambio', 'torneos.cambio', 'cuentas.cambio'].includes(mensaje.tipo)) cargarClientes();
 
     // Algo cambió en las canchas (reservaron, empezaron, cambiaron precios).
     // Se recargan aunque no se esté mirando: los foquitos del botón de
@@ -351,6 +356,7 @@ iniciarConfiguracion(volverAMesas, async () => {
   ir('almacen');
 });
 iniciarAlmacen(volverAMesas);
+iniciarClientes(volverAMesas);
 iniciarCanchas(irACuenta);
 
 /* ── El botón de arranque ──────────────────────────────────────────────── */
@@ -379,6 +385,11 @@ globalThis.addEventListener('resta:cuenta-refrescar', () => { refrescarCuenta();
 // Alguien encendió o apagó el inventario desde Configuración: la barra
 // lateral se rehace en el acto.
 globalThis.addEventListener('resta:almacen-cambio', () => { cargarEstadoAlmacen(); });
+
+$('boton-ir-clientes').addEventListener('click', () => {
+  ir('clientes');
+  cargarClientes();
+});
 
 $('boton-ir-almacen').addEventListener('click', async () => {
   await cargarAlmacen();

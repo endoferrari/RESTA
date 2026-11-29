@@ -14,6 +14,7 @@ import { anotarEvento } from './eventos.js';
 import { abrirCuenta, quitarLinea, tocar } from './cuentas.js';
 import { leerConfig, minutoDelDia } from './canchas.js';
 import { nivelesPorNombre } from './ranking.js';
+import { registrarSinFallar, vincularCuenta, anotarEventoCliente } from './clientes.js';
 import { estrellasDe } from '../../nucleo/ranking.js';
 import { plano } from '../../nucleo/retas.js';
 import { cobroDeCancha, diaDeLaSemana, textoHora, choqueCon, DIAS } from '../../nucleo/canchas.js';
@@ -690,6 +691,9 @@ export function agregarParejas({ id, texto, usuario }) {
       }
       agregadas.push(nombre);
       n++;
+      for (const jug of [p.jugador1, p.jugador2].filter(Boolean)) {
+        anotarEventoCliente(registrarSinFallar({ nombre: jug, origen: f.tipo }), f.tipo, id, f.fecha1);
+      }
     }
     if (agregadas.length) tirarRol(id, usuario);
     anotarEvento({ tipo: 'torneo.parejas', referencia: `torneo:${id}`, usuario,
@@ -811,6 +815,8 @@ export function abrirCuentaPareja({ id, parejaId, usuario }) {
       `Por pareja · ${fechaTexto(t.fecha1)}`, t.cuota, usuario?.id ?? null, usuario?.nombre ?? null);
     base().prepare('UPDATE torneos_parejas SET cuenta_id = ?, linea_id = ? WHERE id = ?')
       .run(cuenta.id, Number(l.lastInsertRowid), parejaId);
+    // La cuenta es de los dos: su consumo cuenta (a la mitad) para cada uno.
+    for (const jug of [p.jugador1, p.jugador2].filter(Boolean)) vincularCuenta(registrarSinFallar({ nombre: jug, origen: t.tipo }), cuenta.id);
     tocar(cuenta.id);
     anotarEvento({ tipo: 'torneo.cuenta', referencia: `torneo:${id}`, usuario, detalle: { pareja: nombre, cuentaId: cuenta.id } });
     return { torneo: buscarTorneo(id), cuentaId: cuenta.id };

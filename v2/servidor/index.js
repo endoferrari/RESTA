@@ -31,6 +31,7 @@ import { registrarRutasCanchas, arrancarRelojDeCanchas } from './rutas/canchas.j
 import { registrarRutasRetas } from './rutas/retas.js';
 import { registrarRutasTorneos } from './rutas/torneos.js';
 import { registrarRutasRanking } from './rutas/ranking.js';
+import { registrarRutasClientes } from './rutas/clientes.js';
 import {
   arrancarRespaldoAutomatico, detenerRespaldoAutomatico, respaldarAhora,
 } from '../datos/respaldo.js';
@@ -126,6 +127,7 @@ export async function crearServidor() {
   registrarRutasRetas(app);
   registrarRutasTorneos(app);
   registrarRutasRanking(app);
+  registrarRutasClientes(app);
   registrarTiempoReal(app);
 
   // El reloj de las canchas: cada 30 s pone al día lo que se debe de cancha

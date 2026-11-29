@@ -156,6 +156,24 @@ function alternarWhatsapp(abrir) {
 }
 
 ipcMain.handle('resta:whatsapp', (_e, abrir) => alternarWhatsapp(abrir));
+
+/* Abrir el chat de UN cliente con el aviso ya escrito (Clientes → avisar).
+   Se carga en el mismo panel —con la sesión ya escaneada— y caja sólo da
+   «enviar». Nunca por el navegador: en la laptop del bar Windows perdió con
+   qué abrir un enlace (25-ago-2026) y el botón no haría nada. Sólo se
+   aceptan dígitos en el número: el texto va codificado y no puede cambiar
+   a qué página se va. */
+ipcMain.handle('resta:whatsapp-chat', (_e, numero, texto) => {
+  const tel = String(numero ?? '').replace(/\D/g, '');
+  if (tel.length < 8 || tel.length > 15) return { abierto: false };
+  const r = alternarWhatsapp(true);
+  // La pantalla de RESTA se recorre para no quedar tapada por el panel.
+  ventana?.webContents.send('resta:whatsapp-ancho', r.ancho);
+  whatsapp?.webContents.loadURL(`https://web.whatsapp.com/send?phone=${tel}&text=${encodeURIComponent(String(texto ?? '').slice(0, 4000))}`, {
+    userAgent: `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome} Safari/537.36`,
+  });
+  return r;
+});
 ipcMain.handle('resta:version', () => app.getVersion());
 
 function crearBandeja() {

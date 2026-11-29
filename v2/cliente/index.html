@@ -58,6 +58,7 @@
       <button class="nav-btn" id="boton-ir-mesas"><span>🍽️</span> Mesas y cuentas</button>
       <button class="nav-btn" id="boton-ir-corte" hidden><span>🧮</span> Corte de caja</button>
       <button class="nav-btn" id="boton-ir-almacen" hidden><span>📦</span> Almacén</button>
+      <button class="nav-btn" id="boton-ir-clientes" hidden><span>👥</span> Clientes</button>
       <button class="nav-btn" id="boton-ir-carta" hidden><span>📋</span> La carta</button>
       <button class="nav-btn" id="boton-ir-config" hidden><span>⚙️</span> Configurar</button>
     </nav>
@@ -574,6 +575,17 @@
 
 
   <!-- ══════════════════ PANTALLA: ALMACÉN ══════════════════ -->
+  <section id="pantalla-clientes" class="pantalla" hidden>
+    <div class="cabecera">
+      <button class="btn btn-chico" id="volver-de-clientes">← Mesas</button>
+      <div>
+        <h1>Clientes</h1>
+        <div class="sub">Quién viene, cuánto gasta, qué le gusta y qué juega · para invitarlos y avisarles</div>
+      </div>
+    </div>
+    <div id="clientes-contenido"></div>
+  </section>
+
   <section id="pantalla-almacen" class="pantalla" hidden>
     <div class="cabecera">
       <button class="btn btn-chico" id="volver-de-almacen">← Mesas</button>

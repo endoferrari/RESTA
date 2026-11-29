@@ -30,6 +30,9 @@ export const PERMISOS = {
     // Ver cómo van las canchas, para contestarle al cliente «¿cuánto me
     // queda?». Reservar, empezar y cobrar no: eso es de caja.
     'canchas.ver',
+    // Buscar a un cliente al abrir su cuenta (sin ver su teléfono completo
+    // ni cuánto gasta: eso es de caja).
+    'clientes.buscar',
   ],
 
   caja: [
@@ -56,6 +59,10 @@ export const PERMISOS = {
     // Rosendo lo dijo el 29-nov-2026: sólo caja reserva.
     'canchas.ver',
     'canchas.operar',
+    // ── los clientes ── la lista, su consumo y mandarles avisos.
+    'clientes.buscar',
+    'clientes.ver',
+    'clientes.avisar',
   ],
 
   admin: ['*'],             // todo, sin excepciones

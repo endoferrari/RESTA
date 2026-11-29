@@ -10,6 +10,7 @@
  * cuesta una cerveza.
  */
 
+import { clienteDeCuentaNueva } from '../../datos/repos/clientes.js';
 import {
   cuentasAbiertas, buscarCuenta, abrirCuenta, anotarLinea, quitarLinea,
   marcarComandado, cancelarCuenta, marcarCuentaImpresa,
@@ -69,9 +70,15 @@ export function registrarRutasCuentas(app) {
   /** Abrir una mesa. */
   app.post('/api/cuentas', async (peticion) => {
     const usuario = exigir(peticion, 'cuenta.abrir');
-    const { nombre } = peticion.body ?? {};
+    const { nombre, clienteId = null } = peticion.body ?? {};
 
-    const r = conFolio(peticion, '/api/cuentas', () => abrirCuenta({ nombre, usuario }));
+    const r = conFolio(peticion, '/api/cuentas', () => {
+      const hecho = abrirCuenta({ nombre, usuario });
+      // La cuenta queda ligada a su cliente (escogido de la lista o por su nombre):
+      // así se sabe cuánto viene y qué pide. «Mesa 4» no es un cliente.
+      if (!hecho.yaEstaba) clienteDeCuentaNueva({ cuentaId: hecho.cuenta.id, nombre, clienteId: clienteId ? Number(clienteId) : null });
+      return hecho;
+    });
 
     if (!r.yaEstaba) avisarATodos('cuentas.cambio', { abrio: r.cuenta.id });
     return { ok: true, ...r };

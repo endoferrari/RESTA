@@ -534,3 +534,42 @@ input[type="date"].campo.corto { min-width: 160px; }
 .historial-ranking .perdio { color: var(--peligro); font-weight: 700; white-space: nowrap; }
 @media (max-width: 1000px) { .ranking-cuerpo { grid-template-columns: 1fr; } .ficha-ranking { position: static; } }
 .rol-torneo tr.jornada-liga th { text-align: left; padding: 10px 4px 2px; font-size: .9rem; color: var(--ambar-oscuro); border-bottom: 2px solid var(--linea); }
+
+/* ── 👥 Clientes ───────────────────────────────────────────────────────── */
+#clientes-contenido { padding: 0 4px; }
+.clientes-arriba { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+.clientes-arriba #clientes-buscar { max-width: 320px; }
+.check-archivados, .check-todos { display: inline-flex; gap: 6px; align-items: center; font-weight: 600; font-size: .88rem; }
+.filtros-clientes { margin-bottom: 10px; flex-wrap: wrap; }
+.barra-aviso { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; background: var(--tarjeta); border: 1px solid var(--linea);
+  border-radius: 12px; padding: 8px 12px; margin-bottom: 10px; min-height: 52px; }
+.clientes-cuerpo { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(320px, 1fr); gap: 14px; align-items: start; }
+.tabla-torneo.clientes td { vertical-align: top; }
+.tabla-torneo.clientes input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--ambar); }
+.etiquetas { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 3px; }
+.etiquetas .chip { font-size: .66rem; }
+.ficha-cliente { max-height: calc(100vh - 40px); overflow-y: auto; }
+.numeros-cliente { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.numeros-cliente div { border: 1px solid var(--linea); border-radius: 10px; padding: 6px 9px; }
+.numeros-cliente b { display: block; font-size: 1.1rem; }
+.numeros-cliente small { color: var(--tinta-suave); font-size: .74rem; }
+.favoritos { display: flex; gap: 6px; flex-wrap: wrap; }
+.historial-ranking.corto { max-height: 200px; }
+.fila-config.columna { flex-direction: column; align-items: stretch; }
+.fila-config.columna textarea { width: 100%; resize: vertical; }
+.aviso-cliente textarea { width: 100%; resize: vertical; }
+.lista-aviso { max-height: 260px; overflow-y: auto; border: 1px solid var(--linea); border-radius: 10px; padding: 4px 10px; }
+@media (max-width: 1000px) { .clientes-cuerpo { grid-template-columns: 1fr; } .ficha-cliente { max-height: none; } }
+
+/* La lista desplegable al abrir una mesa */
+.sugerencias-mesa { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 30; background: var(--tarjeta);
+  border: 1px solid var(--linea); border-radius: 12px; box-shadow: var(--sombra-alta); overflow: hidden; max-height: 60vh; overflow-y: auto; }
+.sugerencia { display: grid; gap: 1px; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--linea);
+  background: transparent; padding: 10px 14px; font: inherit; color: var(--tinta); cursor: pointer; }
+.sugerencia small { color: var(--tinta-suave); }
+.sugerencia:hover, .sugerencia.marcada { background: var(--aviso-fondo); }
+.sugerencia-nueva { padding: 10px 14px; font-size: .86rem; color: var(--tinta-suave); }
+/* En rejilla con alto máximo, las listas con su propio scroll se encogían
+   hasta desaparecer («Sus últimas cuentas» salía vacía): la ficha va en bloque. */
+.ficha-cliente { display: block; }
+.ficha-cliente > * + * { margin-top: 10px; }
