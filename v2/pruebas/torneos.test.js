@@ -11,6 +11,7 @@ import {
   opcionesEstructura, repartoDeCopas, asignarGrupos, leerParejas,
   cuentasDelTorneo, premiosPorPorcentaje,
   partidosDeGrupos, armarRol, medirRol, tablaDeGrupo, horasDeTurnos,
+  clasificar, armarLlave, siguienteDeLlave, rolDeCopas, turnosDeCopas, planDelDia,
 } from '../nucleo/torneos.js';
 
 test('con 20 parejas recomienda lo del Fall Brawl: 4 grupos de 5', () => {
@@ -200,4 +201,77 @@ test('la hora real recorre los turnos que siguen', () => {
   const con = horasDeTurnos(4, 960, 20, { 1: 960, 2: 990 });
   assert.deepEqual(Object.values(con.horas).map((h) => h.hora), [960, 990, 1010, 1030]);
   assert.equal(con.atraso, 10);
+});
+
+/* ── Las copas del domingo ─────────────────────────────────────────────── */
+
+const fila = (id, lugar, ganados = 0, dif = 0) => ({ id, nombre: id, lugar, ganados, dif, pf: 0 });
+const TABLAS = [1, 2, 3, 4].map((g) => ({ numero: g, filas: [1, 2, 3, 4, 5].map((l) => fila(`${l}G${g}`, l, 5 - l, g)) }));
+
+test('clasificar como el Excel: 1.º y 2.º a Oro, 3.º y 4.º a Plata, 5.º a Bronce', () => {
+  const c = clasificar(TABLAS, { oro: 8, plata: 8, bronce: 4 });
+  assert.ok(c.oro.every((f) => f.lugar <= 2));
+  assert.ok(c.plata.every((f) => f.lugar === 3 || f.lugar === 4));
+  assert.deepEqual(c.bronce.map((f) => f.lugar), [5, 5, 5, 5]);
+  assert.deepEqual(c.oro.map((f) => f.semilla), [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.equal(c.oro[0].grupo, 4);                 // el 1.º con mejor diferencia es la semilla 1
+});
+
+test('la llave de Oro: cuartos, semis y final, sin cruzar a dos del mismo grupo', () => {
+  const { oro } = clasificar(TABLAS, { oro: 8, plata: 8, bronce: 4 });
+  const { partidos, rondas } = armarLlave(oro);
+  assert.deepEqual(rondas, ['cuartos', 'semis', 'final']);
+  assert.equal(partidos.length, 7);                // 4 + 2 + 1, como el Excel
+  const grupoDe = new Map(oro.map((f) => [f.id, f.grupo]));
+  for (const p of partidos.filter((x) => x.nivel === 1)) assert.notEqual(grupoDe.get(p.a), grupoDe.get(p.b));
+  // Las semillas 1 y 2 sólo se pueden ver en la final.
+  const llaveDe = (id) => partidos.find((p) => p.nivel === 1 && (p.a === id || p.b === id)).llave;
+  assert.notEqual(Math.ceil(llaveDe(oro[0].id) / 2), Math.ceil(llaveDe(oro[1].id) / 2));
+});
+
+test('con 6 en una copa, las dos mejores pasan directo a semis', () => {
+  const seis = Array.from({ length: 6 }, (_, k) => ({ id: k + 1, semilla: k + 1, grupo: k + 1 }));
+  const { partidos, pasan } = armarLlave(seis);
+  assert.equal(partidos.filter((p) => p.nivel === 1).length, 2);
+  assert.deepEqual(pasan.map((x) => x.id).sort(), [1, 2]);
+  assert.ok(partidos.filter((p) => p.nivel === 2).every((p) => [1, 2].includes(p.a) || [1, 2].includes(p.b)));
+});
+
+test('el ganador cae en la llave que sigue', () => {
+  assert.deepEqual(siguienteDeLlave(1), { llave: 1, lado: 'a' });
+  assert.deepEqual(siguienteDeLlave(2), { llave: 1, lado: 'b' });
+  assert.deepEqual(siguienteDeLlave(3), { llave: 2, lado: 'a' });
+});
+
+test('el domingo del Fall Brawl: 17 partidos en 6 turnos, como el Excel', () => {
+  const t = turnosDeCopas({ oro: 8, plata: 8, bronce: 4 }, [1, 2, 3]);
+  assert.equal(t.partidos, 17);
+  assert.equal(t.turnos, 6);
+});
+
+test('una semifinal nunca va antes que sus cuartos, y la final de Oro es la última', () => {
+  const lista = [
+    { id: 1, copa: 'oro', nivel: 1, llave: 1 }, { id: 2, copa: 'oro', nivel: 1, llave: 2 },
+    { id: 3, copa: 'oro', nivel: 2, llave: 1, alimentan: [1, 2], esFinal: true },
+    { id: 4, copa: 'plata', nivel: 1, llave: 1 }, { id: 5, copa: 'plata', nivel: 1, llave: 2 },
+    { id: 6, copa: 'plata', nivel: 2, llave: 1, alimentan: [4, 5], esFinal: true },
+  ];
+  const r = rolDeCopas(lista, [1, 2]);
+  const t = Object.fromEntries(r.partidos.map((p) => [p.id, p.turno]));
+  assert.ok(t[3] > t[1] && t[3] > t[2]);
+  assert.ok(t[6] > t[4] && t[6] > t[5]);
+  assert.ok(t[3] >= t[6]);
+});
+
+/* ── Planear el día ────────────────────────────────────────────────────── */
+
+test('el domingo debe acabar a la 1: empezar antes o turnos más cortos', () => {
+  const p = planDelDia({ inicio: 600, minutos: 25, turnos: 8, meta: 780 });   // 10:00, 8×25 = 13:20
+  assert.equal(p.fin, 800);
+  assert.equal(p.sobra, -20);
+  assert.equal(p.inicioParaMeta, 580);             // 9:40
+  assert.equal(p.minutosParaMeta, 22);             // 8 × 22 = 176 → 12:56
+  const ok = planDelDia({ inicio: 600, minutos: 25, turnos: 6, meta: 780 });
+  assert.equal(ok.sobra, 30);
+  assert.equal(ok.inicioParaMeta, undefined);
 });

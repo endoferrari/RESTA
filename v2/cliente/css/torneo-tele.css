@@ -1,0 +1,29 @@
+/* La tele del torneo: lo mismo que tablero.css, más las tablas y las llaves. */
+.tt-fin { font-size: 1.3em; color: var(--lateral-suave); }
+.tt-fin b { color: var(--fondo); }
+.tt-grupos { display: grid; grid-template-columns: repeat(var(--g, 4), minmax(0, 1fr)); gap: .8em; }
+.tt-grupos .tb-tabla { background: var(--verde-oscuro); border-radius: .6em; padding: .7em .9em; }
+.tt-grupos table { width: 100%; border-collapse: collapse; font-size: .95em; }
+.tt-grupos th { text-align: left; color: var(--lateral-suave); font-weight: 600; font-size: .8em; }
+.tt-grupos td { padding: .25em .2em; border-top: 1px solid var(--lateral-linea); font-weight: 700; }
+.tt-grupos tr:nth-child(-n+2) td { color: var(--aviso-linea); }
+.tt-copas { display: grid; gap: .8em; overflow: hidden; }
+.tt-copa { background: var(--verde-oscuro); border-radius: .6em; padding: .6em .9em; border-left: .35em solid var(--ambar); }
+.tt-copa.tt-plata { border-left-color: var(--gris-fondo); }
+.tt-copa.tt-bronce { border-left-color: var(--ambar-oscuro); }
+.tt-copa h3 { margin: 0 0 .4em; font-size: 1.05em; letter-spacing: .1em; text-transform: uppercase; color: var(--ambar); }
+.tt-rondas { display: grid; grid-template-columns: repeat(var(--r, 3), minmax(0, 1fr)); gap: .8em; align-items: center; }
+.tt-ronda { display: grid; gap: .4em; }
+.tt-ronda h4 { margin: 0; font-size: .75em; color: var(--lateral-suave); text-transform: uppercase; letter-spacing: .1em; }
+.tt-partido { background: var(--negro-2); border-radius: .4em; padding: .3em .5em; display: grid; gap: .1em; font-size: .9em; }
+.tt-partido small { color: var(--lateral-suave); font-size: .75em; }
+.tt-partido span { display: flex; justify-content: space-between; gap: .5em; font-weight: 700; }
+.tt-partido span.gana { color: var(--aviso-linea); }
+
+/* Una copa a la vez: la llave ocupa toda la tele. */
+.tt-copas { flex: 1; min-height: 0; }
+.tt-copa { height: 100%; display: flex; flex-direction: column; font-size: 1.15em; }
+.tt-copa h3 { display: flex; justify-content: space-between; }
+.tt-copa h3 small { color: var(--lateral-suave); letter-spacing: .3em; }
+.tt-rondas { flex: 1; }
+.tt-ronda { gap: .6em; }

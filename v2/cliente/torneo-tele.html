@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Torneo — ONCE</title>
+  <!-- La tele del torneo. Igual que la de las retas: sin PIN y sin nada de
+       dinero. Cuatro vistas: ?vista=rol | grupos | llaves | rotar -->
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/tablero.css">
+  <link rel="stylesheet" href="/css/torneo-tele.css">
+</head>
+<body>
+  <header class="tb-cabeza">
+    <div class="tb-marca"><span class="tb-pala">🏅</span><span>ONCE</span></div>
+    <div class="tb-titulo" id="tb-titulo">Torneo</div>
+    <div class="tb-reloj" id="tb-reloj">--:--</div>
+  </header>
+  <main id="tb-cuerpo"><p class="tb-espera">Conectando con la caja…</p></main>
+  <button id="tb-completa" class="tb-completa">⛶ Pantalla completa</button>
+  <div id="tb-sin-red" class="tb-sin-red" hidden>Sin conexión con la caja · reintentando…</div>
+  <script type="module" src="/js/torneo-tele.js"></script>
+</body>
+</html>

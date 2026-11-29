@@ -12,12 +12,18 @@ import {
   listarTorneos, buscarTorneo, crearTorneo, guardarTorneo, sugerirPremios, cancelarTorneo,
   agregarParejas, editarPareja, bajaPareja, armarGrupos, abrirCuentaPareja,
   generarRol, empezarTorneo, cambiarTurno, marcadorTorneo, moverPartido, rehacerRol, desempatar,
+  armarCopas, deshacerCopas, empezarCopas, cerrarTorneo, tableroTorneo,
 } from '../../datos/repos/torneos.js';
 import { exigir } from '../auth.js';
 import { conFolio } from '../idempotencia.js';
 import { avisarATodos } from '../tiempo-real.js';
 
 export function registrarRutasTorneos(app) {
+
+  // La tele de los jugadores: sin PIN, igual que /api/tablero de las retas.
+  // Sólo nombres, marcadores, horas y tablas; nada de dinero.
+  app.get('/api/tablero/torneo', async () => ({ ok: true, ...tableroTorneo() }));
+  app.get('/api/tablero/torneo/:id', async (peticion) => ({ ok: true, ...tableroTorneo(Number(peticion.params.id)) }));
 
   app.get('/api/torneos', async (peticion) => {
     exigir(peticion, 'canchas.ver');
@@ -68,4 +74,8 @@ export function registrarRutasTorneos(app) {
   accion('/api/torneos/:id/mover', (c) => moverPartido(c));
   accion('/api/torneos/:id/rehacer', (c) => rehacerRol(c));
   accion('/api/torneos/:id/desempate', (c) => desempatar(c));
+  accion('/api/torneos/:id/copas', (c) => armarCopas(c));
+  accion('/api/torneos/:id/deshacer-copas', (c) => deshacerCopas(c));
+  accion('/api/torneos/:id/empezar-copas', (c) => empezarCopas(c));
+  accion('/api/torneos/:id/cerrar', (c) => cerrarTorneo(c));
 }

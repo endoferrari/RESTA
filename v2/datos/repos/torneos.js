@@ -18,6 +18,7 @@ import { cobroDeCancha, diaDeLaSemana, textoHora, choqueCon, DIAS } from '../../
 import {
   opcionesEstructura, asignarGrupos, leerParejas, cuentasDelTorneo, premiosPorPorcentaje,
   partidosDeGrupos, armarRol, medirRol, tablaDeGrupo, horasDeTurnos,
+  repartoDeCopas, clasificar, armarLlave, siguienteDeLlave, rolDeCopas, planDelDia,
 } from '../../nucleo/torneos.js';
 
 export const FAMILIA_TORNEO = 'torneos';
@@ -52,6 +53,7 @@ function comoTorneo(f) {
     consumoPersona: f.consumo_persona, margen: f.margen,
     estado: f.estado, motivo: f.motivo, creadaPor: f.creada_nom,
     turnoActual: f.turno_actual, turnosReales: JSON.parse(f.turnos_reales || '{}'),
+    turnosReales2: JSON.parse(f.turnos_reales2 || '{}'), meta1: f.meta1, meta2: f.meta2,
   };
 }
 
@@ -78,15 +80,16 @@ function parejasDe(id) {
  * Cuándo se juega cada día con una estructura dada. Si las copas no tienen
  * fecha propia se juegan el mismo día, al terminar los grupos.
  */
-function horario(t, est, turnosRol = null) {
+function horario(t, est, turnosRol = null, turnosCopas = null) {
   if (!est) return null;
   // Con el rol ya hecho, manda el rol: puede llevar un turno más que el mínimo.
   const turnos = turnosRol ?? est.turnos;
+  const turnos2 = turnosCopas ?? est.turnosDomingo;
   const d1 = { fecha: t.fecha1, inicio: t.inicio1, fin: Math.min(24 * 60, t.inicio1 + turnos * t.minutos1) };
   const fecha2 = t.fecha2 || t.fecha1;
   const inicio2 = t.fecha2 ? (t.inicio2 ?? t.inicio1) : d1.fin;
-  const d2 = { fecha: fecha2, inicio: inicio2, fin: Math.min(24 * 60, inicio2 + est.turnosDomingo * t.minutos2) };
-  return { dia1: d1, dia2: d2 };
+  const d2 = { fecha: fecha2, inicio: inicio2, fin: Math.min(24 * 60, inicio2 + turnos2 * t.minutos2) };
+  return { dia1: { ...d1, turnos }, dia2: { ...d2, turnos: turnos2 } };
 }
 
 /**
@@ -143,6 +146,9 @@ function armar(f) {
 
   const pagaron = inscritas.filter((p) => p.pago);
   const rol = rolDe(t, parejas, grupos);
+  const est = ahora.elegida ?? lleno.elegida;
+  const copas = copasDe(t, parejas, est, rol);
+  const h = horario(t, est, rol?.turnos ?? null, copas?.turnos ?? null);
   return {
     ...t,
     fechaTexto: fechaTexto(t.fecha1),
@@ -151,8 +157,15 @@ function armar(f) {
     inscritas: n,
     estructura: ahora,
     estructuraLleno: lleno,
-    horario: horario(t, ahora.elegida ?? lleno.elegida, rol?.turnos ?? null),
+    horario: h,
     rol,
+    copas,
+    juego: juegoDe(t, rol, copas),
+    // El plan de cada día contra su hora meta («que el domingo acabe a la 1»).
+    plan: h ? {
+      dia1: planDelDia({ inicio: h.dia1.inicio, minutos: t.minutos1, turnos: h.dia1.turnos, meta: t.meta1 }),
+      dia2: planDelDia({ inicio: h.dia2.inicio, minutos: t.minutos2, turnos: h.dia2.turnos, meta: t.meta2 }),
+    } : null,
     grupos,
     sinGrupo: inscritas.filter((p) => !p.grupo).length,
     conCuenta: inscritas.filter((p) => p.cuentaId).length,
@@ -201,13 +214,111 @@ function rolDe(t, parejas, grupos) {
     numero: g.numero, letra: g.letra,
     filas: tablaDeGrupo(g.parejas, partidos.filter((p) => p.grupo === g.numero)),
   }));
+  // El día de cada pareja: a qué hora llega, a qué hora se va, cuánto espera.
+  const porPareja = parejas.filter((p) => p.estado === 'inscrita').map((q) => {
+    const suyos = partidos.filter((p) => p.a === q.id || p.b === q.id).sort((x, y) => x.turno - y.turno);
+    if (!suyos.length) return null;
+    let espera = 0;
+    for (let i = 1; i < suyos.length; i++) espera = Math.max(espera, (suyos[i].turno - suyos[i - 1].turno - 1) * t.minutos1);
+    return {
+      id: q.id, nombre: q.nombre, grupo: q.grupo, partidos: suyos.length,
+      llega: horas[suyos[0].turno].hora, seVa: horas[suyos[suyos.length - 1].turno].hora + t.minutos1,
+      esperaMax: espera, turnos: suyos.map((p) => p.turno),
+    };
+  }).filter(Boolean).sort((x, y) => x.llega - y.llega || x.nombre.localeCompare(y.nombre, 'es'));
   return {
+    porPareja,
     turnos: total, lista: turnos, partidos, atraso,
     jugados: partidos.filter((p) => p.jugado).length,
     esperaMax: medida.esperaMax, seguidos: medida.seguidos,
     quienEsperaMas: medida.quienEsperaMas ? nombre.get(medida.quienEsperaMas) : null,
     tablas,
     empates: tablas.some((x) => x.filas.some((f) => f.empate)),
+  };
+}
+
+/* ── Las copas, armadas para la pantalla ───────────────────────────────── */
+
+const NOMBRE_COPA = { oro: 'Copa Oro', plata: 'Copa Plata', bronce: 'Copa Bronce' };
+const NOMBRE_RONDA = { cuartos: 'Cuartos', semis: 'Semifinal', final: 'Final' };
+
+function inicioCopas(t, est, rol) {
+  if (t.fecha2) return t.inicio2 ?? t.inicio1;
+  return t.inicio1 + (rol?.turnos ?? est?.turnos ?? 0) * t.minutos1;
+}
+
+function copasDe(t, parejas, est, rol) {
+  const filas = base().prepare(`
+    SELECT * FROM torneos_partidos WHERE torneo_id = ? AND fase IN ('oro','plata','bronce') ORDER BY turno, cancha`).all(t.id);
+  if (!filas.length) return null;
+  const nombre = new Map(parejas.map((p) => [p.id, p.nombre]));
+  const total = Math.max(...filas.map((p) => p.turno));
+  const inicio = inicioCopas(t, est, rol);
+  const { horas, atraso } = horasDeTurnos(total, inicio, t.minutos2, t.turnosReales2);
+  const nivelDe = (f) => ({ cuartos: 1, semis: 2, final: 3 }[f.ronda] - (3 - nivelesDe(filas, f.fase)));
+  const partidos = filas.map((p) => {
+    const nivel = nivelDe(p);
+    const espera = (lado) => {
+      if (nivel === 1) return 'pasa directo';
+      const r = Object.keys(NOMBRE_RONDA)[Object.keys(NOMBRE_RONDA).indexOf(p.ronda) - 1];
+      return `Ganador de ${NOMBRE_RONDA[r].toLowerCase()} ${p.llave * 2 - (lado === 'a' ? 1 : 0)}`;
+    };
+    return {
+      id: p.id, fase: p.fase, copa: NOMBRE_COPA[p.fase], ronda: p.ronda, nivel, llave: p.llave,
+      etiqueta: `${NOMBRE_COPA[p.fase].replace('Copa ', '')} · ${NOMBRE_RONDA[p.ronda]}${p.ronda === 'final' ? '' : ` ${p.llave}`}`,
+      turno: p.turno, cancha: p.cancha, hora: horas[p.turno]?.hora,
+      a: p.pareja_a, b: p.pareja_b,
+      nombreA: p.pareja_a ? nombre.get(p.pareja_a) : espera('a'),
+      nombreB: p.pareja_b ? nombre.get(p.pareja_b) : espera('b'),
+      listo: Boolean(p.pareja_a && p.pareja_b),
+      puntosA: p.puntos_a, puntosB: p.puntos_b,
+      jugado: p.puntos_a != null && p.puntos_b != null,
+      ganador: p.puntos_a == null ? null : p.puntos_a > p.puntos_b ? p.pareja_a : p.pareja_b,
+    };
+  });
+  const lista = [];
+  for (let k = 1; k <= total; k++) lista.push({ numero: k, ...horas[k], partidos: partidos.filter((p) => p.turno === k) });
+  const llaves = ['oro', 'plata', 'bronce'].map((fase) => {
+    const suyos = partidos.filter((p) => p.fase === fase);
+    if (!suyos.length) return null;
+    const final = suyos.find((p) => p.ronda === 'final');
+    const rondas = ['cuartos', 'semis', 'final'].filter((r) => suyos.some((p) => p.ronda === r))
+      .map((r) => ({ ronda: r, nombre: NOMBRE_RONDA[r], partidos: suyos.filter((p) => p.ronda === r).sort((x, y) => x.llave - y.llave) }));
+    return {
+      fase, nombre: NOMBRE_COPA[fase], rondas,
+      campeon: final?.ganador ? nombre.get(final.ganador) : null,
+      subcampeon: final?.ganador ? nombre.get(final.ganador === final.a ? final.b : final.a) : null,
+      finalHora: final?.hora ?? null,
+    };
+  }).filter(Boolean);
+  return {
+    turnos: total, lista, partidos, llaves, atraso, inicio,
+    jugados: partidos.filter((p) => p.jugado).length,
+    terminadas: llaves.every((l) => l.campeon),
+  };
+}
+
+function nivelesDe(filas, fase) {
+  const r = new Set(filas.filter((f) => f.fase === fase).map((f) => f.ronda));
+  return r.has('cuartos') ? 3 : r.has('semis') ? 2 : 1;
+}
+
+/**
+ * Lo que se está jugando ahora, sea el primer día o las copas: la pantalla
+ * «En vivo» y la tele leen sólo esto.
+ */
+function juegoDe(t, rol, copas) {
+  const enCopas = t.estado === 'copas' || t.estado === 'cerrado';
+  const fuente = enCopas ? copas : rol;
+  if (!fuente) return null;
+  const etiqueta = (p) => p.etiqueta ?? `Grupo ${p.letra}`;
+  const lista = fuente.lista.map((k) => ({ ...k, partidos: k.partidos.map((p) => ({ ...p, etiqueta: etiqueta(p) })) }));
+  return {
+    dia: enCopas ? 2 : 1, que: enCopas ? 'las copas' : 'los grupos',
+    empezo: enCopas ? t.turnoActual > 0 && t.estado === 'copas' : t.estado === 'grupos',
+    actual: t.turnoActual, total: fuente.turnos, lista, atraso: fuente.atraso,
+    minutos: enCopas ? t.minutos2 : t.minutos1,
+    jugados: fuente.jugados, partidos: fuente.partidos.length,
   };
 }
 
@@ -393,6 +504,11 @@ export function guardarTorneo({ id, usuario, ...c }) {
     if (!enInscripcion) throw alto('Los grupos se escogen antes de empezar.');
     nuevo.grupos = c.grupos == null ? null : entero(c.grupos);
   }
+  for (const k of ['meta1', 'meta2']) {
+    if (c[k] === undefined) continue;
+    nuevo[k] = c[k] == null || c[k] === '' ? null : entero(c[k]);
+    if (nuevo[k] != null && !(nuevo[k] >= 0 && nuevo[k] <= 24 * 60)) throw alto('Esa hora no es válida.');
+  }
   if (c.cuota !== undefined) nuevo.cuota = centavos(c.cuota, 'La cuota');
   if (c.incluye !== undefined) nuevo.incluye = limpiarIncluye(c.incluye);
   if (c.premios !== undefined) nuevo.premios = limpiarPremios(c.premios);
@@ -408,12 +524,14 @@ export function guardarTorneo({ id, usuario, ...c }) {
     base().prepare(`
       UPDATE torneos SET nombre = ?, tipo = ?, categoria = ?, fecha1 = ?, inicio1 = ?, minutos1 = ?,
              fecha2 = ?, inicio2 = ?, minutos2 = ?, canchas = ?, max_parejas = ?, grupos = ?, cuota = ?,
-             incluye = ?, premios = ?, otros = ?, contar_renta = ?, consumo_persona = ?, margen = ?
+             incluye = ?, premios = ?, otros = ?, contar_renta = ?, consumo_persona = ?, margen = ?,
+             meta1 = ?, meta2 = ?
        WHERE id = ?
     `).run(nuevo.nombre, nuevo.tipo, nuevo.categoria, nuevo.fecha1, nuevo.inicio1, nuevo.minutos1,
       nuevo.fecha2, nuevo.inicio2, nuevo.minutos2, JSON.stringify(nuevo.canchas), nuevo.maxParejas,
       nuevo.grupos, nuevo.cuota, JSON.stringify(nuevo.incluye), JSON.stringify(nuevo.premios),
-      JSON.stringify(nuevo.otros), nuevo.contarRenta ? 1 : 0, nuevo.consumoPersona, nuevo.margen, id);
+      JSON.stringify(nuevo.otros), nuevo.contarRenta ? 1 : 0, nuevo.consumoPersona, nuevo.margen,
+      nuevo.meta1 ?? null, nuevo.meta2 ?? null, id);
 
     const tocaRol = [...calendario, 'canchas', 'grupos'].some((k) => c[k] !== undefined && JSON.stringify(c[k]) !== JSON.stringify(t[k]));
     if (tocaRol && enInscripcion) tirarRol(id, usuario);
@@ -707,14 +825,17 @@ export function empezarTorneo({ id, usuario, ahora = Date.now() }) {
  * siguen se recorren solos en la pantalla y en la tele.
  */
 export function cambiarTurno({ id, delta = 1, usuario, ahora = Date.now() }) {
-  const f = exigirTorneo(id, ['grupos']);
+  const f = exigirTorneo(id, ['grupos', 'copas']);
   const t = buscarTorneo(id);
+  const enCopas = f.estado === 'copas';
+  if (enCopas && f.turno_actual === 0) throw alto('Las copas todavía no empiezan.');
   const nuevo = f.turno_actual + (Number(delta) < 0 ? -1 : 1);
   if (nuevo < 1) throw alto('Ya es el primer turno.');
-  if (nuevo > t.rol.turnos) throw alto('Ése era el último turno de los grupos.');
-  const reales = { ...t.turnosReales };
+  if (nuevo > t.juego.total) throw alto(`Ése era el último turno de ${t.juego.que}.`);
+  const reales = { ...(enCopas ? t.turnosReales2 : t.turnosReales) };
   if (nuevo > f.turno_actual && reales[nuevo] == null) reales[nuevo] = minutoDelDia(ahora);
-  base().prepare('UPDATE torneos SET turno_actual = ?, turnos_reales = ? WHERE id = ?').run(nuevo, JSON.stringify(reales), id);
+  base().prepare(`UPDATE torneos SET turno_actual = ?, ${enCopas ? 'turnos_reales2' : 'turnos_reales'} = ? WHERE id = ?`)
+    .run(nuevo, JSON.stringify(reales), id);
   anotarEvento({ tipo: 'torneo.turno', referencia: `torneo:${id}`, usuario, detalle: { turno: nuevo } });
   return buscarTorneo(id);
 }
@@ -724,6 +845,11 @@ export function marcadorTorneo({ id, partidoId, puntosA, puntosB, usuario }) {
   exigirTorneo(id, ['grupos', 'copas']);
   const p = base().prepare('SELECT * FROM torneos_partidos WHERE id = ? AND torneo_id = ?').get(partidoId, id);
   if (!p) throw alto('Ese partido no está en el torneo.');
+  const f = fila(id);
+  if (p.fase === 'grupos' && f.estado === 'copas') {
+    throw alto('Las copas ya se armaron con la tabla de los grupos. Para corregir un marcador del primer día, deshaz las copas (paso 7).');
+  }
+  if (p.fase !== 'grupos' && (!p.pareja_a || !p.pareja_b)) throw alto('Todavía no se sabe quién juega ese partido.');
   const vacio = (x) => x === '' || x == null;
   let a = null, b = null;
   if (!(vacio(puntosA) && vacio(puntosB))) {
@@ -731,9 +857,29 @@ export function marcadorTorneo({ id, partidoId, puntosA, puntosB, usuario }) {
     if (![a, b].every((x) => Number.isInteger(x) && x >= 0 && x <= 99)) throw alto('Los puntos van de 0 a 99.');
     if (a === b) throw alto('Un partido no puede quedar empatado: alguien tiene que ganar.');
   }
-  base().prepare('UPDATE torneos_partidos SET puntos_a = ?, puntos_b = ? WHERE id = ?').run(a, b, partidoId);
-  anotarEvento({ tipo: 'torneo.marcador', referencia: `torneo:${id}`, usuario, detalle: { partidoId, a, b } });
-  return buscarTorneo(id);
+  return enTransaccion(() => {
+    base().prepare('UPDATE torneos_partidos SET puntos_a = ?, puntos_b = ? WHERE id = ?').run(a, b, partidoId);
+    if (p.fase !== 'grupos' && p.ronda !== 'final') avanzarGanador(id, p, a == null ? null : a > b ? p.pareja_a : p.pareja_b);
+    anotarEvento({ tipo: 'torneo.marcador', referencia: `torneo:${id}`, usuario, detalle: { partidoId, a, b } });
+    return buscarTorneo(id);
+  });
+}
+
+/**
+ * El ganador de un partido de copa pasa solo a su lugar en la siguiente
+ * ronda. Si se corrige el marcador y cambia el ganador, se cambia allá
+ * también, siempre que ese partido no se haya jugado ya.
+ */
+function avanzarGanador(id, p, ganador) {
+  const { llave, lado } = siguienteDeLlave(p.llave);
+  const sig = base().prepare(`
+    SELECT * FROM torneos_partidos WHERE torneo_id = ? AND fase = ? AND llave = ? AND ronda = ?`)
+    .get(id, p.fase, llave, p.ronda === 'cuartos' ? 'semis' : 'final');
+  if (!sig) return;
+  const col = lado === 'a' ? 'pareja_a' : 'pareja_b';
+  if (sig[col] === ganador) return;
+  if (sig.puntos_a != null) throw alto('El partido siguiente ya se jugó: primero borra su marcador.');
+  base().prepare(`UPDATE torneos_partidos SET ${col} = ? WHERE id = ?`).run(ganador, sig.id);
 }
 
 /**
@@ -743,37 +889,56 @@ export function marcadorTorneo({ id, partidoId, puntosA, puntosB, usuario }) {
  * mismo turno.
  */
 export function moverPartido({ id, partidoId, turno, cancha, usuario }) {
-  const f = exigirTorneo(id, ['inscripcion', 'grupos']);
+  const f = exigirTorneo(id, ['inscripcion', 'grupos', 'copas']);
   const t = comoTorneo(f);
-  const p = base().prepare("SELECT * FROM torneos_partidos WHERE id = ? AND torneo_id = ? AND fase = 'grupos'").get(partidoId, id);
+  const enCopas = f.estado === 'copas';
+  // El domingo se mueven los de copa; antes, los de grupo.
+  const FASES = enCopas ? "fase IN ('oro','plata','bronce')" : "fase = 'grupos'";
+  const p = base().prepare(`SELECT * FROM torneos_partidos WHERE id = ? AND torneo_id = ? AND ${FASES}`).get(partidoId, id);
   if (!p) throw alto('Ese partido no está en el rol.');
   if (p.puntos_a != null) throw alto('Ese partido ya tiene marcador: ya no se mueve.');
   turno = entero(turno); cancha = entero(cancha);
-  const total = base().prepare("SELECT MAX(turno) AS m FROM torneos_partidos WHERE torneo_id = ? AND fase = 'grupos'").get(id).m;
+  const total = base().prepare(`SELECT MAX(turno) AS m FROM torneos_partidos WHERE torneo_id = ? AND ${FASES}`).get(id).m;
+  const enJuego = f.estado === 'grupos' || (enCopas && f.turno_actual > 0);
   if (!(turno >= 1 && turno <= total + 1)) throw alto('Ese turno no existe.');
-  if (f.estado === 'grupos' && turno < f.turno_actual) throw alto('Ese turno ya pasó.');
+  if (enJuego && turno < f.turno_actual) throw alto('Ese turno ya pasó.');
   if (!t.canchas.includes(cancha)) throw alto('Esa cancha no es del torneo.');
   if (turno === p.turno && cancha === p.cancha) return buscarTorneo(id);
 
   return enTransaccion(() => {
-    const ahi = base().prepare("SELECT * FROM torneos_partidos WHERE torneo_id = ? AND fase = 'grupos' AND turno = ? AND cancha = ?").get(id, turno, cancha);
+    const ahi = base().prepare(`SELECT * FROM torneos_partidos WHERE torneo_id = ? AND ${FASES} AND turno = ? AND cancha = ?`).get(id, turno, cancha);
     if (ahi?.puntos_a != null) throw alto('En ese lugar hay un partido que ya se jugó.');
-    if (ahi && f.estado === 'grupos' && p.turno < f.turno_actual) throw alto('Ese partido se quedó atrás: muévelo a un lugar libre.');
+    if (ahi && enJuego && p.turno < f.turno_actual) throw alto('Ese partido se quedó atrás: muévelo a un lugar libre.');
     base().prepare('UPDATE torneos_partidos SET turno = ?, cancha = ? WHERE id = ?').run(turno, cancha, p.id);
     if (ahi) base().prepare('UPDATE torneos_partidos SET turno = ?, cancha = ? WHERE id = ?').run(p.turno, p.cancha, ahi.id);
 
     for (const k of new Set([turno, p.turno])) {
-      const ids = base().prepare("SELECT pareja_a, pareja_b FROM torneos_partidos WHERE torneo_id = ? AND fase = 'grupos' AND turno = ?")
-        .all(id, k).flatMap((x) => [x.pareja_a, x.pareja_b]);
+      const ids = base().prepare(`SELECT pareja_a, pareja_b FROM torneos_partidos WHERE torneo_id = ? AND ${FASES} AND turno = ?`)
+        .all(id, k).flatMap((x) => [x.pareja_a, x.pareja_b]).filter(Boolean);
       const doble = ids.find((x, i) => ids.indexOf(x) !== i);
       if (doble) {
         const q = base().prepare('SELECT jugador1, jugador2 FROM torneos_parejas WHERE id = ?').get(doble);
         throw alto(`Así ${q.jugador1}${q.jugador2 ? ` y ${q.jugador2}` : ''} jugarían dos partidos en el turno ${k}.`);
       }
     }
+    // En las copas, cada ronda va después de la que la alimenta y antes de la que sigue.
+    if (enCopas) for (const m of [p, ahi].filter(Boolean)) revisarOrdenDeCopa(id, m.id);
     anotarEvento({ tipo: 'torneo.mover', referencia: `torneo:${id}`, usuario, detalle: { partidoId, turno, cancha, cambioCon: ahi?.id ?? null } });
     return buscarTorneo(id);
   });
+}
+
+const RONDA_ANTES = { semis: 'cuartos', final: 'semis' };
+const RONDA_DESPUES = { cuartos: 'semis', semis: 'final' };
+
+function revisarOrdenDeCopa(id, partidoId) {
+  const p = base().prepare('SELECT * FROM torneos_partidos WHERE id = ?').get(partidoId);
+  const de = (ronda, llaves) => base().prepare(`SELECT turno FROM torneos_partidos WHERE torneo_id = ? AND fase = ? AND ronda = ? AND llave IN (${llaves.map(() => '?').join(',')})`)
+    .all(id, p.fase, ronda, ...llaves).map((x) => x.turno);
+  const antes = RONDA_ANTES[p.ronda] ? de(RONDA_ANTES[p.ronda], [p.llave * 2 - 1, p.llave * 2]) : [];
+  const despues = RONDA_DESPUES[p.ronda] ? de(RONDA_DESPUES[p.ronda], [Math.ceil(p.llave / 2)]) : [];
+  if (antes.some((k) => k >= p.turno)) throw alto('Así ese partido iría antes de saber quién lo juega.');
+  if (despues.some((k) => k <= p.turno)) throw alto('Así ese partido iría después de la ronda que sigue.');
 }
 
 /**
@@ -825,4 +990,137 @@ export function desempatar({ id, orden, usuario }) {
     anotarEvento({ tipo: 'torneo.desempate', referencia: `torneo:${id}`, usuario, detalle: { orden } });
     return buscarTorneo(id);
   });
+}
+
+/* ── Las copas ─────────────────────────────────────────────────────────── */
+
+/**
+ * Con todos los marcadores del primer día y sin empates pendientes, arma
+ * las copas: quién va a cada una, sus llaves y los turnos del domingo. Y
+ * vuelve a apartar las canchas del domingo con lo que de verdad va a durar.
+ */
+export function armarCopas({ id, usuario }) {
+  exigirTorneo(id, ['grupos']);
+  const t = buscarTorneo(id);
+  const faltan = t.rol.partidos.filter((p) => !p.jugado).length;
+  if (faltan) throw alto(`Faltan ${faltan === 1 ? '1 marcador' : `${faltan} marcadores`} de los grupos (paso 5).`);
+  if (t.rol.empates) throw alto('Hay parejas empatadas en todo: desempátalas en «6 · Grupos».');
+
+  const copas = repartoDeCopas(t.inscritas);
+  const clasif = clasificar(t.rol.tablas, copas);
+  return enTransaccion(() => {
+    base().prepare("DELETE FROM torneos_partidos WHERE torneo_id = ? AND fase IN ('oro','plata','bronce')").run(id);
+    const lista = [];
+    const meter = base().prepare(`
+      INSERT INTO torneos_partidos (torneo_id, fase, ronda, llave, dia, turno, cancha, pareja_a, pareja_b)
+      VALUES (?, ?, ?, ?, 2, 0, 0, ?, ?)`);
+    for (const fase of ['oro', 'plata', 'bronce']) {
+      if (clasif[fase].length < 2) continue;
+      const { partidos } = armarLlave(clasif[fase]);
+      const ids = new Map();
+      for (const p of partidos) {
+        const r = meter.run(id, fase, p.ronda, p.llave, p.a ?? null, p.b ?? null);
+        ids.set(`${p.nivel}-${p.llave}`, Number(r.lastInsertRowid));
+      }
+      for (const p of partidos) {
+        const alimentan = p.nivel > 1
+          ? [`${p.nivel - 1}-${p.llave * 2 - 1}`, `${p.nivel - 1}-${p.llave * 2}`].map((k) => ids.get(k)).filter(Boolean) : [];
+        lista.push({ id: ids.get(`${p.nivel}-${p.llave}`), copa: fase, nivel: p.nivel, llave: p.llave, esFinal: p.ronda === 'final', alimentan });
+      }
+    }
+    const rol = rolDeCopas(lista, t.canchas);
+    for (const p of rol.partidos) base().prepare('UPDATE torneos_partidos SET turno = ?, cancha = ? WHERE id = ?').run(p.turno, p.cancha, p.id);
+    base().prepare("UPDATE torneos SET estado = 'copas', turno_actual = 0, turnos_reales2 = '{}' WHERE id = ?").run(id);
+
+    // Las canchas del domingo, con la duración de verdad.
+    const est = t.estructura.elegida;
+    const h = horario(t, est, t.rol.turnos, rol.turnos);
+    base().prepare(`
+      UPDATE reservas_cancha SET estado = 'cancelada', motivo = 'Se armaron las copas', version = version + 1
+       WHERE torneo_id = ? AND estado = 'reservada' AND fecha = ? AND inicio >= ?`).run(id, h.dia2.fecha, h.dia2.inicio);
+    apartarCanchas(t, [h.dia2], usuario);
+
+    anotarEvento({ tipo: 'torneo.copas', referencia: `torneo:${id}`, usuario,
+      detalle: { oro: clasif.oro.length, plata: clasif.plata.length, bronce: clasif.bronce.length, turnos: rol.turnos } });
+    return buscarTorneo(id);
+  });
+}
+
+/** Regresar a los grupos (se armaron con un marcador mal capturado). Sólo sin marcadores de copa. */
+export function deshacerCopas({ id, usuario }) {
+  const f = exigirTorneo(id, ['copas']);
+  const jugados = base().prepare("SELECT COUNT(*) AS n FROM torneos_partidos WHERE torneo_id = ? AND fase IN ('oro','plata','bronce') AND puntos_a IS NOT NULL").get(id).n;
+  if (jugados) throw alto('Ya hay partidos de copa con marcador: ya no se pueden deshacer.');
+  return enTransaccion(() => {
+    base().prepare("DELETE FROM torneos_partidos WHERE torneo_id = ? AND fase IN ('oro','plata','bronce')").run(id);
+    const ultimo = base().prepare("SELECT MAX(turno) AS m FROM torneos_partidos WHERE torneo_id = ? AND fase = 'grupos'").get(id).m;
+    base().prepare("UPDATE torneos SET estado = 'grupos', turno_actual = ? WHERE id = ?").run(Math.max(f.turno_actual, ultimo ?? 1), id);
+    anotarEvento({ tipo: 'torneo.copas-deshechas', referencia: `torneo:${id}`, usuario, detalle: {} });
+    return buscarTorneo(id);
+  });
+}
+
+export function empezarCopas({ id, usuario, ahora = Date.now() }) {
+  const f = exigirTorneo(id, ['copas']);
+  if (f.turno_actual > 0) return buscarTorneo(id);
+  base().prepare('UPDATE torneos SET turno_actual = 1, turnos_reales2 = ? WHERE id = ?')
+    .run(JSON.stringify({ 1: minutoDelDia(ahora) }), id);
+  anotarEvento({ tipo: 'torneo.copas-empezar', referencia: `torneo:${id}`, usuario, detalle: {} });
+  return buscarTorneo(id);
+}
+
+/**
+ * Cerrar el torneo: las finales ya se jugaron. Queda quién ganó cada copa y
+ * cuánto se le paga a cada quien, para entregar los premios.
+ */
+export function cerrarTorneo({ id, usuario, ahora = Date.now() }) {
+  exigirTorneo(id, ['copas']);
+  const t = buscarTorneo(id);
+  if (!t.copas?.terminadas) throw alto('Faltan finales por jugar.');
+  base().prepare("UPDATE torneos SET estado = 'cerrado' WHERE id = ?").run(id);
+  base().prepare(`
+    UPDATE reservas_cancha SET estado = 'cancelada', motivo = 'El torneo terminó antes de lo apartado', version = version + 1
+     WHERE torneo_id = ? AND estado = 'reservada' AND fecha > ?`).run(id, new Date(ahora).toLocaleDateString('sv-SE'));
+  anotarEvento({ tipo: 'torneo.cerrar', referencia: `torneo:${id}`, usuario,
+    detalle: { campeones: t.copas.llaves.map((l) => ({ copa: l.fase, campeon: l.campeon })) } });
+  return buscarTorneo(id);
+}
+
+/* ── La tele ───────────────────────────────────────────────────────────── */
+
+/**
+ * Lo que ve la tele de los jugadores. SIN PIN, así que sólo va lo que de
+ * todos modos se ve desde la cancha: nombres, marcadores, horas y tablas.
+ * Nada de dinero, cuentas, cuotas ni premios.
+ */
+export function tableroTorneo(id = null) {
+  const f = id ? fila(id) : base().prepare(`
+    SELECT * FROM torneos WHERE estado IN ('grupos','copas','inscripcion','cerrado')
+     ORDER BY CASE estado WHEN 'copas' THEN 0 WHEN 'grupos' THEN 1 WHEN 'inscripcion' THEN 2 ELSE 3 END, fecha1 DESC LIMIT 1`).get();
+  if (!f || f.estado === 'cancelado') return { torneo: null };
+  const t = buscarTorneo(f.id);
+  const limpio = (p) => ({
+    id: p.id, etiqueta: p.etiqueta ?? `Grupo ${p.letra}`, turno: p.turno, cancha: p.cancha,
+    nombreA: p.nombreA, nombreB: p.nombreB, puntosA: p.puntosA, puntosB: p.puntosB, jugado: p.jugado,
+  });
+  const cfg = leerConfig();
+  return {
+    torneo: {
+      id: t.id, nombre: t.nombre, categoria: t.categoria, estado: t.estado,
+      canchas: t.canchas.map((c) => ({ numero: c, nombre: cfg.canchas[c - 1]?.nombre ?? `Cancha ${c}` })),
+      juego: t.juego ? {
+        ...t.juego,
+        lista: t.juego.lista.map((k) => ({ numero: k.numero, hora: k.hora, real: k.real, partidos: k.partidos.map(limpio) })),
+      } : null,
+      tablas: t.rol?.tablas.map((g) => ({
+        letra: g.letra,
+        filas: g.filas.map((x) => ({ lugar: x.lugar, nombre: x.nombre, jugados: x.jugados, ganados: x.ganados, perdidos: x.perdidos, dif: x.dif })),
+      })) ?? [],
+      llaves: t.copas?.llaves.map((l) => ({
+        fase: l.fase, nombre: l.nombre, campeon: l.campeon, subcampeon: l.subcampeon,
+        rondas: l.rondas.map((r) => ({ nombre: r.nombre, partidos: r.partidos.map((p) => ({ ...limpio(p), hora: p.hora })) })),
+      })) ?? [],
+      horario: t.plan ? { dia1: { inicio: t.plan.dia1.inicio, fin: t.plan.dia1.fin }, dia2: { inicio: t.plan.dia2.inicio, fin: t.plan.dia2.fin } } : null,
+    },
+  };
 }

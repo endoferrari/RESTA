@@ -484,3 +484,31 @@ input[type="date"].campo.corto { min-width: 160px; }
 .grupos-tablas { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 14px; }
 .tabla-torneo tr.empate td { background: var(--aviso-fondo); }
 .aviso-empate { background: var(--aviso-fondo); color: var(--aviso); border: 1px solid var(--aviso-linea); border-radius: 12px; padding: 10px 12px; font-weight: 700; }
+
+/* ── 🏅 Torneos · horario de cada día, copas y tele ─────────────────────── */
+.caja-config.ancha { grid-column: 1 / -1; }
+.plan-dias { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.plan-dia { border: 1px solid var(--linea); border-radius: 12px; padding: 10px 12px; display: grid; gap: 8px; }
+.plan-dia h4 { margin: 0; }
+.plan-dia h4 small { color: var(--tinta-suave); font-weight: 600; }
+.plan-linea { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 1.15rem; }
+.plan-linea span { flex: 1; text-align: center; font-size: .82rem; color: var(--tinta-suave); border-bottom: 2px dashed var(--linea); }
+.plan-ok { margin: 0; color: var(--exito); font-weight: 700; }
+.plan-mal { margin: 0; color: var(--peligro); font-weight: 700; }
+.plan-arreglos { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.llaves-torneo { display: grid; gap: 14px; margin-bottom: 14px; }
+.llaves-torneo h3 small { color: var(--tinta-suave); font-weight: 600; font-size: .8rem; }
+.llave-oro { border-left: 6px solid var(--ambar); }
+.llave-plata { border-left: 6px solid var(--gris-tinta); }
+.llave-bronce { border-left: 6px solid var(--ambar-oscuro); }
+.llave { display: grid; grid-template-columns: repeat(var(--r, 3), minmax(180px, 1fr)); gap: 12px; align-items: center; overflow-x: auto; }
+.llave-ronda { display: grid; gap: 8px; }
+.llave-ronda h4 { margin: 0; font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; color: var(--tinta-suave); }
+.llave-partido { border: 1px solid var(--linea); border-radius: 10px; padding: 6px 9px; display: grid; gap: 2px; font-size: .86rem; background: var(--tarjeta); }
+.llave-partido.jugado { background: var(--gris-fondo); }
+.llave-partido small { color: var(--tinta-suave); font-size: .72rem; }
+.llave-partido span { display: flex; justify-content: space-between; gap: 8px; }
+.llave-partido span.gano { font-weight: 800; color: var(--exito); }
+.llave-partido span.por-saber { color: var(--tinta-suave); font-style: italic; }
+.vistas-tele { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+@media (max-width: 900px) { .plan-dias { grid-template-columns: 1fr; } }

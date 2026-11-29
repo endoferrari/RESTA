@@ -39,7 +39,7 @@ export function opcionesEstructura(n, canchas = 3) {
     const minJ = Math.min(...tam) - 1, maxJ = Math.max(...tam) - 1;
     ops.push({
       grupos: g, tam, partidos, turnos, minJ, maxJ, copas, domingo,
-      turnosDomingo: Math.ceil(domingo / canchas) + 1,
+      turnosDomingo: turnosDeCopas(copas, Array.from({ length: canchas }, (_, k) => k + 1)).turnos,
       puntaje: Math.abs(minJ - 4) * 10 + Math.abs(maxJ - 4) * 5 + turnos * 0.1,
     });
   }
@@ -374,4 +374,153 @@ export function horasDeTurnos(total, inicio, minutos, reales = {}) {
   const ultimo = Object.keys(reales).map(Number).sort((x, y) => y - x)[0];
   const atraso = ultimo ? reales[ultimo] - (inicio + (ultimo - 1) * minutos) : 0;
   return { horas, atraso };
+}
+
+/* ── Las copas del domingo ───────────────────────────────────────────────── */
+
+const RONDAS = { 1: ['final'], 2: ['semis', 'final'], 3: ['cuartos', 'semis', 'final'] };
+const ORDEN_SEMILLAS = { 2: [1, 2], 4: [1, 4, 2, 3], 8: [1, 8, 4, 5, 2, 7, 3, 6] };
+
+/**
+ * Quién va a qué copa. Se ordenan todas las parejas por su lugar en el
+ * grupo y, entre las del mismo lugar, por ganados → diferencia → puntos a
+ * favor. Las primeras van a Oro, las siguientes a Plata, el resto a Bronce.
+ * Con 4 grupos de 5 sale como el Excel: 1.º y 2.º a Oro, 3.º y 4.º a Plata,
+ * 5.º a Bronce. Cada pareja lleva su número de siembra dentro de su copa.
+ *
+ * `tablas` = [{ numero, filas: [{ id, nombre, lugar, ganados, dif, pf }] }]
+ */
+export function clasificar(tablas, copas) {
+  const todas = tablas.flatMap((g) => g.filas.map((f) => ({ ...f, grupo: g.numero })));
+  todas.sort((x, y) => x.lugar - y.lugar || y.ganados - x.ganados || y.dif - x.dif || y.pf - x.pf || x.grupo - y.grupo);
+  const out = { oro: [], plata: [], bronce: [] };
+  let i = 0;
+  for (const copa of ['oro', 'plata', 'bronce']) {
+    out[copa] = todas.slice(i, i + (copas[copa] ?? 0)).map((f, k) => ({ ...f, semilla: k + 1 }));
+    i += copas[copa] ?? 0;
+  }
+  return out;
+}
+
+/**
+ * La llave de una copa: cruces de la primera ronda por siembra (1 contra la
+ * última, como en el tenis) y, si se cruzan dos del mismo grupo, se cambia
+ * la de abajo por otra de abajo para que no repitan partido del sábado.
+ * Si no son 2, 4 u 8, las mejores pasan directo a la siguiente ronda.
+ *
+ * Devuelve los partidos: { ronda, llave, a, b } — `a`/`b` vacíos se llenan
+ * con el ganador de la ronda anterior. `pasan` = las que entran sin jugar.
+ */
+export function armarLlave(sembradas) {
+  const n = sembradas.length;
+  if (n < 2) return { partidos: [], rondas: [] };
+  const P = n <= 2 ? 2 : n <= 4 ? 4 : 8;
+  const niveles = Math.log2(P);
+  const rondas = RONDAS[niveles];
+  const porSemilla = new Map(sembradas.map((s) => [s.semilla, s]));
+  const orden = ORDEN_SEMILLAS[P].slice();
+
+  // Que no se crucen dos del mismo grupo en la primera ronda.
+  const cruces = [];
+  for (let k = 0; k < P; k += 2) cruces.push([orden[k], orden[k + 1]]);
+  const grupo = (sem) => porSemilla.get(sem)?.grupo;
+  for (let k = 0; k < cruces.length; k++) {
+    const [x, y] = cruces[k];
+    if (!porSemilla.has(y) || grupo(x) !== grupo(y)) continue;
+    for (let j = cruces.length - 1; j >= 0; j--) {
+      if (j === k) continue;
+      const [u, v] = cruces[j];
+      if (!porSemilla.has(v)) continue;
+      if (grupo(x) !== grupo(v) && grupo(u) !== grupo(y)) { cruces[k] = [x, v]; cruces[j] = [u, y]; break; }
+    }
+  }
+
+  const partidos = [];
+  const pasan = [];
+  cruces.forEach(([x, y], k) => {
+    const A = porSemilla.get(x), B = porSemilla.get(y);
+    if (A && B) partidos.push({ ronda: rondas[0], nivel: 1, llave: k + 1, a: A.id, b: B.id });
+    else pasan.push({ id: (A ?? B).id, llave: Math.floor(k / 2) + 1, lado: k % 2 ? 'b' : 'a' });
+  });
+  for (let nivel = 2; nivel <= niveles; nivel++) {
+    const cuantos = P / 2 ** nivel;
+    for (let k = 1; k <= cuantos; k++) {
+      const p = { ronda: rondas[nivel - 1], nivel, llave: k, a: null, b: null };
+      if (nivel === 2) for (const s of pasan.filter((x) => x.llave === k)) p[s.lado] = s.id;
+      partidos.push(p);
+    }
+  }
+  return { partidos, rondas, pasan };
+}
+
+/** Dónde cae el ganador de un partido de copa: la llave y el lado en la siguiente ronda. */
+export function siguienteDeLlave(llave) {
+  return { llave: Math.ceil(llave / 2), lado: llave % 2 ? 'a' : 'b' };
+}
+
+/**
+ * Los turnos del domingo. Cada partido va en el primer turno con cancha
+ * libre que sea DESPUÉS de los partidos que lo alimentan (no se puede
+ * jugar la semifinal sin saber quién ganó los cuartos). Las finales van al
+ * final, y la de Oro la última, para cerrar con la principal. No se deja
+ * sola en su turno: con el Fall Brawl eso alargaba el domingo un turno
+ * entero (7 en vez de los 6 del Excel).
+ *
+ * `partidos` = [{ id, copa, nivel, llave, alimentan: [id, …] }]
+ */
+export function rolDeCopas(partidos, canchas, { desde = 1, ocupados = {} } = {}) {
+  const C = Math.max(1, canchas.length);
+  const pesoCopa = { bronce: 0, plata: 1, oro: 2 };
+  const orden = partidos.slice().sort((x, y) => x.nivel - y.nivel || (x.esFinal && y.esFinal
+    ? pesoCopa[x.copa] - pesoCopa[y.copa] : pesoCopa[y.copa] - pesoCopa[x.copa]) || x.llave - y.llave);
+  const turnoDe = {};
+  const uso = {};          // turno → canchas usadas
+  for (const [t, n] of Object.entries(ocupados)) uso[t] = n;
+  const out = [];
+  for (const p of orden) {
+    let t = Math.max(desde, ...((p.alimentan ?? []).map((id) => (turnoDe[id] ?? desde - 1) + 1)));
+    while ((uso[t] ?? 0) >= C) t++;
+    uso[t] = (uso[t] ?? 0) + 1;
+    turnoDe[p.id] = t;
+    out.push({ id: p.id, turno: t, cancha: canchas[(uso[t] - 1) % C] });
+  }
+  const turnos = out.length ? Math.max(...out.map((x) => x.turno)) - desde + 1 : 0;
+  return { partidos: out, turnos };
+}
+
+/** Los turnos que tomarían las copas, sin haberlas armado (para planear). */
+export function turnosDeCopas(copas, canchas) {
+  const lista = [];
+  let id = 0;
+  for (const copa of ['oro', 'plata', 'bronce']) {
+    const n = copas[copa] ?? 0;
+    if (n < 2) continue;
+    const sembradas = Array.from({ length: n }, (_, k) => ({ id: `${copa}${k}`, semilla: k + 1, grupo: k }));
+    const { partidos } = armarLlave(sembradas);
+    const ids = new Map();
+    for (const p of partidos) ids.set(`${p.nivel}-${p.llave}`, ++id);
+    for (const p of partidos) {
+      const alimentan = p.nivel > 1 ? [`${p.nivel - 1}-${p.llave * 2 - 1}`, `${p.nivel - 1}-${p.llave * 2}`].map((k) => ids.get(k)).filter(Boolean) : [];
+      lista.push({ id: ids.get(`${p.nivel}-${p.llave}`), copa, nivel: p.nivel, llave: p.llave, esFinal: p.ronda === 'final', alimentan });
+    }
+  }
+  return { partidos: lista.length, turnos: rolDeCopas(lista, canchas).turnos };
+}
+
+/* ── Planear el día ──────────────────────────────────────────────────────── */
+
+/**
+ * A qué hora termina un día y, si hay hora meta («que el domingo acabe a
+ * la 1»), qué hacer para llegar: empezar antes, o turnos más cortos. Lo que
+ * se sugiere va redondeado a 5 minutos, siempre hacia el lado seguro.
+ */
+export function planDelDia({ inicio, minutos, turnos, meta = null }) {
+  const fin = inicio + turnos * minutos;
+  const plan = { inicio, minutos, turnos, fin, meta, sobra: meta == null ? null : meta - fin };
+  if (meta != null && fin > meta && turnos > 0) {
+    plan.inicioParaMeta = Math.floor((meta - turnos * minutos) / 5) * 5;
+    const m = Math.floor((meta - inicio) / turnos);
+    plan.minutosParaMeta = m >= 10 ? m : null;   // menos de 10 minutos por partido no es un partido
+  }
+  return plan;
 }

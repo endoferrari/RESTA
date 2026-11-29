@@ -265,3 +265,113 @@ test('desempate a mano', () => {
   const x = T.desempatar({ id: t.id, orden: g.slice().reverse(), usuario: CAJA });
   assert.equal(x.parejas.find((p) => p.id === g[g.length - 1]).desempate, 1);
 });
+
+/* ── Parte 3: las copas del domingo ─────────────────────────────────────── */
+
+const dom = (hh, mm = 0) => new Date(2026, 11, 13, hh, mm).getTime();
+
+/** Captura todos los marcadores pendientes del primer día (gana la «a», por puntos distintos). */
+function jugarGrupos() {
+  for (const p of T.buscarTorneo(t.id).rol.partidos.filter((x) => !x.jugado)) {
+    T.marcadorTorneo({ id: t.id, partidoId: p.id, puntosA: 11, puntosB: (p.id * 7) % 10, usuario: CAJA });
+  }
+  // Lo que haya quedado igual en todo, se decide a mano.
+  for (const g of T.buscarTorneo(t.id).rol.tablas) {
+    const emp = g.filas.filter((f) => f.empate);
+    if (emp.length) T.desempatar({ id: t.id, orden: emp.map((f) => f.id), usuario: CAJA });
+  }
+}
+
+test('sin todos los marcadores no se arman las copas', () => {
+  assert.throws(() => T.armarCopas({ id: t.id, usuario: CAJA }), /Faltan/);
+});
+
+test('armar las copas: Oro 8, Plata 8, Bronce 4, como el Fall Brawl', () => {
+  jugarGrupos();
+  const x = T.armarCopas({ id: t.id, usuario: CAJA });
+  assert.equal(x.estado, 'copas');
+  const [oro, plata, bronce] = x.copas.llaves;
+  assert.equal(oro.rondas.map((r) => r.partidos.length).join(), '4,2,1');
+  assert.equal(plata.rondas.map((r) => r.partidos.length).join(), '4,2,1');
+  assert.equal(bronce.rondas.map((r) => r.partidos.length).join(), '2,1');
+  assert.equal(x.copas.partidos.length, 17);
+  // En cuartos nadie repite contra alguien de su grupo.
+  const grupo = new Map(x.parejas.map((p) => [p.id, p.grupo]));
+  for (const p of oro.rondas[0].partidos) assert.notEqual(grupo.get(p.a), grupo.get(p.b));
+  // Las semis todavía no saben quién juega.
+  assert.match(oro.rondas[1].partidos[0].nombreA, /Ganador de cuartos 1/);
+  // El domingo apartado con lo que de verdad dura.
+  const domingo = C.reservasDelDia('2026-12-13', dom(8)).filter((r) => r.torneoId === t.id && r.estado === 'reservada');
+  assert.equal(domingo.length, 2);                            // las dos canchas que quedaron
+  assert.equal(domingo[0].fin, h(10) + x.copas.turnos * 25);
+});
+
+test('con las copas armadas, el marcador del sábado ya no se toca', () => {
+  const p = T.buscarTorneo(t.id).rol.partidos[0];
+  assert.throws(() => T.marcadorTorneo({ id: t.id, partidoId: p.id, puntosA: 1, puntosB: 11, usuario: CAJA }), /deshaz las copas/);
+});
+
+test('deshacer las copas regresa a los grupos (sin marcadores de copa)', () => {
+  let x = T.deshacerCopas({ id: t.id, usuario: CAJA });
+  assert.equal(x.estado, 'grupos');
+  assert.equal(x.copas, null);
+  x = T.armarCopas({ id: t.id, usuario: CAJA });
+  assert.equal(x.estado, 'copas');
+});
+
+test('el horario del domingo contra la meta de terminar a la 1', () => {
+  const x = T.guardarTorneo({ id: t.id, meta2: h(13), usuario: CAJA });
+  const p = x.plan.dia2;
+  assert.equal(p.inicio, h(10));
+  assert.equal(p.fin, h(10) + x.copas.turnos * 25);
+  assert.equal(p.sobra, h(13) - p.fin);
+  if (p.sobra < 0) assert.ok(p.inicioParaMeta < h(10));
+  // Y el del sábado de cada pareja: a qué hora llega y a qué hora se va.
+  const q = x.rol.porPareja[0];
+  assert.ok(q.llega >= h(16) && q.seVa > q.llega && q.partidos >= 3);
+});
+
+test('una semifinal no se puede mover antes de sus cuartos', () => {
+  const x = T.buscarTorneo(t.id);
+  const semi = x.copas.llaves[0].rondas[1].partidos[0];
+  assert.throws(() => T.moverPartido({ id: t.id, partidoId: semi.id, turno: 1, cancha: x.canchas[0], usuario: CAJA }), /antes de saber quién lo juega/);
+});
+
+test('el ganador de cuartos pasa solo a la semifinal, y se corrige si cambia', () => {
+  T.empezarCopas({ id: t.id, usuario: CAJA, ahora: dom(10, 10) });
+  let x = T.buscarTorneo(t.id);
+  assert.equal(x.juego.dia, 2);
+  assert.equal(x.juego.lista[0].real, h(10, 10));
+  const c1 = x.copas.llaves[0].rondas[0].partidos[0];
+  x = T.marcadorTorneo({ id: t.id, partidoId: c1.id, puntosA: 11, puntosB: 5, usuario: CAJA });
+  assert.equal(x.copas.llaves[0].rondas[1].partidos[0].a, c1.a);
+  x = T.marcadorTorneo({ id: t.id, partidoId: c1.id, puntosA: 5, puntosB: 11, usuario: CAJA });
+  assert.equal(x.copas.llaves[0].rondas[1].partidos[0].a, c1.b);
+});
+
+test('jugar todo el domingo y cerrar: campeones de cada copa', () => {
+  for (let vuelta = 0; vuelta < 4; vuelta++) {
+    for (const p of T.buscarTorneo(t.id).copas.partidos.filter((z) => z.listo && !z.jugado)) {
+      T.marcadorTorneo({ id: t.id, partidoId: p.id, puntosA: 11, puntosB: 8, usuario: CAJA });
+    }
+  }
+  const x = T.buscarTorneo(t.id);
+  assert.ok(x.copas.terminadas);
+  // Cambiar unos cuartos con la semi ya jugada no se vale.
+  const c = x.copas.llaves[0].rondas[0].partidos[1];
+  assert.throws(() => T.marcadorTorneo({ id: t.id, partidoId: c.id, puntosA: 0, puntosB: 11, usuario: CAJA }), /ya se jugó/);
+  const y = T.cerrarTorneo({ id: t.id, usuario: CAJA, ahora: dom(13) });
+  assert.equal(y.estado, 'cerrado');
+  assert.ok(y.copas.llaves.every((l) => l.campeon && l.subcampeon));
+});
+
+test('la tele enseña rol, tablas y llaves, sin dinero', () => {
+  const { torneo } = T.tableroTorneo(t.id);
+  assert.equal(torneo.nombre, 'Fall Brawl');
+  assert.equal(torneo.tablas.length, 4);
+  assert.equal(torneo.llaves.length, 3);
+  const texto = JSON.stringify(torneo);
+  for (const prohibido of ['cuota', 'precio', 'premio', 'cuenta', 'monto', 'telefono', '1200']) {
+    assert.ok(!texto.toLowerCase().includes(prohibido), `la tele no debe llevar «${prohibido}»`);
+  }
+});
