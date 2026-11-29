@@ -39,8 +39,11 @@ let temporizador = null;
 const operar = () => puede('canchas.operar');
 const PASOS = [['invitacion', '1 · Invitación'], ['lista', '2 · Lista'], ['llegadas', '3 · Llegadas'], ['rondas', '4 · Rondas'], ['cierre', '5 · Cierre']];
 
-export function iniciarRetas({ leerConfig, abrirCuenta }) {
+let irAPrecios = () => {};
+
+export function iniciarRetas({ leerConfig, abrirCuenta, irAPrecios: alPrecios }) {
   config = leerConfig;
+  if (alPrecios) irAPrecios = alPrecios;
   alAbrirCuenta = abrirCuenta;
   const pantalla = $('pantalla-canchas');
   pantalla.addEventListener('click', (e) => { if (e.target.closest('#retas-zona')) alTocar(e); });
@@ -185,6 +188,7 @@ function htmlListaDeRetas() {
   return `<div class="retas-arriba">
       ${operar() ? '<button class="btn btn-ambar" data-r="nueva">＋ Nueva reta</button>' : ''}
       <button class="btn" data-r="tele">📺 Pantalla para la tele</button>
+      ${puede('ajustes.cambiar') ? '<button class="btn" data-r="precios">⚙️ Precios y reglas</button>' : ''}
     </div>
     ${R.lista.length ? `<div class="retas-lista">${R.lista.map((r) => `
       <button class="reta-tarjeta" data-r="abrir" data-id="${r.id}">
@@ -433,6 +437,7 @@ async function alTocar(e) {
   const r = R.reta;
 
   if (que === 'reintentar') { R.error = null; R.lista = null; repintar(); return cargar(); }
+  if (que === 'precios') return irAPrecios();
   if (que === 'nueva') { R.creando = true; R.borrador = null; return repintar(); }
   if (que === 'cancelar-nueva') { R.creando = false; return repintar(); }
   if (que === 'set') { const v = b.dataset.v; R.borrador[b.dataset.campo] = isNaN(Number(v)) ? v : Number(v); return repintar(); }

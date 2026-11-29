@@ -55,7 +55,7 @@ export function iniciarCanchas(cuandoAbraCuenta) {
   alAbrirCuenta = cuandoAbraCuenta;
   $('pantalla-canchas').addEventListener('click', alTocar);
   $('pantalla-canchas').addEventListener('change', alCambiarConfig);
-  iniciarRetas({ leerConfig: () => C.config, abrirCuenta: (c) => alAbrirCuenta?.(c) });
+  iniciarRetas({ leerConfig: () => C.config, abrirCuenta: (c) => alAbrirCuenta?.(c), irAPrecios: () => { C.vista = 'config'; pintarCanchas(); } });
   iniciarTorneos({ leerConfig: () => C.config, abrirCuenta: (c) => alAbrirCuenta?.(c), irARanking: () => { C.vista = 'ranking'; pintarCanchas(); } });
   iniciarRanking();
 }
@@ -226,7 +226,7 @@ export function pintarCanchas() {
   if (!C.config) { cont.innerHTML = '<p class="vacio">Cargando…</p>'; return; }
 
   const pestañas = [['agenda', '📅 Agenda del día'], ['vivo', '🏓 Las canchas en vivo'], ['semana', '🗓 La semana'], ['retas', '🏆 Retas'], ['torneos', '🏅 Torneos'], ['ranking', '📈 Ranking']];
-  if (puede('ajustes.cambiar')) pestañas.push(['config', '⚙️ Precios y reglas']);
+  // «Precios y reglas» ya no va arriba: Rosendo lo pidió dentro de 🏆 Retas (29-nov-2026).
 
   const fecha = C.fecha ?? C.hoy;
   const dia = DIAS[diaDeLaSemana(fecha)];
@@ -256,7 +256,7 @@ export function pintarCanchas() {
   cont.innerHTML = `
     ${C.vista !== 'config' ? htmlAvisos() : ''}
     <div class="pestanas-canchas" role="tablist">${pestañas.map(([k, t]) =>
-      `<button class="pestana" role="tab" aria-selected="${C.vista === k}" data-vista="${k}">${t}</button>`).join('')}</div>
+      `<button class="pestana" role="tab" aria-selected="${C.vista === k || (k === 'retas' && C.vista === 'config')}" data-vista="${k}">${t}</button>`).join('')}</div>
     ${conFicha ? htmlDias() : ''}
     ${conFicha ? htmlLeyenda() : ''}
     ${conFicha
@@ -518,7 +518,9 @@ function htmlConfig() {
   const seg = (campo, opciones, txt) => `<span class="seg">${opciones.map((o) =>
     `<button type="button" class="${b[campo] === o ? 'on' : ''}" data-seg="${campo}" data-valor="${o}">${txt(o)}</button>`).join('')}</span>`;
 
-  return `<div class="config-canchas">
+  return `<div class="retas-arriba"><button class="btn" data-vista="retas">← Volver a Retas</button>
+      <span class="poco">Estos precios son los de la renta de las canchas: los usan las reservas, las retas que reparten la renta y la cuenta de los torneos.</span></div>
+    <div class="config-canchas">
     <div class="caja-config"><h3>1 · Cómo se cobra el tiempo</h3>
       ${[['mixto', 'Lo reservado como mínimo, y si se pasan, lo extra', 'Recomendado. Si reservó 1 h y jugó 1 h 40, paga 2 h. Si se fue a los 40 min, paga su hora.'],
          ['reserva', 'Sólo lo reservado', 'Se cobra el bloque apartado. El tiempo extra se agrega a mano con ＋30 min.'],

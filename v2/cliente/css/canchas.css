@@ -533,3 +533,4 @@ input[type="date"].campo.corto { min-width: 160px; }
 .historial-ranking .gano { color: var(--exito); font-weight: 800; white-space: nowrap; }
 .historial-ranking .perdio { color: var(--peligro); font-weight: 700; white-space: nowrap; }
 @media (max-width: 1000px) { .ranking-cuerpo { grid-template-columns: 1fr; } .ficha-ranking { position: static; } }
+.rol-torneo tr.jornada-liga th { text-align: left; padding: 10px 4px 2px; font-size: .9rem; color: var(--ambar-oscuro); border-bottom: 2px solid var(--linea); }

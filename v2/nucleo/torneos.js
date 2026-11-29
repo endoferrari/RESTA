@@ -524,3 +524,87 @@ export function planDelDia({ inicio, minutos, turnos, meta = null }) {
   }
   return plan;
 }
+
+/* ── Ligas: jornadas cada semana ─────────────────────────────────────────── */
+
+/**
+ * Todos contra todos por el método del círculo: en cada ronda cada pareja
+ * juega UNA vez (si son impares, una descansa). Con ida y vuelta se repite
+ * con los lados cambiados.
+ */
+export function rondasLiga(ids, vueltas = 1) {
+  const lista = ids.slice();
+  if (lista.length % 2) lista.push(null);            // la que «juega» contra null descansa
+  const n = lista.length;
+  const rondas = [];
+  let giro = lista.slice();
+  for (let r = 0; r < n - 1; r++) {
+    const ronda = [];
+    for (let i = 0; i < n / 2; i++) {
+      const a = giro[i], b = giro[n - 1 - i];
+      if (a != null && b != null) ronda.push(r % 2 ? [b, a] : [a, b]);
+    }
+    rondas.push(ronda);
+    giro = [giro[0], giro[n - 1], ...giro.slice(1, n - 1)];
+  }
+  const todas = rondas.slice();
+  for (let v = 1; v < vueltas; v++) todas.push(...rondas.map((r) => r.map(([a, b]) => [b, a])));
+  return todas;
+}
+
+/**
+ * Cómo se puede armar una liga con n parejas: en 1 a 4 divisiones de 3 a
+ * 10. Cada jornada cada pareja juega un partido. La recomendada es la de
+ * menos divisiones en la que nadie tenga que jugar más de 7 jornadas por
+ * vuelta (con más, la liga se hace eterna y la gente deja de venir).
+ */
+export function opcionesLiga(n, canchas = 3, vueltas = 1, liguilla = 4) {
+  const ops = [];
+  for (let g = 1; g <= 4; g++) {
+    const base = Math.floor(n / g), sobra = n % g;
+    const tam = Array.from({ length: g }, (_, i) => base + (i < sobra ? 1 : 0));
+    if (Math.min(...tam) < 3 || Math.max(...tam) > 10) continue;
+    const max = Math.max(...tam);
+    const jornadas = (max % 2 ? max : max - 1) * vueltas;
+    const porJornada = tam.reduce((s, t) => s + Math.floor(t / 2), 0);
+    const turnos = Math.ceil(porJornada / canchas);
+    const L = Math.min(liguilla, n >= 4 ? liguilla : 0);
+    ops.push({
+      grupos: g, tam, jornadas, porJornada, turnos,
+      partidos: tam.reduce((s, t) => s + (t * (t - 1)) / 2, 0) * vueltas,
+      minJ: (Math.min(...tam) - 1) * vueltas, maxJ: (max - 1) * vueltas,
+      copas: { oro: L, plata: 0, bronce: 0 }, domingo: L ? L - 1 : 0,
+      turnosDomingo: L ? turnosDeCopas({ oro: L }, Array.from({ length: canchas }, (_, k) => k + 1)).turnos : 0,
+      puntaje: (Math.ceil(jornadas / vueltas) > 7 ? 100 : 0) + g * 10 + turnos,
+    });
+  }
+  const mejor = Math.min(...ops.map((o) => o.puntaje));
+  for (const o of ops) o.recomendada = o.puntaje === mejor;
+  return ops;
+}
+
+/**
+ * El calendario de la liga: la jornada k junta la ronda k de cada división.
+ * Dentro de la jornada, los partidos llenan las canchas turno por turno.
+ * Todas las jornadas usan los mismos turnos (`turnosPorJornada`), y el turno
+ * global es (jornada − 1) × turnosPorJornada + turno de la jornada.
+ */
+export function calendarioLiga(divisiones, canchas, vueltas = 1) {
+  const C = Math.max(1, canchas.length);
+  const porDivision = divisiones.map((ids) => rondasLiga(ids, vueltas));
+  const jornadas = Math.max(0, ...porDivision.map((r) => r.length));
+  const turnosPorJornada = Math.max(1, ...Array.from({ length: jornadas }, (_, j) =>
+    Math.ceil(porDivision.reduce((s, r) => s + (r[j]?.length ?? 0), 0) / C)));
+  const partidos = [];
+  for (let j = 0; j < jornadas; j++) {
+    // Se intercalan las divisiones para que ninguna se quede con el último turno.
+    const deLaJornada = [];
+    const colas = porDivision.map((r, d) => (r[j] ?? []).map(([a, b]) => ({ a, b, grupo: d + 1 })));
+    while (colas.some((c) => c.length)) for (const c of colas) if (c.length) deLaJornada.push(c.shift());
+    deLaJornada.forEach((p, i) => {
+      const local = Math.floor(i / C) + 1;
+      partidos.push({ ...p, jornada: j + 1, turnoLocal: local, turno: j * turnosPorJornada + local, cancha: canchas[i % C] });
+    });
+  }
+  return { partidos, jornadas, turnosPorJornada };
+}

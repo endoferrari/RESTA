@@ -42,6 +42,12 @@ const PASOS = [
   ['rol', '4 · Rol'], ['vivo', '5 · En vivo'], ['grupos', '6 · Grupos'],
   ['copas', '7 · Copas'], ['tele', '8 · Tele'], ['ranking', '9 · Ranking'],
 ];
+/** En una liga los pasos se llaman como se dicen en una liga. */
+function pasosDe(t) {
+  if (t.tipo !== 'liga') return PASOS;
+  const liga = { rol: '4 · Calendario', grupos: '6 · Tabla', copas: '7 · Liguilla' };
+  return PASOS.map(([k, txt]) => [k, liga[k] ?? txt]);
+}
 const LISTOS = new Set(['armar', 'inscripcion', 'premios', 'rol', 'vivo', 'grupos', 'copas', 'tele', 'ranking']);
 const COPAS = [['oro', '🥇 Copa Oro'], ['plata', '🥈 Copa Plata'], ['bronce', '🥉 Copa Bronce']];
 const ESTADO = {
@@ -175,6 +181,8 @@ function borradorNuevo() {
     dosDias: true, fecha2: domingo.toLocaleDateString('sv-SE'), inicio2: 10 * 60, minutos2: 25,
     canchas: cfg.canchas.map((c, i) => (c.activa ? i + 1 : null)).filter(Boolean),
     maxParejas: 20, cuota: 120000,
+    // La liga, de fábrica: cada semana, una vuelta, liguilla de los 4 mejores.
+    ligaCada: 7, ligaVueltas: 1, ligaLiguilla: 4,
   };
 }
 
@@ -185,6 +193,21 @@ function htmlCalendario(b, data) {
     if (!ops.includes(b[campo])) ops.push(b[campo]), ops.sort((x, y) => x - y);
     return seg(campo, b[campo], ops.map((m) => [m, String(m)]), data === 'data-campo-t' ? 'set' : 'ajuste');
   };
+  const accion = data === 'data-campo-t' ? 'set' : 'ajuste';
+  const canchas = `<div class="fila-config"><span>Canchas</span><span class="seg">${cfg.canchas.map((c, i) =>
+      `<button type="button" class="${b.canchas.includes(i + 1) ? 'on' : ''}" data-t="cancha" data-v="${i + 1}" ${c.activa ? '' : 'disabled'}>${esc(c.nombre)}</button>`).join('')}</span></div>`;
+  if (b.tipo === 'liga') {
+    return `
+    <div class="fila-config"><span>Primera jornada</span><input class="campo corto" type="date" ${data}="fecha1" value="${b.fecha1}"></div>
+    <div class="fila-config"><span>Se juega</span>${seg('ligaCada', b.ligaCada, [[7, 'Cada semana'], [14, 'Cada 15 días']], accion)}</div>
+    <div class="fila-config"><span>Empieza</span>${listaHoras('inicio1', b.inicio1, data)}</div>
+    <div class="fila-config"><span>Minutos por turno</span>${minutos('minutos1')}</div>
+    <div class="fila-config"><span>Vueltas</span>${seg('ligaVueltas', b.ligaVueltas, [[1, 'Una vuelta'], [2, 'Ida y vuelta']], accion)}</div>
+    <div class="fila-config"><span>Liguilla al final</span>${seg('ligaLiguilla', b.ligaLiguilla, [[0, 'Sin liguilla'], [4, 'Los 4 mejores'], [8, 'Los 8 mejores']], accion)}</div>
+    ${b.ligaLiguilla ? `<div class="fila-config"><span>Minutos por turno (liguilla)</span>${minutos('minutos2')}</div>
+      <p class="poco">La liguilla se juega una jornada después de la última, a la misma hora.</p>` : ''}
+    ${canchas}`;
+  }
   return `
     <div class="fila-config"><span>Grupos · día</span><input class="campo corto" type="date" ${data}="fecha1" value="${b.fecha1}"></div>
     <div class="fila-config"><span>Empieza</span>${listaHoras('inicio1', b.inicio1, data)}</div>
@@ -194,8 +217,7 @@ function htmlCalendario(b, data) {
       <div class="fila-config"><span>Copas · día</span><input class="campo corto" type="date" ${data}="fecha2" value="${b.fecha2 ?? ''}"></div>
       <div class="fila-config"><span>Empiezan</span>${listaHoras('inicio2', b.inicio2 ?? 600, data)}</div>` : ''}
     <div class="fila-config"><span>Minutos por turno (copas)</span>${minutos('minutos2')}</div>
-    <div class="fila-config"><span>Canchas</span><span class="seg">${cfg.canchas.map((c, i) =>
-      `<button type="button" class="${b.canchas.includes(i + 1) ? 'on' : ''}" data-t="cancha" data-v="${i + 1}" ${c.activa ? '' : 'disabled'}>${esc(c.nombre)}</button>`).join('')}</span></div>`;
+    ${canchas}`;
 }
 
 function htmlNuevo() {
@@ -205,7 +227,7 @@ function htmlNuevo() {
       <div class="fila-config"><span>Nombre</span><input class="campo" data-campo-t="nombre" placeholder="Ej. Fall Brawl" value="${esc(b.nombre)}"></div>
       <div class="fila-config"><span>Categoría</span><input class="campo corto" data-campo-t="categoria" value="${esc(b.categoria)}"></div>
       <div class="fila-config"><span>Es</span>${seg('tipo', b.tipo, [['torneo', 'Torneo (un fin de semana)'], ['liga', 'Liga (varias semanas)']])}</div>
-      ${b.tipo === 'liga' ? '<p class="poco">Las jornadas de la liga llegan en una parte siguiente. Por ahora se inscribe, se cobra y se sacan las cuentas igual que un torneo.</p>' : ''}
+      ${b.tipo === 'liga' ? '<p class="poco">Liga: el mismo día y hora cada semana, todos contra todos en su división, un partido por pareja por jornada. La tabla se va sumando y al final, si quieres, una liguilla con los mejores.</p>' : ''}
       <div class="fila-config"><span>Cupo de parejas</span>${seg('maxParejas', b.maxParejas, [[16, '16'], [18, '18'], [20, '20'], [24, '24']])}
         <input class="campo mini" type="number" min="6" max="48" data-campo-t="maxParejas" value="${b.maxParejas}"></div>
       <div class="fila-config"><span>Cuota por pareja</span>${dinero('cuota', b.cuota)}</div>
@@ -236,7 +258,7 @@ function htmlTorneo(t) {
       <div><b>${formatear(t.cobrado)}</b><small>cobrado de inscripciones</small></div>
       <div><b>${formatear(porCobrar)}</b><small>por cobrar</small></div>
     </div>
-    <div class="pestanas-canchas pasos-torneo">${PASOS.map(([k, txt]) =>
+    <div class="pestanas-canchas pasos-torneo">${pasosDe(t).map(([k, txt]) =>
       `<button class="pestana" aria-selected="${T.paso === k}" data-t="paso" data-v="${k}">${txt}${LISTOS.has(k) ? '' : ' <small>pronto</small>'}</button>`).join('')}</div>
     ${cuerpo}`;
 }
@@ -260,18 +282,25 @@ function htmlArmar(t) {
       <div class="fila-config"><span>Nombre</span><input class="campo" data-ajuste="nombre" value="${esc(t.nombre)}" ${enIns ? '' : 'disabled'}></div>
       <div class="fila-config"><span>Cupo de parejas</span>
         <input class="campo mini" type="number" min="6" max="48" data-ajuste="maxParejas" value="${t.maxParejas}" ${enIns ? '' : 'disabled'}></div>
-      ${h ? `<p class="poco">Con ${nParejas(n)}: los grupos van de ${textoHora(h.dia1.inicio)} a <b>${textoHora(h.dia1.fin)}</b>; las copas de ${textoHora(h.dia2.inicio)} a <b>${textoHora(h.dia2.fin)}</b>${t.fecha2 ? '' : ' (el mismo día)'}.</p>` : ''}
+      ${h && t.tipo === 'liga' ? `<p class="poco">Con ${nParejas(n)}: ${h.dia1.jornadas} jornadas, cada una de ${textoHora(h.dia1.inicio)} a <b>${textoHora(h.dia1.fin)}</b>${t.ligaLiguilla ? `; la liguilla el ${h.dia2.fecha.split('-').reverse().join('/')}` : ''}.</p>` : ''}
+      ${h && t.tipo !== 'liga' ? `<p class="poco">Con ${nParejas(n)}: los grupos van de ${textoHora(h.dia1.inicio)} a <b>${textoHora(h.dia1.fin)}</b>; las copas de ${textoHora(h.dia2.inicio)} a <b>${textoHora(h.dia2.fin)}</b>${t.fecha2 ? '' : ' (el mismo día)'}.</p>` : ''}
       ${t.estado === 'inscripcion' && operar() ? '<button class="btn" data-t="cancelar-torneo">Cancelar el torneo</button>' : ''}
     </div>
     <div class="caja-config"><h3>¿Cómo se arma con ${nParejas(n)}?</h3>
       ${t.inscritas < 6 ? `<p class="poco">Todavía hay ${nParejas(t.inscritas)}: esto es cómo quedaría con el cupo lleno. En cuanto haya 6 o más, se calcula con las inscritas.</p>` : ''}
       ${usa.opciones.length ? `<div class="estructuras">${usa.opciones.map((o) => `
         <button class="estructura ${usa.elegida?.grupos === o.grupos ? 'on' : ''}" data-t="estructura" data-v="${o.grupos}" ${enIns ? '' : 'disabled'}>
+          ${t.tipo === 'liga' ? `
+          <b>${o.grupos === 1 ? 'Una división' : `${o.grupos} divisiones ${tamanos(o.tam)}`}${o.recomendada ? ' <span class="chip chip-juego">recomendada</span>' : ''}</b>
+          <span><b>${o.jornadas} jornadas</b> · ${o.porJornada} partidos cada jornada en ${o.turnos} ${o.turnos === 1 ? 'turno' : 'turnos'} · cada pareja juega ${o.minJ === o.maxJ ? o.minJ : `${o.minJ} o ${o.maxJ}`}</span>
+          <span>${o.copas.oro ? `Liguilla de ${o.copas.oro} → ${o.domingo} partidos más` : 'Sin liguilla: gana el primero de la tabla'}</span>` : `
           <b>${o.grupos} grupos ${tamanos(o.tam)}${o.recomendada ? ' <span class="chip chip-juego">recomendada</span>' : ''}</b>
           <span>${o.partidos} partidos el ${t.fecha2 ? 'primer día' : 'torneo'} en ${o.turnos} turnos · cada pareja juega ${o.minJ === o.maxJ ? o.minJ : `${o.minJ} o ${o.maxJ}`}</span>
-          <span>Copas: Oro ${o.copas.oro}${o.copas.plata ? ` · Plata ${o.copas.plata}` : ''}${o.copas.bronce ? ` · Bronce ${o.copas.bronce}` : ''} → ${o.domingo} partidos más</span>
-        </button>`).join('')}</div>` : '<p class="poco">Hacen falta al menos 6 parejas para armar grupos.</p>'}
-      <p class="poco">La recomendada busca que cada pareja juegue unos 4 partidos de grupo, como en tu Fall Brawl, sin alargar el día.</p>
+          <span>Copas: Oro ${o.copas.oro}${o.copas.plata ? ` · Plata ${o.copas.plata}` : ''}${o.copas.bronce ? ` · Bronce ${o.copas.bronce}` : ''} → ${o.domingo} partidos más</span>`}
+        </button>`).join('')}</div>` : `<p class="poco">Hacen falta al menos ${t.tipo === 'liga' ? 4 : 6} parejas para armarlo.</p>`}
+      <p class="poco">${t.tipo === 'liga'
+        ? 'La recomendada es la de menos divisiones sin pasar de 7 jornadas por vuelta: con más, la liga se hace eterna y la gente deja de venir.'
+        : 'La recomendada busca que cada pareja juegue unos 4 partidos de grupo, como en tu Fall Brawl, sin alargar el día.'}</p>
     </div>
     ${htmlPlan(t)}
   </div>`;
@@ -311,7 +340,9 @@ function htmlPlan(t) {
   };
   return `<div class="caja-config ancha"><h3>⏱ El horario de cada día</h3>
     <p class="poco">Si todo sale bien: cada turno dura lo que pusiste y empieza en cuanto acaba el anterior. Ya jugando, la hora real recorre los que siguen.</p>
-    <div class="plan-dias">${dia(1, t.fecha2 ? 'Grupos' : 'Grupos', t.fechaTexto)}${dia(2, 'Copas', t.fecha2 ? t.fecha2Texto : 'al terminar los grupos')}</div>
+    <div class="plan-dias">${t.tipo === 'liga'
+      ? `${dia(1, 'Cada jornada', `${t.ligaCada === 7 ? 'cada semana' : `cada ${t.ligaCada} días`} desde el ${t.fechaTexto}`)}${t.ligaLiguilla ? dia(2, 'Liguilla', t.horario.dia2.fecha.split('-').reverse().join('/')) : ''}`
+      : `${dia(1, 'Grupos', t.fechaTexto)}${dia(2, 'Copas', t.fecha2 ? t.fecha2Texto : 'al terminar los grupos')}`}</div>
   </div>`;
 }
 
@@ -339,7 +370,7 @@ function htmlInscripcion(t) {
             `<option value="${k}" ${p.nivel === k ? 'selected' : ''}>${'★'.repeat(k)}</option>`).join('')}</select></td>
           <td>${nGrupos ? `<select class="campo mini" data-grupo="${p.id}" ${enIns ? '' : 'disabled'}>
               <option value="">—</option>${Array.from({ length: nGrupos }, (_, k) =>
-              `<option value="${k + 1}" ${p.grupo === k + 1 ? 'selected' : ''}>Grupo ${String.fromCharCode(65 + k)}</option>`).join('')}</select>` : '<span class="poco">—</span>'}</td>
+              `<option value="${k + 1}" ${p.grupo === k + 1 ? 'selected' : ''}>${t.tipo === 'liga' ? 'División' : 'Grupo'} ${String.fromCharCode(65 + k)}</option>`).join('')}</select>` : '<span class="poco">—</span>'}</td>
           <td>${p.pago ? '<span class="chip chip-juego">pagó</span>'
             : p.cuentaId ? `<button class="btn btn-chico" data-t="cuenta" data-id="${p.cuentaId}">⛓ Ver su cuenta · ${formatear(p.precio ?? t.cuota)}</button>`
             : operar() ? `<button class="btn btn-chico btn-verde" data-t="cobrar" data-id="${p.id}">Cobrar ${formatear(t.cuota)}</button>` : '<span class="poco">sin cuenta</span>'}</td>
@@ -397,7 +428,7 @@ function htmlPremios(t) {
 
   const cajaPremios = `<div class="caja-config"><h3>🏆 Premios en efectivo</h3>
     ${COPAS.filter(([c]) => !est || est.copas[c] || t.premios[c].length).map(([c, nombre]) => `
-      <span class="chip copa-${c}">${nombre}</span>
+      <span class="chip copa-${c}">${t.tipo === 'liga' ? (t.ligaLiguilla ? '🏆 Liguilla' : '🏆 La liga (lugar en la tabla)') : nombre}</span>
       ${t.premios[c].map((p, k) => `<div class="fila-config"><span>${esc(p.lugar)} lugar</span>
         ${dinero(`premio:${c}:${k}`, p.monto, dis)}${quita(`premio:${c}`, k)}</div>`).join('')}
       ${edita && t.premios[c].length < 4 ? `<button class="btn btn-chico" data-t="otro-lugar" data-copa="${c}">＋ otro lugar</button>` : ''}`).join('')}
@@ -509,7 +540,8 @@ async function alTocar(e) {
   if (que === 'crear') {
     const x = T.borrador;
     if (!x.nombre.trim()) return avisar('Escribe el nombre del torneo.', true);
-    const hecho = await mandar('/api/torneos', { ...x, fecha2: x.dosDias ? x.fecha2 : null }, 'Torneo creado. Ahora inscribe las parejas.');
+    const hecho = await mandar('/api/torneos', { ...x, fecha2: x.tipo !== 'liga' && x.dosDias ? x.fecha2 : null },
+      x.tipo === 'liga' ? 'Liga creada. Ahora inscribe las parejas.' : 'Torneo creado. Ahora inscribe las parejas.');
     if (hecho) { T.creando = false; T.paso = 'inscripcion'; T.ultimo = null; }
     return repintar();
   }
@@ -600,8 +632,8 @@ async function alTocar(e) {
     return ajustar({ [lista]: t[lista].filter((_, i) => i !== k) });
   }
   if (que === 'generar-rol') {
-    if (t.rol && !(await confirmar('Volver a generar el rol', 'Se arma de nuevo el rol completo. ¿Seguimos?', 'Generar'))) return;
-    return mandar(`/api/torneos/${t.id}/rol`, {}, 'Rol listo: las canchas quedaron apartadas en la agenda');
+    if (t.rol && !(await confirmar('Volver a generar', `Se arma de nuevo ${t.tipo === 'liga' ? 'el calendario completo' : 'el rol completo'}. ¿Seguimos?`, 'Generar'))) return;
+    return mandar(`/api/torneos/${t.id}/rol`, {}, `${t.tipo === 'liga' ? 'Calendario listo: las canchas de cada jornada' : 'Rol listo: las canchas'} quedaron apartadas en la agenda`);
   }
   if (que === 'empezar') {
     // Empezarlo otro día apunta una hora real absurda («vamos 310 min tarde»).
@@ -732,18 +764,21 @@ const hora = (m) => (m == null ? '' : textoHora(m));
 function htmlRol(t) {
   const enIns = t.estado === 'inscripcion' && operar();
   if (!t.rol) {
-    const listo = t.estructura.elegida && !t.sinGrupo && t.grupos.length >= 2;
-    return `<div class="vacio"><div class="vacio-icono">🗓</div><div class="vacio-titulo">Todavía no hay rol</div>
+    const liga = t.tipo === 'liga';
+    const listo = t.estructura.elegida && !t.sinGrupo && t.grupos.length >= (liga ? 1 : 2);
+    return `<div class="vacio"><div class="vacio-icono">🗓</div><div class="vacio-titulo">Todavía no hay ${liga ? 'calendario' : 'rol'}</div>
       <div class="vacio-nota">${listo
-        ? 'RESTA acomoda los partidos de los grupos en turnos y canchas para que nadie espere de más ni juegue dos seguidos, y aparta las canchas en la agenda.'
-        : 'Primero inscribe las parejas y arma los grupos (paso 2).'}</div>
-      ${listo && enIns ? '<button class="btn btn-ambar" data-t="generar-rol" style="margin-top:12px">Generar el rol</button>' : ''}</div>`;
+        ? (liga ? 'RESTA arma las jornadas: todos contra todos en su división, un partido por pareja cada jornada, y aparta las canchas de cada fecha en la agenda.'
+          : 'RESTA acomoda los partidos de los grupos en turnos y canchas para que nadie espere de más ni juegue dos seguidos, y aparta las canchas en la agenda.')
+        : `Primero inscribe las parejas y ${liga ? 'acomódalas en su división' : 'arma los grupos'} (paso 2).`}</div>
+      ${listo && enIns ? `<button class="btn btn-ambar" data-t="generar-rol" style="margin-top:12px">Generar ${liga ? 'el calendario' : 'el rol'}</button>` : ''}</div>`;
   }
   const r = t.rol;
   const espera = r.esperaMax * t.minutos1;
   const ultimo = r.lista[r.lista.length - 1];
   const sel = T.sel;
   const vivo = t.estado === 'grupos';
+  if (t.tipo === 'liga') return htmlCalendarioLiga(t, r, enIns, vivo, sel, ultimo);
   return `<div class="resumen-semana">
       <div><b>${r.partidos.length}</b><small>partidos en ${r.turnos} turnos de ${t.minutos1} min</small></div>
       <div><b>${hora(ultimo.hora + t.minutos1)}</b><small>terminan los grupos${r.atraso > 0 ? ` (vamos ${r.atraso} min tarde)` : ''}</small></div>
@@ -769,6 +804,7 @@ function htmlRol(t) {
 /** El primer día de cada pareja: a qué hora llega, a qué hora se va y cuánto espera. */
 function htmlPorPareja(t) {
   const lista = t.rol.porPareja;
+  if (!lista) return '';
   return `<div class="caja-config"><h3>El día de cada pareja (si todo sale bien)</h3>
     <p class="poco">Para mandarles su hora: así nadie llega dos horas antes ni se va antes de su último partido.</p>
     <div class="tabla-desliza"><table class="tabla-torneo">
@@ -844,7 +880,7 @@ function htmlVivo(t) {
   const fin = j.lista[j.lista.length - 1].hora + j.minutos;
   return `<div class="vivo-cabeza">
       ${operar() ? `<button class="btn" data-t="turno" data-v="-1" ${j.actual <= 1 ? 'disabled' : ''}>◀</button>` : ''}
-      <div><h3>${j.dia === 2 ? 'Copas · ' : ''}Turno ${k.numero} de ${j.total}</h3>
+      <div><h3>${j.dia === 2 ? (t.tipo === 'liga' ? 'Liguilla · ' : 'Copas · ') : k.jornada ? `Jornada ${k.jornada} · ${esc(k.fechaTexto)} · ` : ''}Turno ${k.numero} de ${j.total}</h3>
         <span class="poco">Empezó ${hora(k.real ?? k.hora)}${j.atraso > 0 ? ` · vamos <b>${j.atraso} min tarde</b>` : j.atraso < 0 ? ` · vamos ${-j.atraso} min adelantados` : ' · a tiempo'}
           · terminan ≈ <b>${hora(fin)}</b> · ${j.jugados}/${j.partidos} partidos con marcador</span></div>
       ${operar() && sig ? '<button class="btn btn-ambar" data-t="turno" data-v="1">Siguiente turno ▶</button>' : ''}
@@ -908,10 +944,12 @@ function htmlGrupos(t) {
       const faltan = t.rol.partidos.length - t.rol.jugados;
       return faltan || t.rol.empates
         ? `<p class="poco">Las copas se arman cuando estén todos los marcadores${faltan ? ` (faltan ${faltan})` : ''} y sin empates.</p>`
-        : '<div class="retas-arriba"><button class="btn btn-ambar" data-t="armar-copas">🏆 Armar las copas del domingo</button></div>';
+        : t.tipo === 'liga' && !t.ligaLiguilla
+          ? '<div class="retas-arriba"><button class="btn btn-verde" data-t="cerrar">🏁 Cerrar la liga</button></div>'
+          : `<div class="retas-arriba"><button class="btn btn-ambar" data-t="armar-copas">🏆 ${t.tipo === 'liga' ? 'Armar la liguilla' : 'Armar las copas del domingo'}</button></div>`;
     })() : ''}
     <div class="grupos-tablas">${t.rol.tablas.map((g) => `
-      <div class="caja-config"><h3>Grupo ${g.letra}</h3>
+      <div class="caja-config"><h3>${t.tipo === 'liga' ? (t.rol.tablas.length > 1 ? `División ${g.letra}` : 'Tabla general') : `Grupo ${g.letra}`}</h3>
         <table class="tabla-torneo"><thead><tr><th>#</th><th>Pareja</th><th>J</th><th>G</th><th>P</th><th>PF</th><th>PC</th><th>Dif</th></tr></thead>
         <tbody>${g.filas.map((f) => `<tr class="${f.empate ? 'empate' : ''}">
           <td>${f.lugar}</td><td>${esc(f.nombre)}${f.empate ? ' <span class="chip chip-termino">empate</span>' : ''}${f.desempate && !f.empate ? ' <small>(a mano)</small>' : ''}</td>
@@ -947,6 +985,11 @@ async function desempateVentana(t, grupo) {
 
 function htmlCopas(t) {
   const c = t.copas;
+  if (!c && t.tipo === 'liga') {
+    if (t.estado === 'cerrado') return htmlPremiosFinales(t);
+    return `<div class="vacio"><div class="vacio-icono">🏆</div><div class="vacio-titulo">${t.ligaLiguilla ? `La liguilla (los ${t.ligaLiguilla} mejores) se arma al terminar las jornadas` : 'Esta liga no lleva liguilla'}</div>
+      <div class="vacio-nota">${t.ligaLiguilla ? 'Con todos los marcadores, en «6 · Tabla» toca «Armar la liguilla».' : 'Al terminar las jornadas, en «6 · Tabla» se cierra y gana el primero de la tabla.'}</div></div>`;
+  }
   if (!c) {
     return `<div class="vacio"><div class="vacio-icono">🏆</div><div class="vacio-titulo">Las copas se arman al terminar los grupos</div>
       <div class="vacio-nota">Con todos los marcadores del primer día, en «6 · Grupos» toca «Armar las copas». RESTA cruza a los de grupos distintos y acomoda los turnos del domingo.</div></div>`;
@@ -993,7 +1036,15 @@ function htmlCopas(t) {
 /** Quién se lleva qué: los premios que escribió Rosendo, con el nombre de quien ganó. */
 function htmlPremiosFinales(t) {
   const filas = [];
-  for (const l of t.copas.llaves) {
+  // Una liga sin liguilla: los premios «de Oro» van a los lugares de la tabla.
+  if (!t.copas) {
+    const tabla = t.rol.tablas[0]?.filas ?? [];
+    for (const p of t.premios.oro ?? []) {
+      const quien = tabla[(parseInt(p.lugar, 10) || 1) - 1]?.nombre;
+      filas.push(`<tr><td>Liga</td><td>${esc(p.lugar)}</td><td>${quien ? esc(quien) : '—'}</td><td>${formatear(p.monto)}${p.extra ? ` <small>${esc(p.extra)}</small>` : ''}</td></tr>`);
+    }
+  }
+  for (const l of t.copas?.llaves ?? []) {
     for (const p of t.premios[l.fase] ?? []) {
       const quien = p.lugar.startsWith('1') ? l.campeon : p.lugar.startsWith('2') ? l.subcampeon : null;
       filas.push(`<tr><td>${esc(l.nombre)}</td><td>${esc(p.lugar)}</td><td>${quien ? esc(quien) : '<span class="poco">—</span>'}</td>
@@ -1056,4 +1107,33 @@ function htmlRankingTorneo(t) {
       <button class="btn" data-t="ir-ranking">Ver el ranking completo</button>
     </div>
   </div>`;
+}
+
+/* ── La liga: el calendario por jornadas ───────────────────────────────── */
+
+function htmlCalendarioLiga(t, r, enIns, vivo, sel, ultimo) {
+  const ultimaJ = r.lista[r.lista.length - 1];
+  let jornada = 0;
+  const filas = r.lista.map((k) => {
+    const cabeza = k.jornada !== jornada
+      ? `<tr class="jornada-liga"><th colspan="${t.canchas.length + 1}">Jornada ${k.jornada} · ${esc(k.fechaTexto)}</th></tr>` : '';
+    jornada = k.jornada;
+    return cabeza + filaRol(t, k);
+  }).join('');
+  return `<div class="resumen-semana">
+      <div><b>${r.jornadas} jornadas</b><small>${r.partidos.length} partidos · ${t.ligaVueltas === 2 ? 'ida y vuelta' : 'una vuelta'}</small></div>
+      <div><b>${hora(t.inicio1)} – ${hora(t.inicio1 + r.porJornada * t.minutos1)}</b><small>cada jornada (${r.porJornada} ${r.porJornada === 1 ? 'turno' : 'turnos'} de ${t.minutos1} min)</small></div>
+      <div><b>${esc(ultimaJ.fechaTexto)}</b><small>la última jornada</small></div>
+      <div><b>${t.ligaLiguilla ? `de ${t.ligaLiguilla}` : 'sin'}</b><small>liguilla${t.ligaLiguilla ? ` · ${esc(t.horario.dia2.fecha.split('-').reverse().join('/'))}` : ''}</small></div>
+    </div>
+    <div class="retas-arriba">
+      ${enIns ? '<button class="btn btn-ambar" data-t="empezar">▶ Empezar la liga</button><button class="btn" data-t="generar-rol">↻ Volver a generar</button>' : ''}
+    </div>
+    <p class="poco">${operar()
+      ? (sel ? '<b>Toca otro partido de la misma jornada para intercambiarlos.</b> <button class="btn btn-chico" data-t="soltar">Cancelar</button>'
+        : 'Cada pareja juega un partido por jornada. Para cambiar uno de turno o de cancha, tócalo y luego toca a dónde va (dentro de su jornada).')
+      : 'Así va el calendario. Los cambios los hace caja.'}</p>
+    <div class="tabla-desliza"><table class="rol-torneo">
+      <thead><tr><th>Turno</th>${t.canchas.map((c) => `<th>${nombreCancha(c)}</th>`).join('')}</tr></thead>
+      <tbody>${filas}</tbody></table></div>`;
 }

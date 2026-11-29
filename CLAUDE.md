@@ -55,7 +55,7 @@ El plan completo está en `PROPUESTA-RESTA-v2.md`.
    del Fall Brawl): ✅ parte 1 (armar, inscripción y cobro, premios y
    costo-beneficio) · ✅ parte 2 (rol, en vivo, grupos) · ✅ parte 3
    (copas del domingo, horario de cada día con hora meta, tele) ·
-   ✅ parte 4 (ranking e historial). Falta: 5 ligas.
+   ✅ parte 4 (ranking e historial) · ✅ parte 5 (ligas).
 3. **La lista de «lo vendido hoy» con cantidades**, que Rosendo pidió.
    El servidor ya la calcula —`vendidoHoy()` en `datos/repos/almacen.js`,
    ruta `GET /api/almacen/vendido`, y `api.vendidoHoy()` en el cliente—
@@ -147,7 +147,7 @@ tablas).
 ```bash
 cd v2
 npm install          # una sola vez
-npm test             # las pruebas (deben pasar 590/590)
+npm test             # las pruebas (deben pasar 599/599)
 npm run servidor     # levanta RESTA en http://localhost:8080
 npm run dev          # lo mismo, en la ventana de escritorio
 ```
@@ -262,6 +262,8 @@ v2/
 | Torneos: la tele | `/torneo-tele.html?id=N&vista=rotar|rol|grupos|llaves`, **sin PIN**, lee `GET /api/tablero/torneo/:id` cada 5 s (sin id: el torneo que se esté jugando). **Nada de dinero, cuotas, premios ni cuentas** (lo comprueba una prueba). Las llaves van **una copa a la vez**, cambiando cada 12 s por la hora: las tres juntas no caben en una tele. |
 | Ranking | Pestaña 📈 Ranking en Canchas. **Se calcula siempre** desde los marcadores de retas y torneos (`nucleo/ranking.js`, `datos/repos/ranking.js`): corregir un marcador viejo corrige el ranking solo. Dos números, como escogió Rosendo: **PUNTOS** visibles que nunca bajan (ganar 3, perder 1, ir a una reta 2, jugar un torneo 5, campeón Oro/Plata/Bronce 30/20/12, subcampeón 20/12/6) y **NIVEL** por dentro (Elo: 1000 = 3 ★, cada 100 una estrella; sube más si le ganas a alguien mejor; los primeros 10 partidos mueven más; con menos de 5 es «nuevo»). El periodo (este año, 3 meses) cambia los puntos, nunca el nivel. Lo único guardado es la tabla `jugadores`: el **nivel de inicio** que caja pone a alguien nuevo y las **uniones** («Carlos» = «Carlos Luna»), que se deshacen. |
 | Ranking: para qué sirve | Las parejas del torneo entran con el nivel del ranking (promedio de los dos; quien no ha jugado cuenta 3 ★) y «Poner los niveles del ranking» los pone al día, para que la serpentina arme grupos parejos. En las retas individuales, `rondasIndividual()` recibe el nivel de cada quien y prefiere partidos parejos (cada 50 de diferencia pesa como un rival repetido), sin dejar de evitar parejas repetidas. |
+| Ligas | Una liga es un torneo con `tipo = 'liga'`, en la misma pestaña 🏅. Se juega en **jornadas** (cada semana o cada 15 días, mismo día y hora), todos contra todos en su división (`rondasLiga()`, método del círculo: **un partido por pareja por jornada**; ida y vuelta opcional), con **liguilla** opcional de 2, 4 u 8 al final, que reusa las llaves de las copas, una jornada después de la última. Sin liguilla, al acabar las jornadas se cierra y gana la tabla. Los partidos se guardan como de grupos (`fase = 'grupos'`, turno global = (jornada − 1) × `liga_turnos` + turno de la jornada): tabla, marcadores, tele y ranking salen igual. La hora real de una jornada **no recorre la de la siguiente semana**, y un partido sólo se mueve dentro de su jornada. Generar el calendario aparta las canchas de cada fecha. |
+| Precios y reglas | Ya no es pestaña de Canchas: es un botón dentro de 🏆 Retas (Rosendo, 29-nov-2026). Son los precios de la renta de las canchas, así que también los usan las reservas y la cuenta de los torneos. |
 | Plantilla de la carta | Se baja **llena** (`GET /api/carta/plantilla`), se corrige en Excel y se sube. La columna **Clave** ata cada renglón a su producto: permite renombrar sin duplicar, y es lo que distingue «mi carta completa» de «la lista del proveedor». Sólo con ella se ofrece dar de baja lo que falte — y **dar de baja, nunca borrar**, con la lista enfrente y la casilla apagada. |
 
 ---

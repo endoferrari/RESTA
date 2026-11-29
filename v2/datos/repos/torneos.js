@@ -21,6 +21,7 @@ import {
   opcionesEstructura, asignarGrupos, leerParejas, cuentasDelTorneo, premiosPorPorcentaje,
   partidosDeGrupos, armarRol, medirRol, tablaDeGrupo, horasDeTurnos,
   repartoDeCopas, clasificar, armarLlave, siguienteDeLlave, rolDeCopas, planDelDia,
+  opcionesLiga, calendarioLiga,
 } from '../../nucleo/torneos.js';
 
 export const FAMILIA_TORNEO = 'torneos';
@@ -40,6 +41,14 @@ function fechaTexto(fecha) {
   return `${DIAS[diaDeLaSemana(fecha)].toLowerCase()} ${d} de ${MESES[m - 1]}`;
 }
 
+function sumarDias(fecha, dias) {
+  const [a, m, d] = fecha.split('-').map(Number);
+  return new Date(a, m - 1, d + dias).toLocaleDateString('sv-SE');
+}
+
+/** La fecha de una jornada de la liga. */
+const fechaJornada = (t, j) => sumarDias(t.fecha1, (j - 1) * t.ligaCada);
+
 /* ── Leer ──────────────────────────────────────────────────────────────── */
 
 const fila = (id) => base().prepare('SELECT * FROM torneos WHERE id = ?').get(id);
@@ -56,6 +65,7 @@ function comoTorneo(f) {
     estado: f.estado, motivo: f.motivo, creadaPor: f.creada_nom,
     turnoActual: f.turno_actual, turnosReales: JSON.parse(f.turnos_reales || '{}'),
     turnosReales2: JSON.parse(f.turnos_reales2 || '{}'), meta1: f.meta1, meta2: f.meta2,
+    ligaCada: f.liga_cada, ligaVueltas: f.liga_vueltas, ligaLiguilla: f.liga_liguilla, ligaTurnos: f.liga_turnos,
   };
 }
 
@@ -84,6 +94,15 @@ function parejasDe(id) {
  */
 function horario(t, est, turnosRol = null, turnosCopas = null) {
   if (!est) return null;
+  if (t.tipo === 'liga') {
+    // Cada jornada, el mismo horario; la liguilla, en su día (o una jornada después de la última).
+    const turnos = turnosRol ?? est.turnos;
+    const d1 = { fecha: t.fecha1, inicio: t.inicio1, fin: Math.min(24 * 60, t.inicio1 + turnos * t.minutos1), turnos, jornadas: est.jornadas };
+    const turnos2 = t.ligaLiguilla ? (turnosCopas ?? est.turnosDomingo) : 0;
+    const inicio2 = t.fecha2 ? (t.inicio2 ?? t.inicio1) : t.inicio1;
+    const d2 = { fecha: t.fecha2 || sumarDias(t.fecha1, est.jornadas * t.ligaCada), inicio: inicio2, fin: Math.min(24 * 60, inicio2 + turnos2 * t.minutos2), turnos: turnos2 };
+    return { dia1: d1, dia2: d2 };
+  }
   // Con el rol ya hecho, manda el rol: puede llevar un turno más que el mínimo.
   const turnos = turnosRol ?? est.turnos;
   const turnos2 = turnosCopas ?? est.turnosDomingo;
@@ -107,12 +126,19 @@ function rentaDe(t, est) {
   for (const d of [h.dia1, h.dia2]) {
     if (d.fin <= d.inicio) continue;
     const una = cobroDeCancha(cfg, { dia: diaDeLaSemana(d.fecha), inicio: d.inicio, fin: d.fin, jugados: d.fin - d.inicio }).total;
-    total += una * t.canchas.length;
+    // En la liga, el horario de la primera jornada se repite en todas.
+    total += una * t.canchas.length * (d === h.dia1 && d.jornadas ? d.jornadas : 1);
   }
   return total;
 }
 
 function estructuraPara(t, n) {
+  if (t.tipo === 'liga') {
+    if (n < 4) return { opciones: [], elegida: null };
+    const opciones = opcionesLiga(n, t.canchas.length, t.ligaVueltas, t.ligaLiguilla);
+    const elegida = opciones.find((o) => o.grupos === t.grupos) ?? opciones.find((o) => o.recomendada) ?? null;
+    return { opciones, elegida };
+  }
   if (n < 6) return { opciones: [], elegida: null };
   const opciones = opcionesEstructura(n, t.canchas.length);
   const elegida = opciones.find((o) => o.grupos === t.grupos) ?? opciones.find((o) => o.recomendada) ?? null;
@@ -150,7 +176,7 @@ function armar(f) {
   const rol = rolDe(t, parejas, grupos);
   const est = ahora.elegida ?? lleno.elegida;
   const copas = copasDe(t, parejas, est, rol);
-  const h = horario(t, est, rol?.turnos ?? null, copas?.turnos ?? null);
+  const h = horario(t, est, (t.tipo === 'liga' ? rol?.porJornada : rol?.turnos) ?? null, copas?.turnos ?? null);
   return {
     ...t,
     fechaTexto: fechaTexto(t.fecha1),
@@ -199,9 +225,28 @@ function rolDe(t, parejas, grupos) {
   if (!filas.length) return null;
   const nombre = new Map(parejas.map((p) => [p.id, p.nombre]));
   const total = Math.max(...filas.map((p) => p.turno));
-  const { horas, atraso } = horasDeTurnos(total, t.inicio1, t.minutos1, t.turnosReales);
+  const liga = t.tipo === 'liga' && t.ligaTurnos > 0;
+  const T = liga ? t.ligaTurnos : total;
+  const jornadaDe = (k) => (liga ? Math.ceil(k / T) : 1);
+  let horas, atraso;
+  if (liga) {
+    // Cada jornada es otro día: su hora real sólo recorre los turnos de ESA jornada.
+    horas = {};
+    const actual = jornadaDe(Math.max(1, t.turnoActual));
+    for (let j = 1; j <= jornadaDe(total); j++) {
+      const locales = {};
+      for (const [k, v] of Object.entries(t.turnosReales)) if (jornadaDe(Number(k)) === j) locales[Number(k) - (j - 1) * T] = v;
+      const r = horasDeTurnos(T, t.inicio1, t.minutos1, locales);
+      for (let l = 1; l <= T; l++) horas[(j - 1) * T + l] = { ...r.horas[l], jornada: j, fecha: fechaJornada(t, j), fechaTexto: fechaTexto(fechaJornada(t, j)) };
+      if (j === actual) atraso = r.atraso;
+    }
+  } else {
+    ({ horas, atraso } = horasDeTurnos(total, t.inicio1, t.minutos1, t.turnosReales));
+  }
+  const varias = grupos.length > 1;
   const partidos = filas.map((p) => ({
     id: p.id, grupo: p.llave, letra: p.llave ? String.fromCharCode(64 + p.llave) : '',
+    ...(liga ? { jornada: jornadaDe(p.turno), etiqueta: `Jornada ${jornadaDe(p.turno)}${varias ? ` · División ${String.fromCharCode(64 + (p.llave ?? 1))}` : ''}` } : {}),
     turno: p.turno, cancha: p.cancha, a: p.pareja_a, b: p.pareja_b,
     nombreA: nombre.get(p.pareja_a) ?? '¿?', nombreB: nombre.get(p.pareja_b) ?? '¿?',
     puntosA: p.puntos_a, puntosB: p.puntos_b,
@@ -229,7 +274,9 @@ function rolDe(t, parejas, grupos) {
     };
   }).filter(Boolean).sort((x, y) => x.llega - y.llega || x.nombre.localeCompare(y.nombre, 'es'));
   return {
-    porPareja,
+    // En la liga cada pareja juega una vez por jornada: «a qué hora llega» es su turno de cada semana.
+    porPareja: liga ? null : porPareja,
+    porJornada: liga ? T : null, jornadas: liga ? jornadaDe(total) : null,
     turnos: total, lista: turnos, partidos, atraso,
     jugados: partidos.filter((p) => p.jugado).length,
     esperaMax: medida.esperaMax, seguidos: medida.seguidos,
@@ -245,7 +292,7 @@ const NOMBRE_COPA = { oro: 'Copa Oro', plata: 'Copa Plata', bronce: 'Copa Bronce
 const NOMBRE_RONDA = { cuartos: 'Cuartos', semis: 'Semifinal', final: 'Final' };
 
 function inicioCopas(t, est, rol) {
-  if (t.fecha2) return t.inicio2 ?? t.inicio1;
+  if (t.fecha2 || t.tipo === 'liga') return t.inicio2 ?? t.inicio1;
   return t.inicio1 + (rol?.turnos ?? est?.turnos ?? 0) * t.minutos1;
 }
 
@@ -316,7 +363,7 @@ function juegoDe(t, rol, copas) {
   const etiqueta = (p) => p.etiqueta ?? `Grupo ${p.letra}`;
   const lista = fuente.lista.map((k) => ({ ...k, partidos: k.partidos.map((p) => ({ ...p, etiqueta: etiqueta(p) })) }));
   return {
-    dia: enCopas ? 2 : 1, que: enCopas ? 'las copas' : 'los grupos',
+    dia: enCopas ? 2 : 1, que: enCopas ? (t.tipo === 'liga' ? 'la liguilla' : 'las copas') : (t.tipo === 'liga' ? 'la liga' : 'los grupos'),
     empezo: enCopas ? t.turnoActual > 0 && t.estado === 'copas' : t.estado === 'grupos',
     actual: t.turnoActual, total: fuente.turnos, lista, atraso: fuente.atraso,
     minutos: enCopas ? t.minutos2 : t.minutos1,
@@ -432,12 +479,21 @@ function soltarCanchas(id, motivo) {
      WHERE torneo_id = ? AND estado = 'reservada'`).run(motivo, id);
 }
 
+/** Cada cuánto, cuántas vueltas y cuántos a la liguilla. */
+function validarLiga({ ligaCada, ligaVueltas, ligaLiguilla }) {
+  const cada = entero(ligaCada), vueltas = entero(ligaVueltas), liguilla = entero(ligaLiguilla);
+  if (!(cada >= 1 && cada <= 31)) throw alto('Las jornadas van de cada día a cada 31 días.');
+  if (![1, 2].includes(vueltas)) throw alto('La liga es de una vuelta o de ida y vuelta.');
+  if (![0, 2, 4, 8].includes(liguilla)) throw alto('A la liguilla pasan 2, 4 u 8 (o ninguna).');
+  return { ligaCada: cada, ligaVueltas: vueltas, ligaLiguilla: liguilla };
+}
+
 /* ── Crear y ajustar ───────────────────────────────────────────────────── */
 
 export function crearTorneo({
   nombre, tipo = 'torneo', categoria = '', fecha1, inicio1 = 16 * 60, minutos1 = 20,
   fecha2 = null, inicio2 = 10 * 60, minutos2 = 25, canchas = [1, 2, 3], maxParejas = 20,
-  cuota = 0, usuario,
+  cuota = 0, ligaCada = 7, ligaVueltas = 1, ligaLiguilla = 4, usuario,
 }) {
   const cfg = leerConfig();
   nombre = String(nombre ?? '').trim().slice(0, 50);
@@ -449,15 +505,18 @@ export function crearTorneo({
   canchas = [...new Set((canchas ?? []).map(Number))].filter((c) => cfg.canchas[c - 1]?.activa).sort();
   if (!canchas.length) throw alto('Escoge al menos una cancha en servicio.');
   maxParejas = entero(maxParejas);
-  if (!(maxParejas >= 6 && maxParejas <= 48)) throw alto('El cupo va de 6 a 48 parejas.');
+  const minimo = tipo === 'liga' ? 4 : 6;
+  if (!(maxParejas >= minimo && maxParejas <= 48)) throw alto(`El cupo va de ${minimo} a 48 parejas.`);
   cuota = centavos(cuota, 'La cuota');
 
+  const liga = validarLiga({ ligaCada, ligaVueltas, ligaLiguilla });
   const r = base().prepare(`
     INSERT INTO torneos (nombre, tipo, categoria, fecha1, inicio1, minutos1, fecha2, inicio2, minutos2,
-                         canchas, max_parejas, cuota, creada_por, creada_nom)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         canchas, max_parejas, cuota, liga_cada, liga_vueltas, liga_liguilla, creada_por, creada_nom)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(nombre, tipo, String(categoria ?? '').trim().slice(0, 30) || null, fecha1, inicio1, minutos1,
     fecha2 || null, inicio2, minutos2, JSON.stringify(canchas), maxParejas, cuota,
+    liga.ligaCada, liga.ligaVueltas, liga.ligaLiguilla,
     usuario?.id ?? null, usuario?.nombre ?? null);
   const id = Number(r.lastInsertRowid);
   anotarEvento({ tipo: 'torneo.crear', referencia: `torneo:${id}`, usuario, detalle: { nombre, fecha1, fecha2 } });
@@ -500,7 +559,8 @@ export function guardarTorneo({ id, usuario, ...c }) {
   }
   if (c.maxParejas !== undefined) {
     nuevo.maxParejas = entero(c.maxParejas);
-    if (!(nuevo.maxParejas >= 6 && nuevo.maxParejas <= 48)) throw alto('El cupo va de 6 a 48 parejas.');
+    const minimo = nuevo.tipo === 'liga' ? 4 : 6;
+    if (!(nuevo.maxParejas >= minimo && nuevo.maxParejas <= 48)) throw alto(`El cupo va de ${minimo} a 48 parejas.`);
   }
   if (c.grupos !== undefined) {
     if (!enInscripcion) throw alto('Los grupos se escogen antes de empezar.');
@@ -510,6 +570,10 @@ export function guardarTorneo({ id, usuario, ...c }) {
     if (c[k] === undefined) continue;
     nuevo[k] = c[k] == null || c[k] === '' ? null : entero(c[k]);
     if (nuevo[k] != null && !(nuevo[k] >= 0 && nuevo[k] <= 24 * 60)) throw alto('Esa hora no es válida.');
+  }
+  if (['ligaCada', 'ligaVueltas', 'ligaLiguilla'].some((k) => c[k] !== undefined)) {
+    if (!enInscripcion) throw alto('Cómo se juega la liga se cambia antes de empezar.');
+    Object.assign(nuevo, validarLiga({ ...nuevo, ...Object.fromEntries(['ligaCada', 'ligaVueltas', 'ligaLiguilla'].filter((k) => c[k] !== undefined).map((k) => [k, c[k]])) }));
   }
   if (c.cuota !== undefined) nuevo.cuota = centavos(c.cuota, 'La cuota');
   if (c.incluye !== undefined) nuevo.incluye = limpiarIncluye(c.incluye);
@@ -527,15 +591,15 @@ export function guardarTorneo({ id, usuario, ...c }) {
       UPDATE torneos SET nombre = ?, tipo = ?, categoria = ?, fecha1 = ?, inicio1 = ?, minutos1 = ?,
              fecha2 = ?, inicio2 = ?, minutos2 = ?, canchas = ?, max_parejas = ?, grupos = ?, cuota = ?,
              incluye = ?, premios = ?, otros = ?, contar_renta = ?, consumo_persona = ?, margen = ?,
-             meta1 = ?, meta2 = ?
+             meta1 = ?, meta2 = ?, liga_cada = ?, liga_vueltas = ?, liga_liguilla = ?
        WHERE id = ?
     `).run(nuevo.nombre, nuevo.tipo, nuevo.categoria, nuevo.fecha1, nuevo.inicio1, nuevo.minutos1,
       nuevo.fecha2, nuevo.inicio2, nuevo.minutos2, JSON.stringify(nuevo.canchas), nuevo.maxParejas,
       nuevo.grupos, nuevo.cuota, JSON.stringify(nuevo.incluye), JSON.stringify(nuevo.premios),
       JSON.stringify(nuevo.otros), nuevo.contarRenta ? 1 : 0, nuevo.consumoPersona, nuevo.margen,
-      nuevo.meta1 ?? null, nuevo.meta2 ?? null, id);
+      nuevo.meta1 ?? null, nuevo.meta2 ?? null, nuevo.ligaCada, nuevo.ligaVueltas, nuevo.ligaLiguilla, id);
 
-    const tocaRol = [...calendario, 'canchas', 'grupos'].some((k) => c[k] !== undefined && JSON.stringify(c[k]) !== JSON.stringify(t[k]));
+    const tocaRol = [...calendario, 'canchas', 'grupos', 'tipo', 'ligaCada', 'ligaVueltas', 'ligaLiguilla'].some((k) => c[k] !== undefined && JSON.stringify(c[k]) !== JSON.stringify(t[k]));
     if (tocaRol && enInscripcion) tirarRol(id, usuario);
 
     if (nuevo.cuota !== t.cuota) {
@@ -708,7 +772,7 @@ export function armarGrupos({ id, modo = 'nivel', semilla = null, usuario, ahora
   exigirTorneo(id, ['inscripcion']);
   const t = buscarTorneo(id);
   const est = t.estructura.elegida;
-  if (!est) throw alto('Hacen falta al menos 6 parejas inscritas para armar los grupos.');
+  if (!est) throw alto(`Hacen falta al menos ${t.tipo === 'liga' ? 4 : 6} parejas inscritas para armar los grupos.`);
   if (!['nivel', 'azar'].includes(modo)) throw alto('Escoge cómo se reparten.');
   const parejas = t.parejas.filter((p) => p.estado === 'inscrita');
   const reparto = asignarGrupos(parejas, est.tam, modo, semilla ?? (ahora % 100000));
@@ -764,12 +828,13 @@ export function generarRol({ id, usuario }) {
   exigirTorneo(id, ['inscripcion']);
   const t = buscarTorneo(id);
   const est = t.estructura.elegida;
-  if (!est) throw alto('Hacen falta al menos 6 parejas inscritas.');
+  if (!est) throw alto(`Hacen falta al menos ${t.tipo === 'liga' ? 4 : 6} parejas inscritas.`);
   if (t.sinGrupo) throw alto(`Faltan ${nParejas(t.sinGrupo)} por acomodar en un grupo (paso 2).`);
-  if (t.grupos.length < 2 || t.grupos.some((g) => g.parejas.length < 2)) {
+  if (t.grupos.length < (t.tipo === 'liga' ? 1 : 2) || t.grupos.some((g) => g.parejas.length < 2)) {
     throw alto('Cada grupo necesita al menos 2 parejas. Arma los grupos en el paso 2.');
   }
 
+  if (t.tipo === 'liga') return generarCalendarioLiga(t, est, usuario);
   const rol = armarRol(partidosDeGrupos(t.grupos.map((g) => g.parejas.map((p) => p.id))), t.canchas);
 
   return enTransaccion(() => {
@@ -791,6 +856,32 @@ export function generarRol({ id, usuario }) {
 }
 
 const nParejas = (n) => `${n} ${n === 1 ? 'pareja' : 'parejas'}`;
+
+/**
+ * El calendario de la liga: jornada tras jornada, todos contra todos en su
+ * división, un partido por pareja por jornada. Aparta las canchas de cada
+ * jornada en su día, y la liguilla en el suyo.
+ */
+function generarCalendarioLiga(t, est, usuario) {
+  const cal = calendarioLiga(t.grupos.map((g) => g.parejas.map((p) => p.id)), t.canchas, t.ligaVueltas);
+  return enTransaccion(() => {
+    base().prepare("DELETE FROM torneos_partidos WHERE torneo_id = ? AND fase = 'grupos'").run(t.id);
+    soltarCanchas(t.id, 'Se volvió a generar el calendario');
+    const meter = base().prepare(`
+      INSERT INTO torneos_partidos (torneo_id, fase, llave, dia, turno, cancha, pareja_a, pareja_b)
+      VALUES (?, 'grupos', ?, ?, ?, ?, ?, ?)`);
+    for (const p of cal.partidos) meter.run(t.id, p.grupo, p.jornada, p.turno, p.cancha, p.a, p.b);
+    base().prepare('UPDATE torneos SET liga_turnos = ? WHERE id = ?').run(cal.turnosPorJornada, t.id);
+    const tt = { ...t, ligaTurnos: cal.turnosPorJornada };
+    const h = horario(tt, { ...est, jornadas: cal.jornadas }, cal.turnosPorJornada);
+    const dias = Array.from({ length: cal.jornadas }, (_, j) => ({ ...h.dia1, fecha: fechaJornada(t, j + 1) }));
+    if (t.ligaLiguilla) dias.push(h.dia2);
+    apartarCanchas(t, dias, usuario);
+    anotarEvento({ tipo: 'torneo.calendario-liga', referencia: `torneo:${t.id}`, usuario,
+      detalle: { partidos: cal.partidos.length, jornadas: cal.jornadas, turnosPorJornada: cal.turnosPorJornada } });
+    return buscarTorneo(t.id);
+  });
+}
 
 function apartarCanchas(t, dias, usuario) {
   const cfg = leerConfig();
@@ -906,6 +997,10 @@ export function moverPartido({ id, partidoId, turno, cancha, usuario }) {
   const enJuego = f.estado === 'grupos' || (enCopas && f.turno_actual > 0);
   if (!(turno >= 1 && turno <= total + 1)) throw alto('Ese turno no existe.');
   if (enJuego && turno < f.turno_actual) throw alto('Ese turno ya pasó.');
+  // En la liga, un partido se mueve dentro de su misma jornada (otro día sería otra semana).
+  if (t.tipo === 'liga' && !enCopas && f.liga_turnos && Math.ceil(turno / f.liga_turnos) !== Math.ceil(p.turno / f.liga_turnos)) {
+    throw alto('En la liga, un partido sólo se mueve dentro de su jornada.');
+  }
   if (!t.canchas.includes(cancha)) throw alto('Esa cancha no es del torneo.');
   if (turno === p.turno && cancha === p.cancha) return buscarTorneo(id);
 
@@ -954,6 +1049,7 @@ function revisarOrdenDeCopa(id, partidoId) {
 export function rehacerRol({ id, canchas, usuario }) {
   const f = exigirTorneo(id, ['grupos']);
   const t = comoTorneo(f);
+  if (t.tipo === 'liga') throw alto('En la liga cada jornada es otro día: mueve los partidos dentro de su jornada.');
   const cfg = leerConfig();
   const usar = canchas == null ? t.canchas
     : [...new Set(canchas.map(Number))].filter((c) => cfg.canchas[c - 1]?.activa).sort();
@@ -1006,11 +1102,12 @@ export function desempatar({ id, orden, usuario }) {
 export function armarCopas({ id, usuario }) {
   exigirTorneo(id, ['grupos']);
   const t = buscarTorneo(id);
+  if (t.tipo === 'liga' && !t.ligaLiguilla) throw alto('Esta liga no lleva liguilla: al terminar las jornadas se cierra y gana el primero de la tabla.');
   const faltan = t.rol.partidos.filter((p) => !p.jugado).length;
   if (faltan) throw alto(`Faltan ${faltan === 1 ? '1 marcador' : `${faltan} marcadores`} de los grupos (paso 5).`);
   if (t.rol.empates) throw alto('Hay parejas empatadas en todo: desempátalas en «6 · Grupos».');
 
-  const copas = repartoDeCopas(t.inscritas);
+  const copas = t.tipo === 'liga' ? { oro: Math.min(t.ligaLiguilla, t.inscritas), plata: 0, bronce: 0 } : repartoDeCopas(t.inscritas);
   const clasif = clasificar(t.rol.tablas, copas);
   return enTransaccion(() => {
     base().prepare("DELETE FROM torneos_partidos WHERE torneo_id = ? AND fase IN ('oro','plata','bronce')").run(id);
@@ -1078,15 +1175,20 @@ export function empezarCopas({ id, usuario, ahora = Date.now() }) {
  * cuánto se le paga a cada quien, para entregar los premios.
  */
 export function cerrarTorneo({ id, usuario, ahora = Date.now() }) {
-  exigirTorneo(id, ['copas']);
+  const f = exigirTorneo(id, ['copas', 'grupos']);
   const t = buscarTorneo(id);
-  if (!t.copas?.terminadas) throw alto('Faltan finales por jugar.');
+  if (f.estado === 'grupos') {
+    // Sólo una liga sin liguilla se cierra desde las jornadas: gana la tabla.
+    if (t.tipo !== 'liga' || t.ligaLiguilla) throw alto('Primero se juegan las copas.');
+    if (t.rol.jugados < t.rol.partidos.length) throw alto('Faltan partidos de la liga por jugar.');
+    if (t.rol.empates) throw alto('Hay parejas empatadas en todo: desempátalas antes de cerrar.');
+  } else if (!t.copas?.terminadas) throw alto('Faltan finales por jugar.');
   base().prepare("UPDATE torneos SET estado = 'cerrado' WHERE id = ?").run(id);
   base().prepare(`
     UPDATE reservas_cancha SET estado = 'cancelada', motivo = 'El torneo terminó antes de lo apartado', version = version + 1
      WHERE torneo_id = ? AND estado = 'reservada' AND fecha > ?`).run(id, new Date(ahora).toLocaleDateString('sv-SE'));
   anotarEvento({ tipo: 'torneo.cerrar', referencia: `torneo:${id}`, usuario,
-    detalle: { campeones: t.copas.llaves.map((l) => ({ copa: l.fase, campeon: l.campeon })) } });
+    detalle: { campeones: t.copas ? t.copas.llaves.map((l) => ({ copa: l.fase, campeon: l.campeon })) : t.rol.tablas.map((g) => g.filas[0]?.nombre) } });
   return buscarTorneo(id);
 }
 

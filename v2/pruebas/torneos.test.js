@@ -12,6 +12,7 @@ import {
   cuentasDelTorneo, premiosPorPorcentaje,
   partidosDeGrupos, armarRol, medirRol, tablaDeGrupo, horasDeTurnos,
   clasificar, armarLlave, siguienteDeLlave, rolDeCopas, turnosDeCopas, planDelDia,
+  rondasLiga, opcionesLiga, calendarioLiga,
 } from '../nucleo/torneos.js';
 
 test('con 20 parejas recomienda lo del Fall Brawl: 4 grupos de 5', () => {
@@ -274,4 +275,48 @@ test('el domingo debe acabar a la 1: empezar antes o turnos más cortos', () => 
   const ok = planDelDia({ inicio: 600, minutos: 25, turnos: 6, meta: 780 });
   assert.equal(ok.sobra, 30);
   assert.equal(ok.inicioParaMeta, undefined);
+});
+
+/* ── Ligas ─────────────────────────────────────────────────────────────── */
+
+test('liga de 8: 7 jornadas, cada pareja juega una vez por jornada y contra todas', () => {
+  const rondas = rondasLiga([1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.equal(rondas.length, 7);
+  for (const r of rondas) {
+    const ids = r.flat();
+    assert.equal(ids.length, 8);
+    assert.equal(new Set(ids).size, 8);
+  }
+  const cruces = new Set(rondas.flat().map(([a, b]) => [a, b].sort().join('-')));
+  assert.equal(cruces.size, 28);
+});
+
+test('con impares, una descansa cada jornada; ida y vuelta duplica', () => {
+  const r = rondasLiga([1, 2, 3, 4, 5]);
+  assert.equal(r.length, 5);
+  assert.ok(r.every((x) => x.length === 2));
+  assert.equal(rondasLiga([1, 2, 3, 4], 2).length, 6);
+});
+
+test('opciones de liga con 16 parejas: no recomienda 15 jornadas', () => {
+  const ops = opcionesLiga(16, 3);
+  const una = ops.find((o) => o.grupos === 1);
+  assert.equal(una, undefined);                    // 16 en una división pasa de 10
+  const rec = ops.find((o) => o.recomendada);
+  assert.ok(rec.jornadas <= 7);
+  assert.deepEqual(rec.copas, { oro: 4, plata: 0, bronce: 0 });
+});
+
+test('el calendario de la liga: mismas canchas, nadie juega dos veces en una jornada', () => {
+  const div = [[1, 2, 3, 4, 5, 6], [7, 8, 9, 10, 11, 12]];
+  const c = calendarioLiga(div, [1, 2, 3]);
+  assert.equal(c.jornadas, 5);
+  assert.equal(c.turnosPorJornada, 2);             // 6 partidos por jornada en 3 canchas
+  assert.equal(c.partidos.length, 30);
+  for (let j = 1; j <= 5; j++) {
+    const ps = c.partidos.filter((p) => p.jornada === j);
+    const ids = ps.flatMap((p) => [p.a, p.b]);
+    assert.equal(new Set(ids).size, ids.length);
+    assert.ok(ps.every((p) => p.turno > (j - 1) * 2 && p.turno <= j * 2));
+  }
 });
