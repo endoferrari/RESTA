@@ -103,8 +103,9 @@ export function minutosJugados(f, cfgHoy, ahora) {
 /** Lo que cuesta esta reserva AHORA, según la configuración vigente. */
 function cobroDe(f, cfgHoy, ahora) {
   if (!['jugando', 'terminada', 'cobrada'].includes(f.estado)) return null;
-  // Las canchas de una reta no se cobran como renta: cada jugador paga la reta.
-  if (f.reta_id) return null;
+  // Las canchas de una reta o un torneo no se cobran como renta: cada quien
+  // paga su reta o su inscripción.
+  if (f.reta_id || f.torneo_id) return null;
   const cfg = configDe(f, cfgHoy);
   return cobroDeCancha(cfg, {
     dia: diaDeLaSemana(f.fecha),
@@ -128,6 +129,7 @@ function armar(f, cfg, ahora) {
     pelotasPrestadas: f.pelotas_prestadas, pelotasDevueltas: f.pelotas_devueltas,
     semanal: f.semanal === 1, motivo: f.motivo, creadaPor: f.creada_nom, version: f.version,
     retaId: f.reta_id ?? null,
+    torneoId: f.torneo_id ?? null,
     tramos: tramosDe(f.id),
   };
   r.palasFuera = palasFuera(r);
@@ -197,6 +199,7 @@ function exigirReserva(id, estados, { deReta = false } = {}) {
   if (!f) throw alto('Esa reserva ya no existe.');
   // Las canchas apartadas por una reta se manejan desde la reta.
   if (f.reta_id && !deReta) throw alto('Esa cancha es de una reta: se maneja desde 🏆 Retas.');
+  if (f.torneo_id && !deReta) throw alto('Esa cancha es de un torneo: se maneja desde 🏅 Torneos.');
   if (estados && !estados.includes(f.estado)) {
     const dice = {
       reservada: 'todavía no empieza', jugando: 'está jugando', terminada: 'ya terminó',
@@ -532,7 +535,7 @@ export function revisarRelojes(ahora = Date.now()) {
   const cfg = leerConfig();
   const cambiaron = [];
   const avisos = [];
-  const jugando = base().prepare("SELECT * FROM reservas_cancha WHERE estado = 'jugando' AND reta_id IS NULL").all();
+  const jugando = base().prepare("SELECT * FROM reservas_cancha WHERE estado = 'jugando' AND reta_id IS NULL AND torneo_id IS NULL").all();
   for (const f of jugando) {
     if (sincronizar(f.id, ahora)) cambiaron.push(f.cuenta_id);
     const jug = minutosJugados(f, cfg, ahora);

@@ -22,7 +22,7 @@ import {
   DIAS, textoHora, textoDuracion, diaDeLaSemana, palasFuera, pelotasFuera,
 } from '/nucleo/canchas.js';
 import { htmlRetas, iniciarRetas, abrirReta, alCambiarRetas } from './retas.js';
-import { htmlTorneos, iniciarTorneos, alCambiarTorneos } from './torneos.js';
+import { htmlTorneos, iniciarTorneos, alCambiarTorneos, abrirTorneo } from './torneos.js';
 
 const C = {
   activo: false,
@@ -164,7 +164,7 @@ function avisosActuales() {
   if (C.fecha !== C.hoy) return [];
   const lista = [];
   // Las canchas de una reta no dan avisos: la reta lleva su propio cronómetro.
-  for (const r of C.reservas.filter((x) => x.estado === 'jugando' && !x.retaId)) {
+  for (const r of C.reservas.filter((x) => x.estado === 'jugando' && !x.retaId && !x.torneoId)) {
     if (r.ultimoAviso == null) continue;
     const k = `t${r.id}:${r.ultimoAviso}`;
     if (C.vistos.has(k)) continue;
@@ -176,7 +176,7 @@ function avisosActuales() {
       : `Les quedan ${rel.faltan} min de lo reservado.`;
     lista.push({ k, tipo: 'tiempo', r, txt: `${nombreCancha(r.cancha)} · ${r.nombre} lleva ${textoDuracion(r.ultimoAviso)} jugando`, sub });
   }
-  for (const s of C.reservas.filter((x) => x.estado === 'reservada' && !x.retaId && x.inicio <= C.minuto)) {
+  for (const s of C.reservas.filter((x) => x.estado === 'reservada' && !x.retaId && !x.torneoId && x.inicio <= C.minuto)) {
     const ocupa = C.reservas.find((x) => x.estado === 'jugando' && x.cancha === s.cancha);
     if (ocupa) {
       lista.push({ k: `c${s.id}`, tipo: 'choque', r: ocupa, s,
@@ -453,6 +453,8 @@ function htmlFicha() {
   let acciones = '';
   if (r.retaId) {
     acciones = `<button class="btn btn-ambar ancho doble" data-ir-reta="${r.retaId}">🏆 Ir a la reta</button>`;
+  } else if (r.torneoId) {
+    acciones = `<button class="btn btn-ambar ancho doble" data-ir-torneo="${r.torneoId}">🏅 Ir al torneo</button>`;
   } else if (!operar()) {
     acciones = '<div class="nota-mesero">Sólo caja puede reservar, empezar, mover y cobrar. Tú puedes anotar en su cuenta.</div>';
   } else if (r.estado === 'reservada') {
@@ -481,10 +483,12 @@ function htmlFicha() {
       <span>${chip} <span class="poco-claro">${r.fin != null ? `${textoHora(r.inicio)}–${textoHora(r.fin)}` : 'tiempo libre'}${r.telefono ? ` · ${esc(r.telefono)}` : ''}</span></span>
       ${r.estado === 'jugando' || r.estado === 'terminada' ? `<span class="poco-claro">Jugaron ${textoDuracion(r.jugados)}</span>` : ''}
     </div>
+    ${r.torneoId ? `<div class="ficha-sec"><span class="ficha-t">Cuenta en RESTA</span>
+      <p class="poco">Apartada para el torneo. No se cobra como renta: cada pareja paga su inscripción y su consumo en su propia cuenta («Torneo · …»).</p></div>` : `
     <div class="ficha-sec"><span class="ficha-t">Cuenta en RESTA</span>
       ${r.cuenta ? `<button class="vinculo" data-cuenta="${r.cuenta.id}"><span>⛓ ${esc(r.cuenta.nombre)}</span><span class="ir">Abrir cuenta →</span></button>`
         : '<div class="vinculo apagado">⛓ Se abre al empezar a jugar</div>'}</div>
-    <div class="ficha-sec"><span class="ficha-t">Palas y pelotas</span>${prestado}</div>
+    <div class="ficha-sec"><span class="ficha-t">Palas y pelotas</span>${prestado}</div>`}
     ${k ? `<div class="ficha-sec"><span class="ficha-t">La cancha</span>
       <div class="renglon-ficha"><span>🏓 ${esc(k.porQue)}</span><span class="dinero">${formatear(k.bruto)}</span></div>
       ${k.descuento ? `<div class="renglon-ficha"><span>🎁 ${esc(r.promo.nombre)} (${esc(r.promo.motivo)})</span><span class="dinero">− ${formatear(k.descuento)}</span></div>` : ''}
@@ -602,6 +606,7 @@ async function alTocar(e) {
   const g = (s) => e.target.closest(s);
   let b;
   if ((b = g('[data-ir-reta]'))) { C.vista = 'retas'; pintarCanchas(); return abrirReta(Number(b.dataset.irReta)); }
+  if ((b = g('[data-ir-torneo]'))) { C.vista = 'torneos'; pintarCanchas(); return abrirTorneo(Number(b.dataset.irTorneo)); }
   if (g('#boton-nueva-reserva')) return nuevaReserva({ cancha: 1, inicio: siguienteMediaHora() });
   if ((b = g('[data-vista]'))) {
     C.vista = b.dataset.vista;

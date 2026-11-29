@@ -449,3 +449,38 @@ body.con-whatsapp .ficha-cancha { position: static; }
 @media (max-width: 900px) { .inscripcion-torneo { grid-template-columns: 1fr; } }
 /* Las fechas no caben en un campo corto: «12/05/2…». */
 input[type="date"].campo.corto { min-width: 160px; }
+
+/* ── 🏅 Torneos · rol, en vivo y grupos ─────────────────────────────────── */
+.rol-torneo { width: 100%; border-collapse: separate; border-spacing: 6px; }
+.rol-torneo thead th { font-size: .78rem; color: var(--tinta-suave); text-align: left; padding: 0 4px; }
+.rol-torneo tbody th { text-align: left; vertical-align: middle; white-space: nowrap; padding: 0 6px; font-weight: 600; }
+.rol-torneo tbody th b { display: block; font-size: 1.1rem; }
+.rol-torneo tbody th span { font-size: .78rem; color: var(--tinta-suave); }
+.rol-torneo tbody th small { display: block; font-size: .68rem; }
+.rol-torneo tr.actual th { color: var(--ambar-oscuro); }
+.rol-torneo tr.actual td .partido-rol { border-color: var(--ambar); }
+.rol-torneo tr.pasado { opacity: .6; }
+.rol-torneo td { min-width: 170px; vertical-align: top; }
+.partido-rol { display: grid; gap: 3px; width: 100%; text-align: left; background: var(--tarjeta); border: 2px solid var(--linea);
+  border-radius: 10px; padding: 7px 9px; font: inherit; font-size: .83rem; color: var(--tinta); cursor: pointer; }
+.partido-rol .chip { justify-self: start; font-size: .66rem; }
+.partido-rol.sel { border-color: var(--ambar); background: var(--aviso-fondo); box-shadow: var(--sombra); }
+.partido-rol.jugado { background: var(--gris-fondo); cursor: default; }
+.partido-rol .gano, .lado-marcador.gano span { font-weight: 800; color: var(--exito); }
+.hueco-rol { width: 100%; min-height: 60px; border: 2px dashed var(--ambar); border-radius: 10px; background: transparent;
+  color: var(--ambar-oscuro); font: inherit; font-weight: 700; cursor: pointer; }
+.check-cancha { display: inline-flex; gap: 6px; align-items: center; padding: 8px 12px; font-weight: 700; }
+.vivo-cabeza { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.vivo-cabeza > div { flex: 1; }
+.vivo-cabeza h3 { margin: 0; }
+.sub-vivo { margin: 14px 0 8px; font-size: 1rem; }
+.marcadores-torneo { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.marcador-torneo { background: var(--tarjeta); border: 2px solid var(--linea); border-radius: 14px; padding: 10px 12px; display: grid; gap: 8px; }
+.marcador-torneo.jugado { border-color: var(--exito); }
+.marcador-cabeza { display: flex; gap: 8px; align-items: center; }
+.marcador-cabeza b { flex: 1; }
+.lado-marcador { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.campo.puntos { width: 72px; text-align: center; font-size: 1.4rem; font-weight: 800; padding: 6px; }
+.grupos-tablas { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 14px; }
+.tabla-torneo tr.empate td { background: var(--aviso-fondo); }
+.aviso-empate { background: var(--aviso-fondo); color: var(--aviso); border: 1px solid var(--aviso-linea); border-radius: 12px; padding: 10px 12px; font-weight: 700; }

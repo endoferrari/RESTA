@@ -12,11 +12,12 @@
 import { base, enTransaccion } from '../conexion.js';
 import { anotarEvento } from './eventos.js';
 import { abrirCuenta, quitarLinea, tocar } from './cuentas.js';
-import { leerConfig } from './canchas.js';
+import { leerConfig, minutoDelDia } from './canchas.js';
 import { plano } from '../../nucleo/retas.js';
-import { cobroDeCancha, diaDeLaSemana, textoHora, DIAS } from '../../nucleo/canchas.js';
+import { cobroDeCancha, diaDeLaSemana, textoHora, choqueCon, DIAS } from '../../nucleo/canchas.js';
 import {
   opcionesEstructura, asignarGrupos, leerParejas, cuentasDelTorneo, premiosPorPorcentaje,
+  partidosDeGrupos, armarRol, medirRol, tablaDeGrupo, horasDeTurnos,
 } from '../../nucleo/torneos.js';
 
 export const FAMILIA_TORNEO = 'torneos';
@@ -50,6 +51,7 @@ function comoTorneo(f) {
     otros: JSON.parse(f.otros), contarRenta: f.contar_renta === 1,
     consumoPersona: f.consumo_persona, margen: f.margen,
     estado: f.estado, motivo: f.motivo, creadaPor: f.creada_nom,
+    turnoActual: f.turno_actual, turnosReales: JSON.parse(f.turnos_reales || '{}'),
   };
 }
 
@@ -64,7 +66,7 @@ function parejasDe(id) {
   `).all(id).map((p) => ({
     id: p.id, jugador1: p.jugador1, jugador2: p.jugador2,
     nombre: p.jugador2 ? `${p.jugador1} y ${p.jugador2}` : p.jugador1,
-    nivel: p.nivel, grupo: p.grupo, estado: p.estado,
+    nivel: p.nivel, grupo: p.grupo, estado: p.estado, desempate: p.desempate,
     cuentaId: p.cuenta_id, cuentaAbierta: p.cuenta_estado === 'abierta',
     precio: p.linea_precio ?? null,
     // «Pagó» = su cuenta ya se cobró, o al menos el renglón de la inscripción.
@@ -76,9 +78,11 @@ function parejasDe(id) {
  * Cuándo se juega cada día con una estructura dada. Si las copas no tienen
  * fecha propia se juegan el mismo día, al terminar los grupos.
  */
-function horario(t, est) {
+function horario(t, est, turnosRol = null) {
   if (!est) return null;
-  const d1 = { fecha: t.fecha1, inicio: t.inicio1, fin: Math.min(24 * 60, t.inicio1 + est.turnos * t.minutos1) };
+  // Con el rol ya hecho, manda el rol: puede llevar un turno más que el mínimo.
+  const turnos = turnosRol ?? est.turnos;
+  const d1 = { fecha: t.fecha1, inicio: t.inicio1, fin: Math.min(24 * 60, t.inicio1 + turnos * t.minutos1) };
   const fecha2 = t.fecha2 || t.fecha1;
   const inicio2 = t.fecha2 ? (t.inicio2 ?? t.inicio1) : d1.fin;
   const d2 = { fecha: fecha2, inicio: inicio2, fin: Math.min(24 * 60, inicio2 + est.turnosDomingo * t.minutos2) };
@@ -138,6 +142,7 @@ function armar(f) {
   grupos.sort((a, b) => a.numero - b.numero);
 
   const pagaron = inscritas.filter((p) => p.pago);
+  const rol = rolDe(t, parejas, grupos);
   return {
     ...t,
     fechaTexto: fechaTexto(t.fecha1),
@@ -146,7 +151,8 @@ function armar(f) {
     inscritas: n,
     estructura: ahora,
     estructuraLleno: lleno,
-    horario: horario(t, ahora.elegida ?? lleno.elegida),
+    horario: horario(t, ahora.elegida ?? lleno.elegida, rol?.turnos ?? null),
+    rol,
     grupos,
     sinGrupo: inscritas.filter((p) => !p.grupo).length,
     conCuenta: inscritas.filter((p) => p.cuentaId).length,
@@ -159,6 +165,49 @@ function armar(f) {
     escenarios: [...new Set([12, 16, 18, 20, 24, t.maxParejas, n].filter((k) => k >= 6 && k <= 48))]
       .sort((a, b) => a - b)
       .map((k) => ({ parejas: k, actual: k === n, cupo: k === t.maxParejas, ...dinero(t, k, estructuraPara(t, k).elegida) })),
+  };
+}
+
+/* ── El rol, armado para la pantalla ───────────────────────────────────── */
+
+function partidosDe(id, fase = null) {
+  return base().prepare(`SELECT * FROM torneos_partidos WHERE torneo_id = ? ${fase ? 'AND fase = ?' : ''} ORDER BY dia, turno, cancha`)
+    .all(...(fase ? [id, fase] : [id]));
+}
+
+/**
+ * El rol de los grupos con nombres y horas, y la tabla de cada grupo. Null
+ * mientras no se ha generado.
+ */
+function rolDe(t, parejas, grupos) {
+  const filas = partidosDe(t.id, 'grupos');
+  if (!filas.length) return null;
+  const nombre = new Map(parejas.map((p) => [p.id, p.nombre]));
+  const total = Math.max(...filas.map((p) => p.turno));
+  const { horas, atraso } = horasDeTurnos(total, t.inicio1, t.minutos1, t.turnosReales);
+  const partidos = filas.map((p) => ({
+    id: p.id, grupo: p.llave, letra: p.llave ? String.fromCharCode(64 + p.llave) : '',
+    turno: p.turno, cancha: p.cancha, a: p.pareja_a, b: p.pareja_b,
+    nombreA: nombre.get(p.pareja_a) ?? '¿?', nombreB: nombre.get(p.pareja_b) ?? '¿?',
+    puntosA: p.puntos_a, puntosB: p.puntos_b,
+    jugado: p.puntos_a != null && p.puntos_b != null,
+  }));
+  const turnos = [];
+  for (let k = 1; k <= total; k++) {
+    turnos.push({ numero: k, ...horas[k], partidos: partidos.filter((p) => p.turno === k) });
+  }
+  const medida = medirRol(partidos);
+  const tablas = grupos.map((g) => ({
+    numero: g.numero, letra: g.letra,
+    filas: tablaDeGrupo(g.parejas, partidos.filter((p) => p.grupo === g.numero)),
+  }));
+  return {
+    turnos: total, lista: turnos, partidos, atraso,
+    jugados: partidos.filter((p) => p.jugado).length,
+    esperaMax: medida.esperaMax, seguidos: medida.seguidos,
+    quienEsperaMas: medida.quienEsperaMas ? nombre.get(medida.quienEsperaMas) : null,
+    tablas,
+    empates: tablas.some((x) => x.filas.some((f) => f.empate)),
   };
 }
 
@@ -247,6 +296,27 @@ function validarCalendario({ fecha1, inicio1, minutos1, fecha2, inicio2, minutos
   for (const m of [minutos1, minutos2]) {
     if (!(m >= 10 && m <= 90)) throw alto('Cada turno dura de 10 a 90 minutos.');
   }
+}
+
+/**
+ * Mientras el torneo no empieza, cualquier cambio de parejas, grupos,
+ * horario o canchas deja viejo el rol: se tira (sólo hay partidos sin
+ * marcador) y las canchas apartadas se sueltan. Se vuelve a generar con un
+ * botón. Así nunca queda un rol que no corresponde a los grupos.
+ */
+function tirarRol(id, usuario) {
+  const hay = base().prepare("SELECT COUNT(*) AS n FROM torneos_partidos WHERE torneo_id = ? AND fase = 'grupos'").get(id).n;
+  if (!hay) return false;
+  base().prepare("DELETE FROM torneos_partidos WHERE torneo_id = ? AND fase = 'grupos' AND puntos_a IS NULL").run(id);
+  soltarCanchas(id, 'Se cambió el torneo; el rol se vuelve a generar');
+  anotarEvento({ tipo: 'torneo.rol-tirado', referencia: `torneo:${id}`, usuario, detalle: { partidos: hay } });
+  return true;
+}
+
+function soltarCanchas(id, motivo) {
+  base().prepare(`
+    UPDATE reservas_cancha SET estado = 'cancelada', motivo = ?, version = version + 1
+     WHERE torneo_id = ? AND estado = 'reservada'`).run(motivo, id);
 }
 
 /* ── Crear y ajustar ───────────────────────────────────────────────────── */
@@ -345,6 +415,9 @@ export function guardarTorneo({ id, usuario, ...c }) {
       nuevo.grupos, nuevo.cuota, JSON.stringify(nuevo.incluye), JSON.stringify(nuevo.premios),
       JSON.stringify(nuevo.otros), nuevo.contarRenta ? 1 : 0, nuevo.consumoPersona, nuevo.margen, id);
 
+    const tocaRol = [...calendario, 'canchas', 'grupos'].some((k) => c[k] !== undefined && JSON.stringify(c[k]) !== JSON.stringify(t[k]));
+    if (tocaRol && enInscripcion) tirarRol(id, usuario);
+
     if (nuevo.cuota !== t.cuota) {
       const pendientes = base().prepare(`
         SELECT p.cuenta_id, p.linea_id FROM torneos_parejas p
@@ -392,6 +465,7 @@ export function cancelarTorneo({ id, motivo = '', usuario }) {
     throw alto(`La cuenta de ${pendiente.jugador1}${pendiente.jugador2 ? ` y ${pendiente.jugador2}` : ''} sigue abierta con la inscripción. Dala de baja primero (así se le quita el renglón).`);
   }
   base().prepare("UPDATE torneos SET estado = 'cancelado', motivo = ? WHERE id = ?").run(m, id);
+  soltarCanchas(id, m);
   anotarEvento({ tipo: 'torneo.cancelar', referencia: `torneo:${id}`, usuario, detalle: { motivo: m } });
   return buscarTorneo(id);
 }
@@ -431,6 +505,7 @@ export function agregarParejas({ id, texto, usuario }) {
       agregadas.push(nombre);
       n++;
     }
+    if (agregadas.length) tirarRol(id, usuario);
     anotarEvento({ tipo: 'torneo.parejas', referencia: `torneo:${id}`, usuario,
       detalle: { agregadas: agregadas.length, repetidas: repetidas.length, sinCupo: sinCupo.length } });
     return { torneo: buscarTorneo(id), agregadas, repetidas, sinCupo, incompletas };
@@ -460,6 +535,7 @@ export function editarPareja({ id, parejaId, jugador1, jugador2, nivel, grupo, u
   return enTransaccion(() => {
     base().prepare('UPDATE torneos_parejas SET jugador1 = ?, jugador2 = ?, clave = ?, nivel = ?, grupo = ? WHERE id = ?')
       .run(j1, j2, k, nv, gr, parejaId);
+    if (gr !== p.grupo) tirarRol(id, usuario);
     // El nombre de la cuenta sigue al de la pareja, para que en Mesas se encuentre.
     if (p.cuenta_id && (j1 !== p.jugador1 || j2 !== p.jugador2)) {
       base().prepare("UPDATE cuentas SET nombre = ? WHERE id = ? AND estado = 'abierta'")
@@ -492,6 +568,7 @@ export function bajaPareja({ id, parejaId, usuario }) {
   return enTransaccion(() => {
     // Primero se suelta el renglón: mientras la pareja lo apunte, la base no deja quitarlo.
     base().prepare("UPDATE torneos_parejas SET estado = 'baja', grupo = NULL, linea_id = NULL WHERE id = ?").run(parejaId);
+    tirarRol(id, usuario);
     if (p.linea_id && p.cuenta_estado === 'abierta' && p.linea_pagada === 0) {
       quitarLinea({ cuentaId: p.cuenta_id, lineaId: p.linea_id, motivo: 'Se dio de baja del torneo', usuario, desdeCanchas: true });
     }
@@ -517,6 +594,7 @@ export function armarGrupos({ id, modo = 'nivel', semilla = null, usuario, ahora
     for (const p of parejas) {
       base().prepare('UPDATE torneos_parejas SET grupo = ? WHERE id = ?').run(reparto[p.id] ?? null, p.id);
     }
+    tirarRol(id, usuario);
     anotarEvento({ tipo: 'torneo.grupos', referencia: `torneo:${id}`, usuario, detalle: { modo, grupos: est.grupos } });
     return buscarTorneo(id);
   });
@@ -550,5 +628,201 @@ export function abrirCuentaPareja({ id, parejaId, usuario }) {
     tocar(cuenta.id);
     anotarEvento({ tipo: 'torneo.cuenta', referencia: `torneo:${id}`, usuario, detalle: { pareja: nombre, cuentaId: cuenta.id } });
     return { torneo: buscarTorneo(id), cuentaId: cuenta.id };
+  });
+}
+
+/* ── El rol del primer día ─────────────────────────────────────────────── */
+
+/**
+ * Genera el rol de los grupos y aparta las canchas en la agenda, igual que
+ * una reta: nadie puede reservar encima. El rol sale del calendario de
+ * RESTA («rol B»): el que menos deja esperando.
+ */
+export function generarRol({ id, usuario }) {
+  exigirTorneo(id, ['inscripcion']);
+  const t = buscarTorneo(id);
+  const est = t.estructura.elegida;
+  if (!est) throw alto('Hacen falta al menos 6 parejas inscritas.');
+  if (t.sinGrupo) throw alto(`Faltan ${nParejas(t.sinGrupo)} por acomodar en un grupo (paso 2).`);
+  if (t.grupos.length < 2 || t.grupos.some((g) => g.parejas.length < 2)) {
+    throw alto('Cada grupo necesita al menos 2 parejas. Arma los grupos en el paso 2.');
+  }
+
+  const rol = armarRol(partidosDeGrupos(t.grupos.map((g) => g.parejas.map((p) => p.id))), t.canchas);
+
+  return enTransaccion(() => {
+    base().prepare("DELETE FROM torneos_partidos WHERE torneo_id = ? AND fase = 'grupos'").run(id);
+    soltarCanchas(id, 'Se volvió a generar el rol');
+    const meter = base().prepare(`
+      INSERT INTO torneos_partidos (torneo_id, fase, llave, dia, turno, cancha, pareja_a, pareja_b)
+      VALUES (?, 'grupos', ?, 1, ?, ?, ?, ?)`);
+    for (const p of rol.partidos) meter.run(id, p.grupo, p.turno, p.cancha, p.a, p.b);
+
+    // Apartar las canchas los dos días (las copas, con lo que se calcula que duren).
+    const h = horario(t, est, rol.turnos);
+    apartarCanchas(t, [h.dia1, h.dia2], usuario);
+
+    anotarEvento({ tipo: 'torneo.rol', referencia: `torneo:${id}`, usuario,
+      detalle: { partidos: rol.partidos.length, turnos: rol.turnos, esperaMax: rol.esperaMax } });
+    return buscarTorneo(id);
+  });
+}
+
+const nParejas = (n) => `${n} ${n === 1 ? 'pareja' : 'parejas'}`;
+
+function apartarCanchas(t, dias, usuario) {
+  const cfg = leerConfig();
+  for (const d of dias) {
+    if (!d || d.fin <= d.inicio) continue;
+    for (const c of t.canchas) {
+      const otras = base().prepare(
+        "SELECT * FROM reservas_cancha WHERE fecha = ? AND cancha = ? AND estado IN ('reservada','jugando') AND COALESCE(torneo_id, 0) <> ?"
+      ).all(d.fecha, c, t.id);
+      const choque = choqueCon({ cancha: c, inicio: d.inicio, fin: d.fin }, otras);
+      if (choque) {
+        throw alto(`${cfg.canchas[c - 1]?.nombre ?? `Cancha ${c}`} ya está apartada el ${fechaTexto(d.fecha)} por ${choque.nombre} de ${textoHora(choque.inicio)} a ${choque.fin == null ? 'tiempo libre' : textoHora(choque.fin)}. Muévela o cambia el horario del torneo.`);
+      }
+      base().prepare(`
+        INSERT INTO reservas_cancha (fecha, cancha, inicio, fin, nombre, torneo_id, creada_por, creada_nom)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(d.fecha, c, d.inicio, d.fin, `🏅 ${t.nombre}`, t.id, usuario?.id ?? null, usuario?.nombre ?? null);
+    }
+  }
+}
+
+/** ¡A jugar! Empieza el primer turno y se apunta la hora de verdad. */
+export function empezarTorneo({ id, usuario, ahora = Date.now() }) {
+  exigirTorneo(id, ['inscripcion']);
+  const t = buscarTorneo(id);
+  if (!t.rol) throw alto('Primero genera el rol (paso 4).');
+  base().prepare("UPDATE torneos SET estado = 'grupos', turno_actual = 1, turnos_reales = ? WHERE id = ?")
+    .run(JSON.stringify({ 1: minutoDelDia(ahora) }), id);
+  anotarEvento({ tipo: 'torneo.empezar', referencia: `torneo:${id}`, usuario, detalle: {} });
+  return buscarTorneo(id);
+}
+
+/**
+ * Pasar al siguiente turno (o regresar uno, si se tocó por error). Al
+ * avanzar se apunta la hora real en que empezó: con eso los turnos que
+ * siguen se recorren solos en la pantalla y en la tele.
+ */
+export function cambiarTurno({ id, delta = 1, usuario, ahora = Date.now() }) {
+  const f = exigirTorneo(id, ['grupos']);
+  const t = buscarTorneo(id);
+  const nuevo = f.turno_actual + (Number(delta) < 0 ? -1 : 1);
+  if (nuevo < 1) throw alto('Ya es el primer turno.');
+  if (nuevo > t.rol.turnos) throw alto('Ése era el último turno de los grupos.');
+  const reales = { ...t.turnosReales };
+  if (nuevo > f.turno_actual && reales[nuevo] == null) reales[nuevo] = minutoDelDia(ahora);
+  base().prepare('UPDATE torneos SET turno_actual = ?, turnos_reales = ? WHERE id = ?').run(nuevo, JSON.stringify(reales), id);
+  anotarEvento({ tipo: 'torneo.turno', referencia: `torneo:${id}`, usuario, detalle: { turno: nuevo } });
+  return buscarTorneo(id);
+}
+
+/** El marcador de un partido. Vacíos los dos = se borra (se capturó mal). */
+export function marcadorTorneo({ id, partidoId, puntosA, puntosB, usuario }) {
+  exigirTorneo(id, ['grupos', 'copas']);
+  const p = base().prepare('SELECT * FROM torneos_partidos WHERE id = ? AND torneo_id = ?').get(partidoId, id);
+  if (!p) throw alto('Ese partido no está en el torneo.');
+  const vacio = (x) => x === '' || x == null;
+  let a = null, b = null;
+  if (!(vacio(puntosA) && vacio(puntosB))) {
+    a = entero(puntosA); b = entero(puntosB);
+    if (![a, b].every((x) => Number.isInteger(x) && x >= 0 && x <= 99)) throw alto('Los puntos van de 0 a 99.');
+    if (a === b) throw alto('Un partido no puede quedar empatado: alguien tiene que ganar.');
+  }
+  base().prepare('UPDATE torneos_partidos SET puntos_a = ?, puntos_b = ? WHERE id = ?').run(a, b, partidoId);
+  anotarEvento({ tipo: 'torneo.marcador', referencia: `torneo:${id}`, usuario, detalle: { partidoId, a, b } });
+  return buscarTorneo(id);
+}
+
+/**
+ * Mover un partido a otro turno o a otra cancha («la 3 está ocupada,
+ * pásalos a la 1»). Si en ese lugar ya hay un partido sin marcador, se
+ * intercambian. No deja que una pareja quede jugando dos partidos en el
+ * mismo turno.
+ */
+export function moverPartido({ id, partidoId, turno, cancha, usuario }) {
+  const f = exigirTorneo(id, ['inscripcion', 'grupos']);
+  const t = comoTorneo(f);
+  const p = base().prepare("SELECT * FROM torneos_partidos WHERE id = ? AND torneo_id = ? AND fase = 'grupos'").get(partidoId, id);
+  if (!p) throw alto('Ese partido no está en el rol.');
+  if (p.puntos_a != null) throw alto('Ese partido ya tiene marcador: ya no se mueve.');
+  turno = entero(turno); cancha = entero(cancha);
+  const total = base().prepare("SELECT MAX(turno) AS m FROM torneos_partidos WHERE torneo_id = ? AND fase = 'grupos'").get(id).m;
+  if (!(turno >= 1 && turno <= total + 1)) throw alto('Ese turno no existe.');
+  if (f.estado === 'grupos' && turno < f.turno_actual) throw alto('Ese turno ya pasó.');
+  if (!t.canchas.includes(cancha)) throw alto('Esa cancha no es del torneo.');
+  if (turno === p.turno && cancha === p.cancha) return buscarTorneo(id);
+
+  return enTransaccion(() => {
+    const ahi = base().prepare("SELECT * FROM torneos_partidos WHERE torneo_id = ? AND fase = 'grupos' AND turno = ? AND cancha = ?").get(id, turno, cancha);
+    if (ahi?.puntos_a != null) throw alto('En ese lugar hay un partido que ya se jugó.');
+    if (ahi && f.estado === 'grupos' && p.turno < f.turno_actual) throw alto('Ese partido se quedó atrás: muévelo a un lugar libre.');
+    base().prepare('UPDATE torneos_partidos SET turno = ?, cancha = ? WHERE id = ?').run(turno, cancha, p.id);
+    if (ahi) base().prepare('UPDATE torneos_partidos SET turno = ?, cancha = ? WHERE id = ?').run(p.turno, p.cancha, ahi.id);
+
+    for (const k of new Set([turno, p.turno])) {
+      const ids = base().prepare("SELECT pareja_a, pareja_b FROM torneos_partidos WHERE torneo_id = ? AND fase = 'grupos' AND turno = ?")
+        .all(id, k).flatMap((x) => [x.pareja_a, x.pareja_b]);
+      const doble = ids.find((x, i) => ids.indexOf(x) !== i);
+      if (doble) {
+        const q = base().prepare('SELECT jugador1, jugador2 FROM torneos_parejas WHERE id = ?').get(doble);
+        throw alto(`Así ${q.jugador1}${q.jugador2 ? ` y ${q.jugador2}` : ''} jugarían dos partidos en el turno ${k}.`);
+      }
+    }
+    anotarEvento({ tipo: 'torneo.mover', referencia: `torneo:${id}`, usuario, detalle: { partidoId, turno, cancha, cambioCon: ahi?.id ?? null } });
+    return buscarTorneo(id);
+  });
+}
+
+/**
+ * Rehacer lo que falta: los partidos sin marcador de los turnos que no han
+ * empezado se vuelven a acomodar desde el siguiente turno. Sirve cuando se
+ * descompone una cancha (o se libera otra) a media tarde. Quien jugó en el
+ * turno que va, no juega en el siguiente.
+ */
+export function rehacerRol({ id, canchas, usuario }) {
+  const f = exigirTorneo(id, ['grupos']);
+  const t = comoTorneo(f);
+  const cfg = leerConfig();
+  const usar = canchas == null ? t.canchas
+    : [...new Set(canchas.map(Number))].filter((c) => cfg.canchas[c - 1]?.activa).sort();
+  if (!usar.length) throw alto('Escoge al menos una cancha en servicio.');
+  const todos = partidosDe(id, 'grupos');
+  const pendientes = todos.filter((p) => p.puntos_a == null && p.turno > f.turno_actual);
+  if (!pendientes.length) throw alto('Ya no hay partidos por acomodar.');
+  const ultimo = {};
+  for (const p of todos.filter((x) => x.turno <= f.turno_actual)) {
+    for (const k of [p.pareja_a, p.pareja_b]) ultimo[k] = Math.max(ultimo[k] ?? 0, p.turno);
+  }
+  const rol = armarRol(pendientes.map((p) => ({ id: p.id, a: p.pareja_a, b: p.pareja_b, grupo: p.llave })), usar,
+    { desde: f.turno_actual + 1, ultimo });
+  return enTransaccion(() => {
+    const porPar = new Map(pendientes.map((p) => [`${p.pareja_a}-${p.pareja_b}`, p.id]));
+    for (const p of rol.partidos) {
+      base().prepare('UPDATE torneos_partidos SET turno = ?, cancha = ? WHERE id = ?').run(p.turno, p.cancha, porPar.get(`${p.a}-${p.b}`));
+    }
+    base().prepare('UPDATE torneos SET canchas = ? WHERE id = ?').run(JSON.stringify(usar), id);
+    anotarEvento({ tipo: 'torneo.rehacer', referencia: `torneo:${id}`, usuario, detalle: { desde: f.turno_actual + 1, canchas: usar } });
+    return buscarTorneo(id);
+  });
+}
+
+/**
+ * Desempate a mano: cuando dos o más parejas quedan iguales en todo, caja
+ * decide el orden (con un partido extra, un volado, lo que se acuerde).
+ * `orden` = [idPareja, …] del primero al último.
+ */
+export function desempatar({ id, orden, usuario }) {
+  exigirTorneo(id, ['grupos', 'copas']);
+  if (!Array.isArray(orden) || orden.length < 2) throw alto('Escoge el orden de las parejas empatadas.');
+  return enTransaccion(() => {
+    orden.forEach((pid, k) => {
+      const r = base().prepare('UPDATE torneos_parejas SET desempate = ? WHERE id = ? AND torneo_id = ?').run(k + 1, Number(pid), id);
+      if (!r.changes) throw alto('Esa pareja no está en el torneo.');
+    });
+    anotarEvento({ tipo: 'torneo.desempate', referencia: `torneo:${id}`, usuario, detalle: { orden } });
+    return buscarTorneo(id);
   });
 }

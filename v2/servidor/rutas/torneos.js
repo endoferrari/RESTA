@@ -11,6 +11,7 @@
 import {
   listarTorneos, buscarTorneo, crearTorneo, guardarTorneo, sugerirPremios, cancelarTorneo,
   agregarParejas, editarPareja, bajaPareja, armarGrupos, abrirCuentaPareja,
+  generarRol, empezarTorneo, cambiarTurno, marcadorTorneo, moverPartido, rehacerRol, desempatar,
 } from '../../datos/repos/torneos.js';
 import { exigir } from '../auth.js';
 import { conFolio } from '../idempotencia.js';
@@ -45,6 +46,8 @@ export function registrarRutasTorneos(app) {
       throw e;
     }
     avisarATodos('torneos.cambio', { torneoId: r.torneo?.id ?? id });
+    // Generar el rol aparta canchas: la agenda de las otras pantallas se entera.
+    avisarATodos('canchas.cambio', {});
     avisarATodos('cuentas.cambio', {});
     return { ok: true, ...r };
   });
@@ -58,4 +61,11 @@ export function registrarRutasTorneos(app) {
   accion('/api/torneos/:id/baja', (c) => bajaPareja(c));
   accion('/api/torneos/:id/grupos', (c) => armarGrupos(c));
   accion('/api/torneos/:id/cuenta', (c) => abrirCuentaPareja(c));
+  accion('/api/torneos/:id/rol', (c) => generarRol(c));
+  accion('/api/torneos/:id/empezar', (c) => empezarTorneo(c));
+  accion('/api/torneos/:id/turno', (c) => cambiarTurno(c));
+  accion('/api/torneos/:id/marcador', (c) => marcadorTorneo(c));
+  accion('/api/torneos/:id/mover', (c) => moverPartido(c));
+  accion('/api/torneos/:id/rehacer', (c) => rehacerRol(c));
+  accion('/api/torneos/:id/desempate', (c) => desempatar(c));
 }

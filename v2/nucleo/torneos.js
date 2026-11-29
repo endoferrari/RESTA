@@ -190,3 +190,188 @@ export function premiosPorPorcentaje(ingresos, pct, copas = { oro: 8, plata: 8, 
   if (premios.oro[0]) premios.oro[0].monto += cien(bolsa) - repartido;
   return premios;
 }
+
+/* ── El rol: quién juega en qué turno y en qué cancha ────────────────────── */
+
+/** Todos contra todos dentro de cada grupo. `grupos` = [[idPareja, …], …]. */
+export function partidosDeGrupos(grupos) {
+  const partidos = [];
+  grupos.forEach((g, k) => {
+    for (let i = 0; i < g.length; i++) {
+      for (let j = i + 1; j < g.length; j++) partidos.push({ grupo: k + 1, a: g[i], b: g[j] });
+    }
+  });
+  return partidos;
+}
+
+/**
+ * Acomoda los partidos en turnos y canchas para que nadie espere de más.
+ *
+ * Es el «rol B» que escogió Rosendo: con su Excel, la pareja que más
+ * esperaba pasaba 5 turnos sentada (100 minutos); así, en los mismos 14
+ * turnos, la que más espera son 3 y nadie juega dos seguidos.
+ *
+ * Prueba muchos órdenes (con semilla fija: el mismo torneo da siempre el
+ * mismo rol) y se queda con el de menos turnos, luego menos espera máxima,
+ * luego menos tiempo entre el primer y el último partido de cada pareja.
+ *
+ *   desde   el primer turno libre (para rehacer lo que falta a media tarde)
+ *   ultimo  { idPareja: turno en que jugó por última vez } en ese caso
+ *
+ * Devuelve [{ a, b, grupo, turno, cancha }] más las medidas del rol.
+ */
+export function armarRol(partidos, canchas, { desde = 1, ultimo = {}, intentos = 2000 } = {}) {
+  const C = Math.max(1, canchas.length);
+  let mejor = null;
+  for (let k = 0; k < intentos; k++) {
+    const az = aleatorio(k * 7919 + 13);
+    const pend = partidos.map((p) => ({ ...p, r: az() }));
+    const ult = { ...ultimo };
+    const turnos = [];
+    let t = desde - 1;
+    while (pend.length && t < desde + 400) {
+      t++;
+      const usados = new Set();
+      const este = [];
+      const prio = (p) => {
+        const wa = t - (ult[p.a] ?? desde - 1), wb = t - (ult[p.b] ?? desde - 1);
+        const seguido = ult[p.a] === t - 1 || ult[p.b] === t - 1;
+        return (seguido ? -100 : 0) + wa * wa + wb * wb + p.r;
+      };
+      pend.sort((x, y) => prio(y) - prio(x));
+      for (let i = 0; i < pend.length && este.length < C;) {
+        const p = pend[i];
+        if (!usados.has(p.a) && !usados.has(p.b)) { este.push(p); usados.add(p.a); usados.add(p.b); pend.splice(i, 1); } else i++;
+      }
+      for (const p of este) { ult[p.a] = t; ult[p.b] = t; }
+      turnos.push(este);
+    }
+    const m = medirRol(turnos.flatMap((ps, i) => ps.map((p) => ({ ...p, turno: desde + i }))), ultimo);
+    const costo = turnos.length * 10000 + m.seguidos * 1500 + m.esperaMax * 1000 + m.rangoMax * 200 + m.rangoTotal;
+    if (!mejor || costo < mejor.costo) mejor = { costo, turnos, ...m };
+  }
+  const rol = [];
+  mejor.turnos.forEach((ps, i) => ps.forEach((p, j) => {
+    rol.push({ a: p.a, b: p.b, grupo: p.grupo, turno: desde + i, cancha: canchas[j] ?? j + 1 });
+  }));
+  return { partidos: rol, turnos: mejor.turnos.length, esperaMax: mejor.esperaMax, seguidos: mejor.seguidos };
+}
+
+/**
+ * Qué tan bueno es un rol: la espera más larga entre dos partidos de la
+ * misma pareja (en turnos sentados), cuántas veces alguien juega dos
+ * seguidos, y cuánto se le estira el día a cada una.
+ */
+export function medirRol(partidos, ultimo = {}) {
+  const juega = {};
+  for (const p of partidos) {
+    (juega[p.a] ??= []).push(p.turno);
+    (juega[p.b] ??= []).push(p.turno);
+  }
+  for (const [id, t] of Object.entries(ultimo)) (juega[id] ??= []).push(t);
+  let esperaMax = 0, seguidos = 0, rangoMax = 0, rangoTotal = 0, quien = null;
+  for (const [id, ts] of Object.entries(juega)) {
+    ts.sort((x, y) => x - y);
+    for (let i = 1; i < ts.length; i++) {
+      const sentado = ts[i] - ts[i - 1] - 1;
+      if (sentado > esperaMax) { esperaMax = sentado; quien = id; }
+      if (sentado === 0) seguidos++;
+    }
+    const r = ts[ts.length - 1] - ts[0];
+    rangoMax = Math.max(rangoMax, r);
+    rangoTotal += r;
+  }
+  return { esperaMax, seguidos, rangoMax, rangoTotal, quienEsperaMas: quien == null ? null : Number(quien) };
+}
+
+/* ── La tabla de un grupo ────────────────────────────────────────────────── */
+
+/**
+ * Las posiciones de un grupo, con los desempates de la hoja Clasificación
+ * del Excel: partidos ganados → diferencia de puntos → puntos a favor →
+ * duelo directo (si empatan sólo dos) → desempate a mano (`desempate`,
+ * 1 = primero). Si aun así siguen empatadas, se marcan con `empate` para
+ * que caja decida antes de armar las copas.
+ *
+ * `parejas` = [{ id, nombre, desempate }]
+ * `partidos` = [{ a, b, puntosA, puntosB }]   (sin marcador = no cuenta)
+ */
+export function tablaDeGrupo(parejas, partidos) {
+  const filas = new Map(parejas.map((p) => [p.id, {
+    id: p.id, nombre: p.nombre, desempate: p.desempate ?? null,
+    jugados: 0, ganados: 0, perdidos: 0, pf: 0, pc: 0, dif: 0, pendientes: 0,
+  }]));
+  const jugados = partidos.filter((p) => p.puntosA != null && p.puntosB != null);
+  for (const p of partidos) {
+    if (p.puntosA == null || p.puntosB == null) {
+      for (const id of [p.a, p.b]) if (filas.has(id)) filas.get(id).pendientes++;
+      continue;
+    }
+    const A = filas.get(p.a), B = filas.get(p.b);
+    if (!A || !B) continue;
+    A.jugados++; B.jugados++;
+    A.pf += p.puntosA; A.pc += p.puntosB; B.pf += p.puntosB; B.pc += p.puntosA;
+    if (p.puntosA > p.puntosB) { A.ganados++; B.perdidos++; } else { B.ganados++; A.perdidos++; }
+  }
+  for (const f of filas.values()) f.dif = f.pf - f.pc;
+
+  const clave = (f) => [f.ganados, f.dif, f.pf];
+  const igual = (x, y) => clave(x).every((v, i) => v === clave(y)[i]);
+  const orden = [...filas.values()].sort((x, y) => {
+    for (let i = 0; i < 3; i++) if (clave(x)[i] !== clave(y)[i]) return clave(y)[i] - clave(x)[i];
+    return 0;
+  });
+
+  // Resolver los bloques que siguen empatados en lo de arriba.
+  const final = [];
+  for (let i = 0; i < orden.length;) {
+    let j = i + 1;
+    while (j < orden.length && igual(orden[i], orden[j])) j++;
+    let bloque = orden.slice(i, j);
+    if (bloque.length === 2) {
+      const [x, y] = bloque;
+      const duelo = jugados.find((p) => (p.a === x.id && p.b === y.id) || (p.a === y.id && p.b === x.id));
+      if (duelo) {
+        const ganoX = (duelo.a === x.id) === (duelo.puntosA > duelo.puntosB);
+        bloque = ganoX ? [x, y] : [y, x];
+        bloque[0].porDuelo = true;
+      }
+    }
+    if (bloque.length > 1 && !bloque[0].porDuelo) {
+      if (bloque.every((f) => f.desempate != null)) {
+        bloque.sort((x, y) => x.desempate - y.desempate);
+      } else if (bloque.some((f) => f.jugados > 0)) {
+        for (const f of bloque) f.empate = true;
+      }
+    }
+    final.push(...bloque);
+    i = j;
+  }
+  final.forEach((f, k) => { f.lugar = k + 1; delete f.porDuelo; });
+  return final;
+}
+
+/* ── La hora de cada turno ───────────────────────────────────────────────── */
+
+/**
+ * A qué hora va cada turno. Lo planeado es inicio + (turno − 1) × minutos;
+ * pero en cuanto un turno empieza de verdad, los que siguen se recorren
+ * desde ahí (la «hora real» del Excel, que recorría los siguientes).
+ *
+ * `reales` = { turno: minutoDelDía en que empezó de verdad }
+ * Devuelve { [turno]: { plan, hora, real } } y el atraso del último que empezó.
+ */
+export function horasDeTurnos(total, inicio, minutos, reales = {}) {
+  const horas = {};
+  let base = null;            // { turno, hora } del último que empezó
+  for (let t = 1; t <= total; t++) {
+    const plan = inicio + (t - 1) * minutos;
+    const real = reales[t] ?? null;
+    if (real != null) base = { turno: t, hora: real };
+    const hora = real ?? (base ? base.hora + (t - base.turno) * minutos : plan);
+    horas[t] = { plan, hora, real };
+  }
+  const ultimo = Object.keys(reales).map(Number).sort((x, y) => y - x)[0];
+  const atraso = ultimo ? reales[ultimo] - (inicio + (ultimo - 1) * minutos) : 0;
+  return { horas, atraso };
+}

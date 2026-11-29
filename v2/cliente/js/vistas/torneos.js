@@ -15,7 +15,7 @@
 
 import { api } from '../api.js';
 import { puede } from '../estado.js';
-import { $, esc, avisar, confirmar, pedirTexto } from '../ui.js';
+import { $, esc, avisar, confirmar, pedirTexto, ventana } from '../ui.js';
 import { formatear, aCentavos } from '/nucleo/dinero.js';
 import { textoHora } from '/nucleo/canchas.js';
 
@@ -28,6 +28,8 @@ const T = {
   error: null,
   cargando: false,
   ultimo: null,       // lo que contestó el servidor al pegar parejas
+  sel: null,          // el partido que se va a mover en el rol
+  consulta: '',       // la pareja que se está consultando en «En vivo»
 };
 
 let config = () => null;
@@ -36,9 +38,10 @@ let alAbrirCuenta = null;
 const operar = () => puede('canchas.operar');
 const PASOS = [
   ['armar', '1 · Armar'], ['inscripcion', '2 · Inscripción y cobro'], ['premios', '3 · Premios y costo-beneficio'],
-  ['rol', '4 · Rol del sábado'], ['vivo', '5 · En vivo'], ['copas', '6 · Copas'], ['tele', '7 · Tele'], ['ranking', '8 · Ranking'],
+  ['rol', '4 · Rol'], ['vivo', '5 · En vivo'], ['grupos', '6 · Grupos'],
+  ['copas', '7 · Copas'], ['tele', '8 · Tele'], ['ranking', '9 · Ranking'],
 ];
-const LISTOS = new Set(['armar', 'inscripcion', 'premios']);
+const LISTOS = new Set(['armar', 'inscripcion', 'premios', 'rol', 'vivo', 'grupos']);
 const COPAS = [['oro', '🥇 Copa Oro'], ['plata', '🥈 Copa Plata'], ['bronce', '🥉 Copa Bronce']];
 const ESTADO = {
   inscripcion: ['Inscripción abierta', 'chip-res'], grupos: ['● Grupos', 'chip-juego'],
@@ -51,6 +54,15 @@ export function iniciarTorneos({ leerConfig, abrirCuenta }) {
   const pantalla = $('pantalla-canchas');
   pantalla.addEventListener('click', (e) => { if (e.target.closest('#torneos-zona')) alTocar(e); });
   pantalla.addEventListener('change', (e) => { if (e.target.closest('#torneos-zona')) alCambiar(e); });
+}
+
+/** Abrir un torneo en el paso que toca según cómo va (desde la agenda, o la lista). */
+export async function abrirTorneo(id) {
+  T.creando = false; T.ultimo = null; T.sel = null; T.consulta = '';
+  await cargar(id, { cerrar: true });
+  const t = T.torneo;
+  if (t) T.paso = t.estado === 'grupos' ? 'vivo' : t.rol ? 'rol' : t.inscritas ? 'inscripcion' : 'armar';
+  repintar();
 }
 
 export async function alCambiarTorneos() {
@@ -194,7 +206,10 @@ function htmlNuevo() {
 /* ── Un torneo ─────────────────────────────────────────────────────────── */
 
 function htmlTorneo(t) {
-  const cuerpo = { armar: htmlArmar, inscripcion: htmlInscripcion, premios: htmlPremios }[T.paso]?.(t) ?? htmlProximamente();
+  const cuerpo = {
+    armar: htmlArmar, inscripcion: htmlInscripcion, premios: htmlPremios,
+    rol: htmlRol, vivo: htmlVivo, grupos: htmlGrupos,
+  }[T.paso]?.(t) ?? htmlProximamente();
   const nombres = t.canchas.map((c) => esc(config().canchas[c - 1]?.nombre ?? c)).join(', ');
   const porCobrar = (t.inscritas - t.pagaron) * t.cuota;
   return `<div class="reta-cabeza">
@@ -446,7 +461,7 @@ async function alTocar(e) {
     if (hecho) { T.creando = false; T.paso = 'inscripcion'; T.ultimo = null; }
     return repintar();
   }
-  if (que === 'abrir') { T.ultimo = null; await cargar(id, { cerrar: true }); T.paso = T.torneo?.inscritas ? 'inscripcion' : 'armar'; return repintar(); }
+  if (que === 'abrir') return abrirTorneo(id);
   if (que === 'volver') { T.torneo = null; return cargar(null, { cerrar: true }); }
   if (que === 'paso') { T.paso = b.dataset.v; return repintar(); }
 
@@ -532,6 +547,45 @@ async function alTocar(e) {
     }
     return ajustar({ [lista]: t[lista].filter((_, i) => i !== k) });
   }
+  if (que === 'generar-rol') {
+    if (t.rol && !(await confirmar('Volver a generar el rol', 'Se arma de nuevo el rol completo. ¿Seguimos?', 'Generar'))) return;
+    return mandar(`/api/torneos/${t.id}/rol`, {}, 'Rol listo: las canchas quedaron apartadas en la agenda');
+  }
+  if (que === 'empezar') {
+    // Empezarlo otro día apunta una hora real absurda («vamos 310 min tarde»).
+    const hoy = new Date().toLocaleDateString('sv-SE');
+    const otroDia = hoy !== t.fecha1 ? `<br><br><b>Ojo: el torneo es el ${esc(t.fechaTexto)}, y hoy es otro día.</b>` : '';
+    if (!(await confirmar('Empezar el torneo', `Arranca el turno 1 ahora. Desde aquí, la hora de los turnos se recorre con la hora real.${otroDia}${t.pagaron < t.inscritas ? `<br><br>Ojo: ${t.inscritas - t.pagaron} parejas no han pagado la inscripción (se puede cobrar después).` : ''}`, '▶ Empezar'))) return;
+    const r = await mandar(`/api/torneos/${t.id}/empezar`, {}, '▶ ¡A jugar! Turno 1');
+    if (r) { T.paso = 'vivo'; repintar(); }
+    return;
+  }
+  if (que === 'turno') {
+    const delta = Number(b.dataset.v);
+    const actual = t.rol.lista[t.turnoActual - 1];
+    const faltan = actual.partidos.filter((p) => !p.jugado).length;
+    if (delta > 0 && faltan && !(await confirmar('Siguiente turno', `En el turno ${actual.numero} ${faltan === 1 ? 'falta 1 marcador' : `faltan ${faltan} marcadores`}. Se pueden capturar después. ¿Pasamos al turno ${actual.numero + 1}?`, 'Siguiente turno'))) return;
+    return mandar(`/api/torneos/${t.id}/turno`, { delta }, delta > 0 ? `Turno ${t.turnoActual + 1}` : null);
+  }
+  if (que === 'sel') {
+    if (!operar()) return;
+    const pid = Number(b.dataset.id);
+    if (T.sel == null) { T.sel = pid; return repintar(); }
+    if (T.sel === pid) { T.sel = null; return repintar(); }
+    // Tocar otro partido: se intercambian.
+    const destino = t.rol.partidos.find((p) => p.id === pid);
+    const mover = T.sel; T.sel = null;
+    return mandar(`/api/torneos/${t.id}/mover`, { partidoId: mover, turno: destino.turno, cancha: destino.cancha }, 'Partidos intercambiados');
+  }
+  if (que === 'hueco') {
+    if (T.sel == null) return;
+    const mover = T.sel; T.sel = null;
+    return mandar(`/api/torneos/${t.id}/mover`, { partidoId: mover, turno: Number(b.dataset.turno), cancha: Number(b.dataset.cancha) }, 'Partido movido');
+  }
+  if (que === 'soltar') { T.sel = null; return repintar(); }
+  if (que === 'rehacer') return rehacerVentana(t);
+  if (que === 'desempatar') return desempateVentana(t, Number(b.dataset.grupo));
+
   if (que === 'porcentaje') {
     return mandar(`/api/torneos/${t.id}/premios-sugeridos`, { pct: Number(b.dataset.v), conCupo: true },
       `Premios = ${b.dataset.v} % de las inscripciones, en pesos cerrados`);
@@ -568,9 +622,201 @@ async function alCambiar(e) {
     return ajustar({ [c]: v });
   }
   if (el.dataset.ajusteCheck) return ajustar({ [el.dataset.ajusteCheck]: el.checked });
+  if (el.dataset.consulta !== undefined) { T.consulta = el.value; return repintar(); }
+  if (el.dataset.marcador) {
+    // Se manda cuando están los dos puntos (o los dos vacíos, para borrar).
+    const pid = el.dataset.marcador;
+    const a = document.querySelector(`[data-marcador="${pid}"][data-lado="a"]`).value.trim();
+    const b = document.querySelector(`[data-marcador="${pid}"][data-lado="b"]`).value.trim();
+    if ((a === '') !== (b === '')) return;
+    return mandar(`/api/torneos/${t.id}/marcador`, { partidoId: Number(pid), puntosA: a, puntosB: b }, null);
+  }
   if (el.dataset.nivel) return mandar(`/api/torneos/${t.id}/pareja`, { parejaId: Number(el.dataset.nivel), nivel: Number(el.value) }, null);
   if (el.dataset.grupo) {
     return mandar(`/api/torneos/${t.id}/pareja`, { parejaId: Number(el.dataset.grupo), grupo: el.value ? Number(el.value) : null }, null);
   }
 }
 
+
+/* ── Paso 4 · El rol ───────────────────────────────────────────────────── */
+
+const nombreCancha = (c) => esc(config().canchas[c - 1]?.nombre ?? `Cancha ${c}`);
+const hora = (m) => (m == null ? '' : textoHora(m));
+
+function htmlRol(t) {
+  const enIns = t.estado === 'inscripcion' && operar();
+  if (!t.rol) {
+    const listo = t.estructura.elegida && !t.sinGrupo && t.grupos.length >= 2;
+    return `<div class="vacio"><div class="vacio-icono">🗓</div><div class="vacio-titulo">Todavía no hay rol</div>
+      <div class="vacio-nota">${listo
+        ? 'RESTA acomoda los partidos de los grupos en turnos y canchas para que nadie espere de más ni juegue dos seguidos, y aparta las canchas en la agenda.'
+        : 'Primero inscribe las parejas y arma los grupos (paso 2).'}</div>
+      ${listo && enIns ? '<button class="btn btn-ambar" data-t="generar-rol" style="margin-top:12px">Generar el rol</button>' : ''}</div>`;
+  }
+  const r = t.rol;
+  const espera = r.esperaMax * t.minutos1;
+  const ultimo = r.lista[r.lista.length - 1];
+  const sel = T.sel;
+  const vivo = t.estado === 'grupos';
+  return `<div class="resumen-semana">
+      <div><b>${r.partidos.length}</b><small>partidos en ${r.turnos} turnos de ${t.minutos1} min</small></div>
+      <div><b>${hora(ultimo.hora + t.minutos1)}</b><small>terminan los grupos${r.atraso > 0 ? ` (vamos ${r.atraso} min tarde)` : ''}</small></div>
+      <div><b>${espera} min</b><small>la espera más larga${r.quienEsperaMas ? ` (${esc(r.quienEsperaMas)})` : ''}</small></div>
+      <div><b>${r.seguidos}</b><small>${r.seguidos === 1 ? 'vez que alguien juega' : 'veces que alguien juega'} dos seguidos</small></div>
+    </div>
+    <div class="retas-arriba">
+      ${enIns ? '<button class="btn btn-ambar" data-t="empezar">▶ Empezar el torneo</button><button class="btn" data-t="generar-rol">↻ Volver a generar</button>' : ''}
+      ${vivo && operar() ? '<button class="btn" data-t="rehacer">🛠 Se descompuso / se liberó una cancha</button>' : ''}
+    </div>
+    <p class="poco">${operar()
+      ? (sel ? '<b>Toca otro partido para intercambiarlos, o un lugar libre para moverlo ahí.</b> <button class="btn btn-chico" data-t="soltar">Cancelar</button>'
+        : 'Para cambiar un partido de turno o de cancha, tócalo y luego toca a dónde va. Los que ya tienen marcador no se mueven.')
+      : 'Así va el rol. Los cambios los hace caja.'}</p>
+    <div class="tabla-desliza"><table class="rol-torneo">
+      <thead><tr><th>Turno</th>${t.canchas.map((c) => `<th>${nombreCancha(c)}</th>`).join('')}</tr></thead>
+      <tbody>${r.lista.map((k) => filaRol(t, k)).join('')}
+        ${sel ? filaRol(t, { numero: r.turnos + 1, hora: ultimo.hora + t.minutos1, plan: null, real: null, partidos: [] }) : ''}
+      </tbody></table></div>`;
+}
+
+function filaRol(t, k) {
+  const actual = t.estado === 'grupos' && k.numero === t.turnoActual;
+  const pasado = t.estado === 'grupos' && k.numero < t.turnoActual;
+  const horaTxt = k.real != null ? `${hora(k.real)} <small>empezó</small>`
+    : k.plan != null && k.hora !== k.plan ? `${hora(k.hora)} <small>era ${hora(k.plan)}</small>` : hora(k.hora);
+  return `<tr class="${actual ? 'actual' : ''} ${pasado ? 'pasado' : ''}">
+    <th><b>${k.numero}</b><span>${horaTxt}</span></th>
+    ${t.canchas.map((c) => {
+      const p = k.partidos.find((x) => x.cancha === c);
+      if (!p) {
+        return `<td>${T.sel ? `<button class="hueco-rol" data-t="hueco" data-turno="${k.numero}" data-cancha="${c}">aquí</button>` : '<span class="poco">—</span>'}</td>`;
+      }
+      return `<td><button class="partido-rol ${p.jugado ? 'jugado' : ''} ${T.sel === p.id ? 'sel' : ''}" data-t="sel" data-id="${p.id}" ${p.jugado ? 'disabled' : ''}>
+        <span class="chip chip-res">Grupo ${p.letra}</span>
+        <span class="${p.jugado && p.puntosA > p.puntosB ? 'gano' : ''}">${esc(p.nombreA)}${p.jugado ? ` <b>${p.puntosA}</b>` : ''}</span>
+        <span class="${p.jugado && p.puntosB > p.puntosA ? 'gano' : ''}">${esc(p.nombreB)}${p.jugado ? ` <b>${p.puntosB}</b>` : ''}</span>
+      </button></td>`;
+    }).join('')}</tr>`;
+}
+
+async function rehacerVentana(t) {
+  const cfg = config();
+  const sel = await ventana({
+    titulo: 'Rehacer lo que falta',
+    cuerpo: `<p class="texto-ventana">Los partidos sin marcador de los turnos que no han empezado se vuelven a acomodar desde el turno ${t.turnoActual + 1}, con las canchas que escojas. Lo jugado no se toca.</p>
+      <div class="seg" id="rehacer-canchas">${cfg.canchas.map((c, i) => `<label class="check-cancha"><input type="checkbox" value="${i + 1}" ${t.canchas.includes(i + 1) ? 'checked' : ''} ${c.activa ? '' : 'disabled'}> ${esc(c.nombre)}</label>`).join('')}</div>`,
+    botones: [{ texto: 'Cancelar', valor: null }, {
+      texto: 'Rehacer', clase: 'btn-ambar',
+      valor: (f) => [...f.querySelectorAll('#rehacer-canchas input:checked')].map((x) => Number(x.value)),
+    }],
+  });
+  if (!sel) return;
+  if (!sel.length) return avisar('Escoge al menos una cancha.', true);
+  return mandar(`/api/torneos/${t.id}/rehacer`, { canchas: sel }, 'Rol rehecho con las canchas que quedan');
+}
+
+/* ── Paso 5 · En vivo ──────────────────────────────────────────────────── */
+
+function htmlMarcador(p, t) {
+  const edita = operar();
+  const lado = (l, nombre, puntos, gano) => `<div class="lado-marcador ${gano ? 'gano' : ''}"><span>${esc(nombre)}</span>
+    <input class="campo puntos" inputmode="numeric" data-marcador="${p.id}" data-lado="${l}" value="${puntos ?? ''}" ${edita ? '' : 'disabled'} aria-label="Puntos de ${esc(nombre)}"></div>`;
+  return `<div class="marcador-torneo ${p.jugado ? 'jugado' : ''}">
+    <div class="marcador-cabeza"><b>${nombreCancha(p.cancha)}</b><span class="chip chip-res">Grupo ${p.letra}</span>${p.jugado ? '<span class="chip chip-juego">✔</span>' : ''}</div>
+    ${lado('a', p.nombreA, p.puntosA, p.jugado && p.puntosA > p.puntosB)}
+    ${lado('b', p.nombreB, p.puntosB, p.jugado && p.puntosB > p.puntosA)}
+  </div>`;
+}
+
+function htmlVivo(t) {
+  if (!t.rol) return '<div class="vacio"><div class="vacio-icono">🗓</div><div class="vacio-titulo">Primero genera el rol (paso 4)</div></div>';
+  const r = t.rol;
+  const consulta = htmlConsulta(t);
+  if (t.estado === 'inscripcion') {
+    return `<div class="vacio"><div class="vacio-icono">▶</div><div class="vacio-titulo">El torneo todavía no empieza</div>
+      <div class="vacio-nota">El primer turno es a las ${hora(r.lista[0].hora)}. Se empieza en el paso 4 con «▶ Empezar el torneo».</div></div>${consulta}`;
+  }
+  const k = r.lista[t.turnoActual - 1];
+  const sig = r.lista[t.turnoActual];
+  const atrasados = r.partidos.filter((p) => p.turno < t.turnoActual && !p.jugado);
+  const enCancha = new Set(k.partidos.flatMap((p) => [p.a, p.b]));
+  const descansan = t.parejas.filter((p) => p.estado === 'inscrita' && !enCancha.has(p.id));
+  return `<div class="vivo-cabeza">
+      ${operar() ? `<button class="btn" data-t="turno" data-v="-1" ${t.turnoActual <= 1 ? 'disabled' : ''}>◀</button>` : ''}
+      <div><h3>Turno ${k.numero} de ${r.turnos}</h3>
+        <span class="poco">Empezó ${hora(k.real ?? k.hora)}${r.atraso > 0 ? ` · vamos <b>${r.atraso} min tarde</b>` : r.atraso < 0 ? ` · vamos ${-r.atraso} min adelantados` : ' · a tiempo'} · ${r.jugados}/${r.partidos.length} partidos con marcador</span></div>
+      ${operar() && sig ? `<button class="btn btn-ambar" data-t="turno" data-v="1">Siguiente turno ▶</button>` : ''}
+    </div>
+    <div class="marcadores-torneo">${k.partidos.map((p) => htmlMarcador(p, t)).join('')}</div>
+    ${atrasados.length ? `<h3 class="sub-vivo">Faltan marcadores de turnos anteriores</h3>
+      <div class="marcadores-torneo">${atrasados.map((p) => htmlMarcador(p, t)).join('')}</div>` : ''}
+    <div class="dos-cajas">
+      <div class="caja-config"><h3>${sig ? `Siguen · turno ${sig.numero}, ${hora(sig.hora)}` : 'Era el último turno de los grupos'}</h3>
+        ${sig ? sig.partidos.map((p) => `<div class="renglon-dinero"><span>${esc(p.nombreA)} <small>vs</small> ${esc(p.nombreB)}</span><small>${nombreCancha(p.cancha)}</small></div>`).join('')
+          : '<p class="poco">Cuando estén todos los marcadores, en «6 · Grupos» sale quién va a cada copa.</p>'}
+        ${descansan.length ? `<p class="poco">Descansan: ${descansan.map((p) => esc(p.nombre)).join(' · ')}</p>` : ''}
+      </div>
+      ${consulta}
+    </div>`;
+}
+
+/** «¿A qué hora nos toca?»: lo que pregunta cada pareja en la barra. */
+function htmlConsulta(t) {
+  const inscritas = t.parejas.filter((p) => p.estado === 'inscrita').sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+  const id = Number(T.consulta);
+  const suyos = id ? t.rol.partidos.filter((p) => p.a === id || p.b === id).sort((a, b) => a.turno - b.turno) : [];
+  const horaDe = (n) => t.rol.lista[n - 1]?.hora;
+  return `<div class="caja-config"><h3>¿A qué hora nos toca?</h3>
+    <select class="campo" data-consulta>
+      <option value="">Escoge la pareja…</option>
+      ${inscritas.map((p) => `<option value="${p.id}" ${p.id === id ? 'selected' : ''}>${esc(p.nombre)}</option>`).join('')}
+    </select>
+    ${suyos.map((p) => {
+      const rival = p.a === id ? p.nombreB : p.nombreA;
+      const mios = p.a === id ? p.puntosA : p.puntosB, suyosP = p.a === id ? p.puntosB : p.puntosA;
+      const estado = p.jugado ? (mios > suyosP ? `<span class="chip chip-juego">ganó ${mios}–${suyosP}</span>` : `<span class="chip chip-pala">perdió ${mios}–${suyosP}</span>`)
+        : t.estado === 'grupos' && p.turno === t.turnoActual ? '<span class="chip chip-juego">● jugando</span>'
+        : `<b>${hora(horaDe(p.turno))}</b>`;
+      return `<div class="renglon-dinero"><span>Turno ${p.turno} · ${nombreCancha(p.cancha)}<br><small>vs ${esc(rival)}</small></span>${estado}</div>`;
+    }).join('')}
+  </div>`;
+}
+
+/* ── Paso 6 · Grupos ───────────────────────────────────────────────────── */
+
+function htmlGrupos(t) {
+  if (!t.rol) return '<div class="vacio"><div class="vacio-icono">📊</div><div class="vacio-titulo">Las tablas salen cuando haya rol (paso 4)</div></div>';
+  return `<p class="poco">Orden: partidos ganados → diferencia de puntos → puntos a favor → duelo directo (si empatan dos) → a mano. Igual que tu Excel.</p>
+    ${t.rol.empates ? '<p class="aviso-empate">⚖️ Hay parejas empatadas en todo. Decide el orden con «Desempatar» antes de armar las copas.</p>' : ''}
+    <div class="grupos-tablas">${t.rol.tablas.map((g) => `
+      <div class="caja-config"><h3>Grupo ${g.letra}</h3>
+        <table class="tabla-torneo"><thead><tr><th>#</th><th>Pareja</th><th>J</th><th>G</th><th>P</th><th>PF</th><th>PC</th><th>Dif</th></tr></thead>
+        <tbody>${g.filas.map((f) => `<tr class="${f.empate ? 'empate' : ''}">
+          <td>${f.lugar}</td><td>${esc(f.nombre)}${f.empate ? ' <span class="chip chip-termino">empate</span>' : ''}${f.desempate && !f.empate ? ' <small>(a mano)</small>' : ''}</td>
+          <td>${f.jugados}</td><td><b>${f.ganados}</b></td><td>${f.perdidos}</td><td>${f.pf}</td><td>${f.pc}</td><td>${f.dif > 0 ? '+' : ''}${f.dif}</td></tr>`).join('')}</tbody></table>
+        ${operar() && g.filas.some((f) => f.empate) ? `<button class="btn btn-chico" data-t="desempatar" data-grupo="${g.numero}">⚖️ Desempatar</button>` : ''}
+      </div>`).join('')}</div>`;
+}
+
+async function desempateVentana(t, grupo) {
+  const filas = t.rol.tablas.find((g) => g.numero === grupo).filas.filter((f) => f.empate);
+  const orden = await ventana({
+    titulo: `Desempate · Grupo ${String.fromCharCode(64 + grupo)}`,
+    cuerpo: `<p class="texto-ventana">Quedaron iguales en todo. Escoge en qué lugar queda cada una (lo que hayan acordado: otro partido, un volado…).</p>
+      ${filas.map((f) => `<div class="fila-config"><span>${esc(f.nombre)}</span><select class="campo mini" data-pos="${f.id}">
+        ${filas.map((_, k) => `<option value="${k + 1}" ${k === filas.indexOf(f) ? 'selected' : ''}>${k + 1}.º</option>`).join('')}</select></div>`).join('')}
+      <div class="error-campo" id="error-desempate" hidden></div>`,
+    botones: [{ texto: 'Cancelar', valor: null }, {
+      texto: 'Guardar', clase: 'btn-ambar',
+      valor: (f) => {
+        const pos = [...f.querySelectorAll('[data-pos]')].map((x) => ({ id: Number(x.dataset.pos), k: Number(x.value) }));
+        if (new Set(pos.map((x) => x.k)).size !== pos.length) {
+          const e = f.querySelector('#error-desempate'); e.textContent = 'Cada pareja tiene que quedar en un lugar distinto.'; e.hidden = false;
+          return undefined;
+        }
+        return pos.sort((a, b) => a.k - b.k).map((x) => x.id);
+      },
+    }],
+  });
+  if (orden) return mandar(`/api/torneos/${t.id}/desempate`, { orden }, 'Desempate guardado');
+}

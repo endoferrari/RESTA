@@ -14,7 +14,7 @@ import { join } from 'node:path';
 const CARPETA = mkdtempSync(join(tmpdir(), 'resta-torneos-'));
 process.env.RESTA_DATOS = CARPETA;
 
-let abrirBase, cerrarBase, T, cuentas, cobro, CAJA;
+let abrirBase, cerrarBase, T, C, cuentas, cobro, CAJA;
 const h = (hh, mm = 0) => hh * 60 + mm;
 
 const PAREJAS = [
@@ -27,6 +27,7 @@ const PAREJAS = [
 before(async () => {
   ({ abrirBase, cerrarBase } = await import('../datos/conexion.js'));
   T = await import('../datos/repos/torneos.js');
+  C = await import('../datos/repos/canchas.js');
   cuentas = await import('../datos/repos/cuentas.js');
   cobro = await import('../datos/repos/cobro.js');
   const { crearUsuario } = await import('../datos/repos/usuarios.js');
@@ -151,4 +152,116 @@ test('no se cancela con una inscripción sin cobrar en una cuenta abierta', () =
   const p = T.buscarTorneo(t.id).parejas.find((q) => !q.cuentaId);
   T.abrirCuentaPareja({ id: t.id, parejaId: p.id, usuario: CAJA });
   assert.throws(() => T.cancelarTorneo({ id: t.id, motivo: 'Lluvia', usuario: CAJA }), /sigue abierta/);
+});
+
+/* ── Parte 2: el sábado ─────────────────────────────────────────────────── */
+
+const sab = (hh, mm = 0) => new Date(2026, 11, 12, hh, mm).getTime();
+
+test('sin todas las parejas en un grupo no se genera el rol', () => {
+  assert.throws(() => T.generarRol({ id: t.id, usuario: CAJA }), /por acomodar en un grupo/);
+});
+
+test('generar el rol: 40 partidos en 14 turnos y las canchas apartadas los dos días', () => {
+  T.armarGrupos({ id: t.id, modo: 'nivel', usuario: CAJA });
+  const x = T.generarRol({ id: t.id, usuario: CAJA });
+  assert.equal(x.rol.partidos.length, 40);
+  assert.equal(x.rol.turnos, 14);
+  assert.ok(x.rol.esperaMax <= 3);
+  assert.equal(x.rol.tablas.length, 4);
+  const sabado = C.reservasDelDia('2026-12-12', sab(10)).filter((r) => r.torneoId === t.id);
+  const domingo = C.reservasDelDia('2026-12-13', sab(10)).filter((r) => r.torneoId === t.id);
+  assert.equal(sabado.length, 3);
+  assert.equal(domingo.length, 3);
+  assert.equal(sabado[0].fin, h(16) + 14 * 20);
+  assert.equal(sabado[0].cobro, null);             // no se cobra como renta
+  assert.throws(() => C.crearReserva({ fecha: '2026-12-12', cancha: 2, inicio: h(17), fin: h(18), nombre: 'Encima', usuario: CAJA, ahora: sab(10) }), /choca/);
+});
+
+test('generarlo otra vez no duplica partidos ni reservas', () => {
+  const x = T.generarRol({ id: t.id, usuario: CAJA });
+  assert.equal(x.rol.partidos.length, 40);
+  assert.equal(C.reservasDelDia('2026-12-12', sab(10)).filter((r) => r.torneoId === t.id && r.estado === 'reservada').length, 3);
+});
+
+test('mover a una pareja de grupo tira el rol y suelta las canchas', () => {
+  const x = T.buscarTorneo(t.id);
+  const p = x.grupos[0].parejas[0];
+  let y = T.editarPareja({ id: t.id, parejaId: p.id, grupo: 2, usuario: CAJA });
+  assert.equal(y.rol, null);
+  assert.equal(C.reservasDelDia('2026-12-12', sab(10)).filter((r) => r.torneoId === t.id && r.estado === 'reservada').length, 0);
+  T.editarPareja({ id: t.id, parejaId: p.id, grupo: 1, usuario: CAJA });
+  y = T.generarRol({ id: t.id, usuario: CAJA });
+  assert.equal(y.rol.partidos.length, 40);
+});
+
+test('empezar: el turno 1 apunta su hora real y recorre los siguientes', () => {
+  const x = T.empezarTorneo({ id: t.id, usuario: CAJA, ahora: sab(16, 5) });
+  assert.equal(x.estado, 'grupos');
+  assert.equal(x.turnoActual, 1);
+  assert.equal(x.rol.lista[0].real, h(16, 5));
+  assert.equal(x.rol.lista[1].hora, h(16, 25));
+  assert.equal(x.rol.atraso, 5);
+});
+
+test('el marcador: no se vale empatar, y la tabla del grupo se mueve', () => {
+  const p = T.buscarTorneo(t.id).rol.lista[0].partidos[0];
+  assert.throws(() => T.marcadorTorneo({ id: t.id, partidoId: p.id, puntosA: 9, puntosB: 9, usuario: CAJA }), /empatado/);
+  const x = T.marcadorTorneo({ id: t.id, partidoId: p.id, puntosA: 11, puntosB: 6, usuario: CAJA });
+  const tabla = x.rol.tablas.find((g) => g.numero === p.grupo).filas;
+  assert.equal(tabla[0].id, p.a);
+  assert.equal(tabla[0].dif, 5);
+  assert.equal(x.rol.jugados, 1);
+  // Con marcador ya no se mueve.
+  assert.throws(() => T.moverPartido({ id: t.id, partidoId: p.id, turno: 5, cancha: 1, usuario: CAJA }), /ya tiene marcador/);
+});
+
+test('mover un partido: si el lugar está ocupado, se intercambian', () => {
+  const x = T.buscarTorneo(t.id);
+  const [p, q] = x.rol.lista[4].partidos;                  // turno 5
+  const y = T.moverPartido({ id: t.id, partidoId: p.id, turno: 5, cancha: q.cancha, usuario: CAJA });
+  assert.equal(y.rol.partidos.find((z) => z.id === p.id).cancha, q.cancha);
+  assert.equal(y.rol.partidos.find((z) => z.id === q.id).cancha, p.cancha);
+});
+
+test('no deja que una pareja juegue dos partidos en el mismo turno', () => {
+  const x = T.buscarTorneo(t.id);
+  const p = x.rol.lista[5].partidos[0];                     // turno 6
+  // Un turno donde juega alguna de las dos parejas de p, en otra cancha libre o ocupada.
+  const destino = x.rol.lista.find((k) => k.numero > 6 && k.partidos.some((z) => [z.a, z.b].includes(p.a) && z.id !== p.id));
+  const otro = destino.partidos.find((z) => ![z.a, z.b].includes(p.a));
+  assert.throws(() => T.moverPartido({ id: t.id, partidoId: p.id, turno: destino.numero, cancha: otro?.cancha ?? 9, usuario: CAJA }),
+    /dos partidos en el turno|no es del torneo/);
+});
+
+test('pasar de turno apunta la hora real; regresar no la borra', () => {
+  let x = T.cambiarTurno({ id: t.id, delta: 1, usuario: CAJA, ahora: sab(16, 35) });
+  assert.equal(x.turnoActual, 2);
+  assert.equal(x.rol.atraso, 15);
+  assert.equal(x.rol.lista[2].hora, h(16, 55));
+  x = T.cambiarTurno({ id: t.id, delta: -1, usuario: CAJA, ahora: sab(16, 36) });
+  assert.equal(x.turnoActual, 1);
+  assert.equal(x.rol.lista[1].real, h(16, 35));
+  T.cambiarTurno({ id: t.id, delta: 1, usuario: CAJA, ahora: sab(16, 37) });
+});
+
+test('se descompone la cancha 3: rehacer lo que falta con dos canchas', () => {
+  const antes = T.buscarTorneo(t.id);
+  const x = T.rehacerRol({ id: t.id, canchas: [1, 2], usuario: CAJA });
+  const futuros = x.rol.partidos.filter((p) => p.turno > 2);
+  assert.ok(futuros.every((p) => [1, 2].includes(p.cancha)));
+  assert.equal(x.rol.partidos.length, 40);
+  // Lo de los turnos 1 y 2 no se tocó.
+  for (const p of antes.rol.partidos.filter((z) => z.turno <= 2)) {
+    const ahora = x.rol.partidos.find((z) => z.id === p.id);
+    assert.deepEqual([ahora.turno, ahora.cancha], [p.turno, p.cancha]);
+  }
+  assert.ok(x.rol.turnos > 14);                             // con dos canchas tarda más
+  assert.deepEqual(x.canchas, [1, 2]);
+});
+
+test('desempate a mano', () => {
+  const g = T.buscarTorneo(t.id).grupos[0].parejas.map((p) => p.id);
+  const x = T.desempatar({ id: t.id, orden: g.slice().reverse(), usuario: CAJA });
+  assert.equal(x.parejas.find((p) => p.id === g[g.length - 1]).desempate, 1);
 });
