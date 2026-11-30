@@ -14,7 +14,7 @@
 
 import { base, enTransaccion } from '../conexion.js';
 import { revisarCobro, calcularCambio, totalDeSeleccion } from '../../nucleo/cuenta.js';
-import { MAXIMO_CENTAVOS } from '../../nucleo/dinero.js';
+import { MAXIMO_CENTAVOS, formatear } from '../../nucleo/dinero.js';
 import { buscarCuenta, exigirAbierta, tocar } from './cuentas.js';
 import { anotarEvento } from './eventos.js';
 import { leerAjuste, escribirAjuste } from './ajustes.js';
@@ -93,10 +93,13 @@ export function registrarCobro({
     }
 
     // ── Se guarda ────────────────────────────────────────────────────
+    // Con el turno en que ENTRÓ el dinero: es el cajón donde está. Una cuenta
+    // que se aparta con abonos y se termina de pagar otro día deja cada peso
+    // en el corte del turno en que se recibió (ver migración 027).
     base().prepare(`
       INSERT INTO pagos (cuenta_id, metodo, monto, recibido, cambio, referencia,
-                         lineas, cobrado_por, cobrado_nom)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         lineas, cobrado_por, cobrado_nom, turno_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT id FROM turnos WHERE cerrado IS NULL))
     `).run(
       cuentaId, metodo, aCobrar,
       metodo === 'efectivo' ? (recibido === null ? null : Math.trunc(recibido)) : null,
@@ -296,10 +299,13 @@ export function buscarTicket(folio) {
       descuento: t.descuento, subtotal: t.subtotal, propina: t.propina,
       total: t.total, articulos: t.articulos,
     },
+    // `id` y `turno_id`: el corte los usa para saber qué parte de esta cuenta
+    // entró en otro turno (los abonos de antes de apartarla).
     pagos: base().prepare(`
-      SELECT metodo, monto, recibido, cambio, referencia, cobrado_nom, momento
+      SELECT id, metodo, monto, recibido, cambio, referencia, cobrado_nom, momento, turno_id
         FROM pagos WHERE cuenta_id = ? ORDER BY id
     `).all(t.cuenta_id),
+    turnoId: t.turno_id,
   };
 }
 
@@ -345,19 +351,38 @@ export function resumenDelDia(fecha) {
   }), { bruto: 0, cortesias: 0, consumo: 0, descuento: 0,
         subtotal: 0, propina: 0, total: 0, articulos: 0 });
 
-  // Cómo pagaron, sumado por método.
+  // Cómo pagaron, sumado por método. Son las VENTAS del día (los tickets) y
+  // cómo se pagaron, no el dinero que entró ese día: eso lo dice el corte de
+  // cada turno. Se queda así a propósito: así se comprueba la migración de la
+  // v1 contra el corte que imprimió la v1, y un día ya revisado no cambia.
   const porMetodo = {};
+  // Lo que de estas ventas ya se había pagado en OTRO turno: los abonos de
+  // una cuenta que se apartó y se terminó de cobrar hoy. Ese dinero está en
+  // el cajón de aquel turno; aquí se dice para que nadie lo busque en el de hoy.
+  let cobradoAntes = 0;
   for (const t of tickets) {
     for (const p of t.pagos) {
       porMetodo[p.metodo] = (porMetodo[p.metodo] ?? 0) + p.monto;
+      if (p.turno_id != null && t.turnoId != null && p.turno_id !== t.turnoId) cobradoAntes += p.monto;
     }
   }
+
+  // Las cuentas de ese día que siguen apartadas: se consumió, pero todavía no
+  // se vende. Sin este renglón el día se veía completo con una deuda afuera.
+  const apartadas = base().prepare(`
+    SELECT id FROM cuentas WHERE fecha = ? AND estado = 'abierta' AND apartada IS NOT NULL
+  `).all(fecha).map((c) => buscarCuenta(c.id));
 
   return {
     fecha,
     ventas: tickets.length,
     totales,
     porMetodo,
+    cobradoAntes,
+    porCobrar: {
+      cuantas: apartadas.length,
+      debe: apartadas.reduce((s, c) => s + Math.max(0, c.totales.restante), 0),
+    },
     tickets: tickets.map((t) => ({
       folio: t.folio,
       nombre: t.nombre,
@@ -389,6 +414,9 @@ export function anularUltimoPago({ cuentaId, motivo, usuario }) {
     const fila = base().prepare('SELECT * FROM cuentas WHERE id = ?').get(cuentaId);
     if (!fila) throw new Error('Esa cuenta no existe.');
     if (fila.estado === 'cancelada') throw new Error('Esa cuenta está cancelada.');
+    if (fila.estado === 'abierta' && fila.apartada) {
+      throw new Error(`«${fila.nombre}» está apartada en 📌 Por cobrar: revívela primero.`);
+    }
 
     if (!motivo?.trim()) throw new Error('Escribe por qué se anula el pago.');
 
@@ -396,6 +424,23 @@ export function anularUltimoPago({ cuentaId, motivo, usuario }) {
       .prepare('SELECT * FROM pagos WHERE cuenta_id = ? ORDER BY id DESC LIMIT 1')
       .get(cuentaId);
     if (!ultimo) throw new Error('Esta cuenta no tiene ningún pago registrado.');
+
+    // Un abono que entró en un turno que ya se contó y se cerró tampoco se
+    // deshace: su dinero está en el corte firmado de esa noche. Pasa con las
+    // cuentas por cobrar: tres amigos abonaron el sábado, la cuenta se apartó
+    // y hoy se revivió. Si se pudiera quitar ese abono, el corte del sábado
+    // pediría de menos (saldría «sobran») y la cuenta volvería a deber lo que
+    // ya se pagó.
+    if (ultimo.turno_id) {
+      const suTurno = base().prepare('SELECT id, cerrado FROM turnos WHERE id = ?').get(ultimo.turno_id);
+      if (suTurno?.cerrado) {
+        throw new Error(
+          `Ese pago (${ultimo.metodo}, ${formatear(ultimo.monto)}) entró en el corte del ` +
+          `turno #${suTurno.id}, que ya se cerró. No se puede deshacer: si hay que devolver ` +
+          'dinero, hazlo en caja y anótalo.'
+        );
+      }
+    }
 
     base().prepare('DELETE FROM pagos WHERE id = ?').run(ultimo.id);
 

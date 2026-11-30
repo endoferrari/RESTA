@@ -518,6 +518,23 @@ export function arqueoInicial({ conteos, usuario }) {
 export function descontarVenta({ cuenta, folio, usuario }) {
   const movidos = [];
 
+  // Una incobrable que se revivió y hoy se cobra: el día que se fueron sin
+  // pagar, su mercancía ya salió como MERMA. Si ahora también saliera como
+  // venta, las mismas cervezas se descontarían dos veces. Esa merma se
+  // regresa (con su misma fecha, igual que `devolverVenta`) y abajo sale como
+  // venta: el almacén no cambia, pero ya se sabe que se vendió y no se perdió.
+  const regresar = base().prepare(`
+    INSERT INTO movimientos_stock
+      (producto_id, tipo, cantidad, motivo, referencia, usuario_id, usuario_nom, fecha)
+    VALUES (?, 'merma', ?, ?, ?, ?, ?, ?)
+  `);
+  for (const m of mermaPendiente(cuenta.id)) {
+    regresar.run(
+      m.producto_id, -m.neto, `Se cobró después (ticket ${folio}): ya no es merma`,
+      `cuenta:${cuenta.id}`, usuario?.id ?? null, usuario?.nombre ?? null, m.fecha,
+    );
+  }
+
   for (const linea of cuenta.items) {
     const destino = aQuienDescuenta(linea.productoId);
     if (!destino) continue;
@@ -595,23 +612,51 @@ export function devolverVenta({ folio, motivo = null, usuario }) {
 export function descontarPorCancelacion({ cuenta, motivo, usuario }) {
   const movidos = [];
 
+  // Lo que ESTA cuenta ya tiene descontado como merma y no ha regresado: una
+  // incobrable que se revivió y se volvió a dar por perdida. Esa mercancía
+  // ya salió una vez; no sale otra.
+  const yaSalio = new Map();
+  for (const m of mermaPendiente(cuenta.id)) {
+    yaSalio.set(m.producto_id, (yaSalio.get(m.producto_id) ?? 0) - m.neto);
+  }
+
   for (const linea of cuenta.items) {
     const destino = aQuienDescuenta(linea.productoId);
     if (!destino) continue;
 
+    const descontada = Math.min(Math.trunc(linea.cant), yaSalio.get(destino) ?? 0);
+    yaSalio.set(destino, (yaSalio.get(destino) ?? 0) - descontada);
+    const cant = Math.trunc(linea.cant) - descontada;
+    if (cant <= 0) continue;
+
     anotarMovimiento({
       productoId: destino,
       tipo: 'merma',
-      cantidad: -Math.trunc(linea.cant),
+      cantidad: -cant,
       motivo: `Se consumió sin pagar · ${linea.nombre} · ${motivo}`,
       referencia: `cuenta:${cuenta.id}`,
       usuario,
     });
 
-    movidos.push({ productoId: destino, cant: linea.cant });
+    movidos.push({ productoId: destino, cant });
   }
 
   return movidos;
+}
+
+/**
+ * Lo que una cuenta tiene descontado como merma «se consumió sin pagar» y
+ * todavía no ha regresado, por producto y por día. Sólo existe en las
+ * cuentas que se cancelaron como incobrables.
+ */
+function mermaPendiente(cuentaId) {
+  return base().prepare(`
+    SELECT producto_id, fecha, sum(cantidad) AS neto
+      FROM movimientos_stock
+     WHERE referencia = ? AND tipo = 'merma'
+     GROUP BY producto_id, fecha
+    HAVING neto < 0
+  `).all(`cuenta:${cuentaId}`);
 }
 
 /* ── Historia ──────────────────────────────────────────────────────────── */

@@ -243,6 +243,16 @@ function totales(t) {
  * Por eso la diferencia va en letras grandes al final, y si falta dinero lo
  * dice con todas sus letras en vez de con un número negativo.
  */
+/** En qué quedó la cuenta de un abono, en pocas letras (el rollo cuesta). */
+function estadoDeAbono(cuenta) {
+  if (!cuenta) return 'sigue abierta';
+  if (cuenta.estado === 'apartada') return 'apartada, por cobrar';
+  if (cuenta.estado === 'cobrada') {
+    return `se cobró después${cuenta.folio ? ` (ticket ${cuenta.folio})` : ''}`;
+  }
+  return 'sigue abierta';
+}
+
 export function corte({ negocio, corte: c, logoRaster = null }) {
   const t = c.turno;
   const doc = [...encabezado(negocio, 'CORTE DE CAJA', logoRaster)];
@@ -279,6 +289,25 @@ export function corte({ negocio, corte: c, logoRaster = null }) {
   // que gasta papel todos los días.
   if ((c.porMetodo.transferencia ?? 0) > 0) {
     doc.push(dosColumnas('Transferencia', formatear(c.porMetodo.transferencia)));
+  }
+
+  // Con cuentas por cobrar, «Total vendido» y lo que entró ya no son lo
+  // mismo. El papel dice de dónde sale la diferencia, renglón por renglón,
+  // para que quien cuadra a mano no crea que falta o sobra dinero.
+  const abonos = c.abonos?.monto ?? 0;
+  const antes = c.cobradoAntes?.monto ?? 0;
+  if (abonos || antes) {
+    doc.push(salto());
+    doc.push(dosColumnas('Total vendido', formatear(c.total)));
+    for (const x of c.cobradoAntes?.lista ?? []) {
+      doc.push(dosColumnas(`- Ya pagado otro turno`, `-${formatear(x.monto)}`));
+      doc.push(texto(`${soloImprimible(x.nombre)} · ticket ${x.folio}`, { sangria: 3 }));
+    }
+    for (const x of c.abonos?.lista ?? []) {
+      doc.push(dosColumnas('+ Abono, cuenta sin cerrar', formatear(x.monto)));
+      doc.push(texto(`${soloImprimible(x.nombre)} · ${estadoDeAbono(x.cuenta)}`, { sangria: 3 }));
+    }
+    doc.push(dosColumnas('ENTRÓ EN ESTE TURNO', formatear(c.entro), { negrita: true }));
   }
 
   doc.push(separador());
@@ -318,6 +347,14 @@ export function corte({ negocio, corte: c, logoRaster = null }) {
   if (c.anulados) {
     doc.push(separador());
     doc.push(texto(`${c.anulados} ticket(s) anulado(s) en este turno.`));
+  }
+
+  // Las apartadas no detienen el cierre, pero el papel las recuerda: es
+  // dinero que el bar espera cobrar otro día.
+  if (c.porCobrar?.cuantas && !t.cerrado) {
+    doc.push(separador());
+    doc.push(dosColumnas(`POR COBRAR (${c.porCobrar.cuantas})`, formatear(c.porCobrar.debe), { negrita: true }));
+    doc.push(texto('Cuentas apartadas: se cobran el día que regresen.', { sangria: 3 }));
   }
 
   if (c.masVendido?.length) {

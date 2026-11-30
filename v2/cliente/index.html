@@ -176,6 +176,11 @@
 
     <div id="aviso-caja" class="caja-aviso" hidden></div>
     <div id="lista-mesas" class="rejilla-mesas"></div>
+
+    <!-- 📌 Por cobrar: las que quedaron a deber y las incobrables. Sólo la ve
+         la caja. Va abajo de las mesas: lo de esta noche primero, lo que se
+         debe después. -->
+    <div id="por-cobrar" class="por-cobrar tarjeta" hidden></div>
   </section>
 
 
@@ -377,6 +382,7 @@
           <button class="btn btn-ambar ancho" id="boton-comandar">🔔 Mandar a barra</button>
           <button class="btn btn-verde ancho" id="boton-ir-cobrar" hidden>💵 Cobrar</button>
           <button class="btn ancho" id="boton-pedir-cuenta" hidden>🧾 Pidió la cuenta</button>
+          <button class="btn ancho" id="boton-apartar-cuenta" hidden>📌 Apartar (quedó a deber)</button>
           <button class="btn btn-rojo ancho" id="boton-cancelar-cuenta" hidden>Cancelar cuenta</button>
         </div>
       </div>
@@ -447,6 +453,7 @@
           <div class="titulo-bloque">Ya se pagó</div>
           <div id="lista-pagos"></div>
           <button class="btn btn-chico" id="boton-anular-pago">Deshacer el último pago</button>
+          <button class="btn btn-chico" id="boton-apartar-cobro" hidden>📌 Apartar lo que falta</button>
         </div>
       </div>
 

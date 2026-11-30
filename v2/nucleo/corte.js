@@ -11,12 +11,13 @@
  *    + todo lo que entró en efectivo
  *    = lo que debe haber
  *
- * Si lo que hay es menos, falta dinero. Y como cada peso viene de un ticket
- * con folio, y cada cortesía y cada cancelación quedaron registradas con
- * nombre y motivo, siempre hay a dónde ir a ver.
+ * Si lo que hay es menos, falta dinero. Y como cada peso viene de un pago
+ * registrado en una cuenta, y cada cortesía y cada cancelación quedaron
+ * registradas con nombre y motivo, siempre hay a dónde ir a ver.
  *
  * Este archivo NO sabe de base de datos ni de impresora. Recibe la lista de
- * tickets y devuelve números. Por eso se puede probar entero sin vender nada.
+ * tickets y de pagos y devuelve números. Por eso se puede probar entero sin
+ * vender nada.
  */
 
 import { sumar } from './dinero.js';
@@ -26,13 +27,32 @@ export const METODOS = ['efectivo', 'tarjeta', 'transferencia'];
 /**
  * EL CORTE.
  *
+ * Dos preguntas distintas, que antes salían de lo mismo:
+ *
+ *   · ¿Cuánto se VENDIÓ? → los tickets: una cuenta se vende cuando se
+ *     liquida. Consumo, descuentos, propinas, lo más vendido.
+ *   · ¿Cuánto ENTRÓ al cajón? → los pagos que de verdad se recibieron en el
+ *     turno, se haya liquidado su cuenta o no.
+ *
+ * Mientras toda cuenta se cobraba entera en la misma noche las dos daban
+ * igual. Con las cuentas por cobrar ya no: tres amigos pagan su parte el
+ * sábado y el cuarto se va debiendo. El efectivo de los tres está en el cajón
+ * del sábado, pero la cuenta no se vende sino hasta el miércoles, cuando
+ * regresa el cuarto. Si el cajón se calculara con los tickets, el sábado
+ * saldría «sobran» y el miércoles «faltan».
+ *
  * @param tickets       los tickets del periodo (los anulados NO se pasan)
+ * @param pagos         los pagos que ENTRARON en el periodo:
+ *                      [{ id, cuentaId, nombre, metodo, monto, cambio, cuenta }].
+ *                      Si no se pasan (null), son los de los tickets, como
+ *                      antes: así se sigue pudiendo pedir el corte de una
+ *                      lista de tickets sueltos.
  * @param cancelados    [{ nombre, motivo, total, usuario }] cuentas canceladas
  * @param fondo         con cuánto se abrió la caja, en centavos
  * @param efectivoContado lo que se contó al cerrar (null si aún no se cierra)
  */
 export function calcularCorte({
-  tickets = [], cancelados = [], fondo = 0, efectivoContado = null,
+  tickets = [], pagos = null, cancelados = [], fondo = 0, efectivoContado = null,
 } = {}) {
   const buenos = tickets.filter((t) => !t.anulado);
 
@@ -44,16 +64,53 @@ export function calcularCorte({
   const total     = sumar(buenos.map((t) => t.totales.total));
   const articulos = sumar(buenos.map((t) => t.totales.articulos));
 
-  /* ── Cómo pagó la gente ──────────────────────────────────────────── */
+  /* ── Lo que entró, y cómo pagó la gente ──────────────────────────── */
+  const conPagos = Array.isArray(pagos);
+  const entraron = conPagos
+    ? pagos
+    : buenos.flatMap((t) => (t.pagos ?? []).map((p) => ({ ...p, cuentaId: t.cuentaId, nombre: t.nombre })));
+
   const porMetodo = Object.fromEntries(METODOS.map((m) => [m, 0]));
   let cambioEntregado = 0;
 
-  for (const t of buenos) {
-    for (const p of (t.pagos ?? [])) {
-      if (porMetodo[p.metodo] === undefined) porMetodo[p.metodo] = 0;
-      porMetodo[p.metodo] += Math.trunc(p.monto);
-      cambioEntregado += Math.trunc(p.cambio ?? 0);
+  for (const p of entraron) {
+    if (porMetodo[p.metodo] === undefined) porMetodo[p.metodo] = 0;
+    porMetodo[p.metodo] += Math.trunc(p.monto);
+    cambioEntregado += Math.trunc(p.cambio ?? 0);
+  }
+  const entro = sumar(entraron.map((p) => Math.trunc(p.monto)));
+
+  /* ── Del vendido a lo que entró ──────────────────────────────────── */
+  // Las dos diferencias posibles, cada una con nombre para que nadie se
+  // confunda al ver que «Total vendido» y «Cómo pagaron» no dan lo mismo:
+  //
+  //   · abonos: entraron aquí, pero su cuenta no se liquidó en este turno
+  //     (sigue abierta, se apartó, o se terminó de cobrar en otro turno).
+  //   · cobrado antes: la cuenta se liquidó aquí, pero una parte ya se había
+  //     pagado en otro turno (y está en el cajón de ese turno).
+  //
+  //   total vendido − cobrado antes + abonos = lo que entró
+  const abonos = { monto: 0, lista: [] };
+  const cobradoAntes = { monto: 0, lista: [] };
+
+  if (conPagos) {
+    const conTicket = new Set(buenos.map((t) => t.cuentaId));
+    const porCuenta = new Map();
+    for (const p of entraron) {
+      if (conTicket.has(p.cuentaId)) continue;
+      const x = porCuenta.get(p.cuentaId) ?? { cuentaId: p.cuentaId, nombre: p.nombre, monto: 0, cuenta: p.cuenta ?? null };
+      x.monto += Math.trunc(p.monto);
+      porCuenta.set(p.cuentaId, x);
     }
+    abonos.lista = [...porCuenta.values()];
+    abonos.monto = sumar(abonos.lista.map((x) => x.monto));
+
+    const aqui = new Set(entraron.map((p) => p.id));
+    for (const t of buenos) {
+      const antes = sumar((t.pagos ?? []).filter((p) => !aqui.has(p.id)).map((p) => Math.trunc(p.monto)));
+      if (antes) cobradoAntes.lista.push({ folio: t.folio, nombre: t.nombre, monto: antes });
+    }
+    cobradoAntes.monto = sumar(cobradoAntes.lista.map((x) => x.monto));
   }
 
   /* ── El cajón ────────────────────────────────────────────────────── */
@@ -85,6 +142,9 @@ export function calcularCorte({
 
     porMetodo,
     cambioEntregado,
+    entro,
+    abonos,
+    cobradoAntes,
 
     fondo: Math.trunc(fondo),
     efectivoEsperado,
@@ -235,6 +295,12 @@ export function resumirCorte(corte) {
 
   if (corte.cortesias) lineas.push(`Se regalaron ${(corte.cortesias / 100).toFixed(2)} en cortesías`);
   if (corte.descuento) lineas.push(`Se descontaron ${(corte.descuento / 100).toFixed(2)}`);
+  if (corte.abonos?.monto) {
+    lineas.push(`Abonos de cuentas que no se cerraron en este turno: ${(corte.abonos.monto / 100).toFixed(2)}`);
+  }
+  if (corte.cobradoAntes?.monto) {
+    lineas.push(`De las cuentas cobradas, ${(corte.cobradoAntes.monto / 100).toFixed(2)} ya se habían pagado en otro turno`);
+  }
   if (corte.canceladas.cuantas) {
     lineas.push(`${corte.canceladas.cuantas} cuenta(s) cancelada(s) por ${(corte.canceladas.monto / 100).toFixed(2)}`);
   }

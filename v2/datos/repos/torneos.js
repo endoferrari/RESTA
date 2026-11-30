@@ -743,7 +743,7 @@ export function guardarTorneo({ id, usuario, ...c }) {
         SELECT p.cuenta_id, p.linea_id FROM torneos_parejas p
           JOIN lineas l ON l.id = p.linea_id
           JOIN cuentas c ON c.id = p.cuenta_id
-         WHERE p.torneo_id = ? AND l.pagado = 0 AND c.estado = 'abierta'
+         WHERE p.torneo_id = ? AND l.pagado = 0 AND c.estado = 'abierta' AND c.apartada IS NULL
            AND NOT EXISTS (SELECT 1 FROM pagos g WHERE g.cuenta_id = p.cuenta_id)
       `).all(id);
       // Una cuenta que ya tiene dinero abonado conserva su precio: cambiarlo

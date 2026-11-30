@@ -90,7 +90,8 @@ function jugadoresDe(id) {
   return base().prepare(`
     SELECT j.*, l.precio AS linea_precio, l.pagado AS linea_pagada, l.cortesia AS linea_cortesia, l.cant AS linea_cant,
            (SELECT COUNT(*) FROM pagos p WHERE p.cuenta_id = j.cuenta_id) AS abonos,
-           c.estado AS cuenta_estado, c.nombre AS cuenta_nombre, c.descuento_tipo AS desc_tipo, c.descuento_valor AS desc_valor,
+           c.estado AS cuenta_estado, c.apartada AS cuenta_apartada, c.nombre AS cuenta_nombre,
+           c.descuento_tipo AS desc_tipo, c.descuento_valor AS desc_valor,
            (SELECT t.subtotal FROM tickets t WHERE t.cuenta_id = j.cuenta_id AND t.anulado = 0 ORDER BY t.id DESC LIMIT 1) AS t_subtotal,
            (SELECT t.consumo FROM tickets t WHERE t.cuenta_id = j.cuenta_id AND t.anulado = 0 ORDER BY t.id DESC LIMIT 1) AS t_consumo,
            (SELECT COALESCE(SUM(x.precio * x.cant), 0) FROM lineas x WHERE x.cuenta_id = j.cuenta_id AND x.cortesia = 0) AS c_consumo
@@ -119,7 +120,10 @@ function jugadoresDe(id) {
     // cuenta y su pago siguen como estaban.
     seFue: j.se_fue === 1,
     cant: j.linea_cant ?? null,
-    fijo: j.linea_pagada === 1 || (j.cuenta_estado != null && j.cuenta_estado !== 'abierta') || j.abonos > 0,
+    // Apartada («📌 Por cobrar»): su reta quedó con lo que debía ese día; si
+    // llega alguien más, la deuda del que se fue no se vuelve a repartir.
+    fijo: j.linea_pagada === 1 || (j.cuenta_estado != null && j.cuenta_estado !== 'abierta') || j.abonos > 0
+      || j.cuenta_apartada != null,
     aMano: j.a_mano === 1,
   }));
 }
@@ -756,7 +760,7 @@ export function cancelarReta({ id, motivo = '', usuario, ahora = Date.now() }) {
     const conReta = base().prepare(`
       SELECT j.id, j.cuenta_id, j.linea_id FROM retas_jugadores j
         JOIN lineas l ON l.id = j.linea_id JOIN cuentas c ON c.id = j.cuenta_id
-       WHERE j.reta_id = ? AND l.pagado = 0 AND c.estado = 'abierta'`).all(id);
+       WHERE j.reta_id = ? AND l.pagado = 0 AND c.estado = 'abierta' AND c.apartada IS NULL`).all(id);
     for (const x of conReta) {
       base().prepare('UPDATE retas_jugadores SET linea_id = NULL WHERE id = ?').run(x.id);
       quitarLinea({ cuentaId: x.cuenta_id, lineaId: x.linea_id, motivo: `Se canceló la reta: ${m}`, usuario, desdeCanchas: true });

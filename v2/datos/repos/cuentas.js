@@ -24,6 +24,7 @@ import { MAXIMO_CENTAVOS, esValido, formatear } from '../../nucleo/dinero.js';
 import { anotarEvento } from './eventos.js';
 import { descontarPorCancelacion } from './almacen.js';
 import { leerAjuste } from './ajustes.js';
+import { normalizarTelefono, nombreCompleto, telefonoBonito } from '../../nucleo/clientes.js';
 
 /** Quita acentos y mayúsculas, para que «Mesa 4» y «mesa 4» sean la misma.
  *  Se exporta porque el importador de la v1 tiene que calcular la misma clave:
@@ -108,6 +109,16 @@ function armar(fila) {
     cerrada: fila.cerrada,
     motivo: fila.motivo,
     cuentaImpresa: fila.cuenta_impresa,
+    // Apartada en «📌 Por cobrar»: sigue abierta, pero fuera de Mesas. El
+    // teléfono de quien debe NO va aquí: esta cuenta la puede pedir un mesero,
+    // y el teléfono completo sólo lo ve la caja (en la lista de por cobrar).
+    apartada: fila.apartada ? {
+      desde: fila.apartada,
+      motivo: fila.apartada_motivo,
+      por: fila.apartada_nom,
+      quien: fila.debe_nombre,
+    } : null,
+    incobrable: fila.incobrable === 1,
     items,
     pagos: pagosDe(fila.id),
     descuento: fila.descuento_tipo
@@ -125,10 +136,14 @@ export function buscarCuenta(id) {
   return armar(base().prepare('SELECT * FROM cuentas WHERE id = ?').get(id));
 }
 
-/** Las mesas que están abiertas ahora mismo, como las pinta la pantalla. */
+/**
+ * Las mesas que están abiertas ahora mismo, como las pinta la pantalla.
+ * Las apartadas («📌 Por cobrar») no: el que se fue debiendo el sábado no
+ * tiene por qué ocupar un lugar en el tablero de toda la semana.
+ */
 export function cuentasAbiertas() {
   return base()
-    .prepare(`SELECT * FROM cuentas WHERE estado = 'abierta' ORDER BY id`)
+    .prepare(`SELECT * FROM cuentas WHERE estado = 'abierta' AND apartada IS NULL ORDER BY id`)
     .all()
     .map(armar);
 }
@@ -147,8 +162,10 @@ export function abrirCuenta({ nombre, usuario }) {
   const clave = claveDeCuenta(limpio);
 
   return enTransaccion(() => {
+    // Una apartada con el mismo nombre NO es «la que ya estaba»: la Mesa 4
+    // que quedó a deber el sábado no es la gente que hoy se sienta en la 4.
     const yaAbierta = base()
-      .prepare(`SELECT * FROM cuentas WHERE nombre_clave = ? AND estado = 'abierta'`)
+      .prepare(`SELECT * FROM cuentas WHERE nombre_clave = ? AND estado = 'abierta' AND apartada IS NULL`)
       .get(clave);
 
     if (yaAbierta) return { cuenta: armar(yaAbierta), yaEstaba: true };
@@ -172,7 +189,16 @@ export function tocar(cuentaId) {
   base().prepare(`UPDATE cuentas SET version = version + 1 WHERE id = ?`).run(cuentaId);
 }
 
-export function exigirAbierta(cuentaId) {
+/**
+ * La cuenta tiene que estar abierta para tocarla.
+ *
+ * Una apartada tampoco se toca: está «congelada» con lo que debía el día que
+ * se fue. Si se le pudiera anotar o cobrar desde una tablet que todavía la
+ * tenía en pantalla, la deuda cambiaría sin que nadie la reviviera, y el
+ * cobro no saldría en ningún turno con su nombre. `apartadaTambien` lo usa
+ * sólo cancelar: una apartada sin abonos se puede dar por incobrable.
+ */
+export function exigirAbierta(cuentaId, { apartadaTambien = false } = {}) {
   const fila = base().prepare('SELECT * FROM cuentas WHERE id = ?').get(cuentaId);
   if (!fila) throw new Error('Esa cuenta no existe.');
   if (fila.estado !== 'abierta') {
@@ -180,6 +206,12 @@ export function exigirAbierta(cuentaId) {
       fila.estado === 'cobrada'
         ? 'Esa cuenta ya se cobró.'
         : 'Esa cuenta está cancelada.'
+    );
+  }
+  if (fila.apartada && !apartadaTambien) {
+    throw new Error(
+      `«${fila.nombre}» está apartada en 📌 Por cobrar. Para anotarle o cobrarla, ` +
+      'primero revívela (Mesas → 📌 Por cobrar → ↩ Revivir).'
     );
   }
   return fila;
@@ -398,7 +430,8 @@ export function marcarComandado({ cuentaId, usuario }) {
  */
 export function cancelarCuenta({ cuentaId, motivo, seConsumio = false, usuario }) {
   return enTransaccion(() => {
-    const fila = exigirAbierta(cuentaId);
+    // Una apartada también: «ya no va a volver» la vuelve incobrable.
+    const fila = exigirAbierta(cuentaId, { apartadaTambien: true });
 
     if (!motivo?.trim()) throw new Error('Escribe por qué se cancela la cuenta.');
 
@@ -432,14 +465,20 @@ export function cancelarCuenta({ cuentaId, motivo, seConsumio = false, usuario }
       descontarPorCancelacion({ cuenta, motivo: motivo.trim(), usuario });
     }
 
+    // Incobrable = se lo tomaron, debían algo y no pagaron. Va a la lista de
+    // «📌 Por cobrar» por si algún día regresan. Una cuenta en $0 (sólo la
+    // bebida de cortesía de una reta cancelada) no le debe nada a nadie.
+    const incobrable = seConsumio && cuenta.totales.total > 0;
+
     base().prepare(`
       UPDATE cuentas
          SET estado = 'cancelada',
              motivo = ?,
+             incobrable = ?,
              cerrada = datetime('now','localtime'),
              version = version + 1
        WHERE id = ?
-    `).run(motivo.trim(), cuentaId);
+    `).run(motivo.trim(), incobrable ? 1 : 0, cuentaId);
 
     anotarEvento({
       tipo: 'cuenta.cancelar', referencia: cuentaId, usuario,
@@ -449,11 +488,237 @@ export function cancelarCuenta({ cuentaId, motivo, seConsumio = false, usuario }
         seIba: cuenta.totales.total,          // cuánto se dejó de cobrar
         articulos: cuenta.totales.articulos,
         seConsumio,                           // si además se perdió mercancía
+        incobrable,
+        estabaApartada: Boolean(fila.apartada),
       },
     });
 
     return buscarCuenta(cuentaId);
   });
+}
+
+/* ── Cuentas por cobrar ────────────────────────────────────────────────── */
+
+/**
+ * APARTAR: quedó a deber.
+ *
+ * Rosendo, 30-nov-2026: la cuenta se guarda «hasta que regresa el cliente o
+ * hasta finalizar la cuenta, ya sea por el cobro o incobrable».
+ *
+ * La cuenta NO se cancela ni se cobra: sigue abierta con todo lo que tenía
+ * —renglones, descuento, propina y los abonos de los que sí pagaron—, pero
+ * sale del tablero de Mesas y ya no estorba para cerrar la caja. Lo que ya
+ * abonaron se queda en el corte del turno en que entró; lo que falta se
+ * cobrará el día que regrese.
+ *
+ * El almacén no se toca: la mercancía sale del almacén al cobrar (o, si se
+ * da por incobrable, como merma). Apartar no es ninguna de las dos.
+ *
+ * Quien llama ya revisó que no sea una cancha en juego (`antesDeCobrar`).
+ */
+export function apartarCuenta({ cuentaId, motivo, quien = null, telefono = null, usuario }) {
+  return enTransaccion(() => {
+    const fila = exigirAbierta(cuentaId);
+
+    const porque = String(motivo ?? '').trim().slice(0, 200);
+    if (!porque) throw new Error('Escribe por qué se aparta (por ejemplo: «quedó a deber»).');
+
+    const cuenta = armar(fila);
+    if (cuenta.items.length === 0) {
+      throw new Error('Esta cuenta no tiene nada anotado: no hay nada que apartar.');
+    }
+    if (cuenta.totales.restante <= 0) {
+      throw new Error('Esta cuenta ya no debe nada: no hay nada que apartar.');
+    }
+
+    const nombreQuien = String(quien ?? '').trim().replace(/\s+/g, ' ').slice(0, 60) || null;
+    let tel = null;
+    if (String(telefono ?? '').trim()) {
+      tel = normalizarTelefono(telefono);
+      if (!tel) throw new Error('Ese teléfono no se entiende. Escribe los 10 dígitos, o déjalo vacío.');
+    }
+
+    base().prepare(`
+      UPDATE cuentas
+         SET apartada = datetime('now','localtime'),
+             apartada_motivo = ?, apartada_por = ?, apartada_nom = ?,
+             debe_nombre = ?, debe_telefono = ?,
+             version = version + 1
+       WHERE id = ?
+    `).run(porque, usuario?.id ?? null, usuario?.nombre ?? null, nombreQuien, tel, cuentaId);
+
+    anotarEvento({
+      tipo: 'cuenta.apartar', referencia: cuentaId, usuario,
+      detalle: {
+        nombre: cuenta.nombre, motivo: porque, quien: nombreQuien, telefono: tel,
+        debe: cuenta.totales.restante, total: cuenta.totales.total, abonado: cuenta.totales.pagado,
+      },
+    });
+
+    return buscarCuenta(cuentaId);
+  });
+}
+
+/** «30/11» de un «2026-11-30 22:15:00». */
+const diaMes = (momento) => `${String(momento).slice(8, 10)}/${String(momento).slice(5, 7)}`;
+
+/** ¿Hay otra cuenta en Mesas (abierta y no apartada) con este nombre? */
+function nombreOcupado(nombre, salvoId) {
+  return Boolean(base().prepare(`
+    SELECT 1 FROM cuentas
+     WHERE nombre_clave = ? AND estado = 'abierta' AND apartada IS NULL AND id <> ?
+  `).get(claveDeCuenta(nombre), salvoId));
+}
+
+/**
+ * El nombre con el que la cuenta vuelve a Mesas.
+ *
+ * Si se revive OTRO día, lleva «(debía del 30/11)»: una «Mesa 4» de la semana
+ * pasada que regresara a Mesas como «Mesa 4» se llevaría la comanda de la
+ * gente que hoy está sentada en la 4 (el mesero teclea «4» y cae en la vieja).
+ * Además, no puede chocar con una cuenta abierta del mismo nombre: el candado
+ * de la base no lo permite y la caja no sabría cuál es cuál.
+ *
+ * La fecha es la de cuando se abrió (`creada`, que nunca cambia): así una
+ * cuenta revivida, vuelta a apartar y revivida otra vez sigue diciendo de
+ * qué día es la deuda.
+ */
+function nombreAlRevivir(fila) {
+  const limpio = fila.nombre.replace(/\s*\(debía del \d{2}\/\d{2}\)(\s+\d+)?$/, '').trim() || fila.nombre;
+  const abierta = fila.creada ?? fila.fecha;
+  const conDia = `${limpio} (debía del ${diaMes(abierta)})`;
+  let nombre = String(abierta).slice(0, 10) === hoy() ? fila.nombre : conDia;
+  if (nombreOcupado(nombre, fila.id)) nombre = conDia;
+  for (let n = 2; nombreOcupado(nombre, fila.id); n++) nombre = `${conDia} ${n}`;
+  return nombre;
+}
+
+/**
+ * REVIVIR: regresó a pagar.
+ *
+ * La cuenta apartada —o la incobrable, la que se canceló porque se fueron
+ * sin pagar— vuelve a Mesas como una cuenta abierta normal, para cobrarla
+ * como cualquier otra: con descuento, propina, por partes, lo que sea.
+ *
+ * Su `fecha` pasa a ser HOY. Es la que copia el ticket cuando se cobre, y la
+ * que usa «Ventas de un día»: si el ticket se quedara con la fecha vieja, las
+ * ventas del 30/11 cambiarían el día que alguien paga lo que debía, y la caja
+ * no encontraría el ticket en «Últimos tickets» de hoy para darle su
+ * comprobante. La fecha original no se pierde: está en `creada`, en el nombre
+ * («debía del 30/11») y en el evento.
+ *
+ * El almacén no se toca aquí. Si al cancelarla se descontó como merma («se
+ * lo tomaron»), al cobrarla esa merma se vuelve venta (`descontarVenta`),
+ * sin descontar dos veces.
+ */
+export function revivirCuenta({ cuentaId, usuario }) {
+  return enTransaccion(() => {
+    const fila = base().prepare('SELECT * FROM cuentas WHERE id = ?').get(cuentaId);
+    if (!fila) throw new Error('Esa cuenta no existe.');
+
+    const eraApartada = fila.estado === 'abierta' && Boolean(fila.apartada);
+    const eraIncobrable = fila.estado === 'cancelada' && fila.incobrable === 1;
+    if (!eraApartada && !eraIncobrable) {
+      throw new Error(fila.estado === 'abierta'
+        ? 'Esa cuenta ya está en Mesas.'
+        : fila.estado === 'cobrada'
+          ? 'Esa cuenta ya se cobró.'
+          : 'Esa cuenta se canceló sin que se la tomaran: no hay nada que cobrar.');
+    }
+
+    const antes = armar(fila);
+    const nombre = nombreAlRevivir(fila);
+
+    base().prepare(`
+      UPDATE cuentas
+         SET estado = 'abierta', apartada = NULL, incobrable = 0,
+             cerrada = NULL, motivo = NULL,
+             nombre = ?, nombre_clave = ?, fecha = ?,
+             version = version + 1
+       WHERE id = ?
+    `).run(nombre, claveDeCuenta(nombre), hoy(), cuentaId);
+
+    anotarEvento({
+      tipo: 'cuenta.revivir', referencia: cuentaId, usuario,
+      detalle: {
+        de: eraApartada ? 'apartada' : 'incobrable',
+        nombreAntes: fila.nombre, nombre,
+        fechaAntes: fila.fecha,
+        motivoAntes: eraApartada ? fila.apartada_motivo : fila.motivo,
+        debe: antes.totales.restante,
+        abonado: antes.totales.pagado,
+      },
+    });
+
+    return { cuenta: buscarCuenta(cuentaId), renombrada: nombre !== fila.nombre };
+  });
+}
+
+/**
+ * LA LISTA «📌 POR COBRAR»: las apartadas y las incobrables.
+ *
+ * Sólo la ve la caja (lleva el teléfono completo de quien debe). Va de la
+ * más reciente a la más vieja. «Debe» es lo que FALTA: si tres de cuatro ya
+ * pagaron su parte, la deuda es la del cuarto, no la cuenta entera.
+ */
+export function cuentasPorCobrar() {
+  const filas = base().prepare(`
+    SELECT * FROM cuentas
+     WHERE (estado = 'abierta' AND apartada IS NOT NULL)
+        OR (estado = 'cancelada' AND incobrable = 1)
+     -- Primero las apartadas (las que esperan que regresen), luego las que se
+     -- dieron por perdidas; dentro de cada una, la más reciente arriba.
+     ORDER BY CASE estado WHEN 'abierta' THEN 0 ELSE 1 END,
+              CASE estado WHEN 'abierta' THEN apartada ELSE cerrada END DESC, id DESC
+  `).all();
+
+  const clientesDe = base().prepare(`
+    SELECT c.nombre, c.distintivo, c.telefono FROM clientes_cuentas cc
+      JOIN clientes c ON c.id = cc.cliente_id
+     WHERE cc.cuenta_id = ?
+     ORDER BY c.id
+  `);
+  const cancelacion = base().prepare(`
+    SELECT usuario_nom FROM eventos
+     WHERE referencia = ? AND tipo = 'cuenta.cancelar'
+     ORDER BY id DESC LIMIT 1
+  `);
+
+  const cuentas = filas.map((f) => {
+    const c = armar(f);
+    const apartada = f.estado === 'abierta';
+    const fichas = clientesDe.all(f.id);
+    const tel = f.debe_telefono ?? fichas.find((x) => x.telefono)?.telefono ?? null;
+    return {
+      id: c.id,
+      nombre: c.nombre,
+      tipo: apartada ? 'apartada' : 'incobrable',
+      desde: apartada ? f.apartada : f.cerrada,
+      fecha: f.fecha,
+      creada: f.creada,
+      motivo: apartada ? f.apartada_motivo : f.motivo,
+      por: apartada ? f.apartada_nom : (cancelacion.get(String(f.id))?.usuario_nom ?? null),
+      quien: f.debe_nombre ?? (fichas.length ? fichas.map(nombreCompleto).join(' y ') : null),
+      telefono: tel ? telefonoBonito(tel) : null,
+      debe: Math.max(0, c.totales.restante),
+      abonado: c.totales.pagado,
+      total: c.totales.total,
+      articulos: c.totales.articulos,
+      version: c.version,
+    };
+  });
+
+  const apartadas = cuentas.filter((c) => c.tipo === 'apartada');
+  const incobrables = cuentas.filter((c) => c.tipo === 'incobrable');
+  return {
+    cuentas,
+    resumen: {
+      apartadas: apartadas.length,
+      incobrables: incobrables.length,
+      debenApartadas: apartadas.reduce((s, c) => s + c.debe, 0),
+      debenIncobrables: incobrables.reduce((s, c) => s + c.debe, 0),
+    },
+  };
 }
 
 /* ── Cortesías ─────────────────────────────────────────────────────────── */

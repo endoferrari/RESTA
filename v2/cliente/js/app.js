@@ -327,10 +327,12 @@ async function refrescarCuenta() {
 
     // Otra pantalla pudo cobrarla o cancelarla mientras esta la tenía
     // abierta. En ese caso no tiene sentido quedarse ahí.
-    if (cuenta.estado !== 'abierta' && ['cuenta', 'cobro'].includes(estado.vista)) {
-      avisar(cuenta.estado === 'cobrada'
-        ? `${cuenta.nombre} ya se cobró desde otra pantalla.`
-        : `${cuenta.nombre} se canceló desde otra pantalla.`);
+    if ((cuenta.estado !== 'abierta' || cuenta.apartada) && ['cuenta', 'cobro'].includes(estado.vista)) {
+      avisar(cuenta.apartada
+        ? `${cuenta.nombre} está apartada en 📌 Por cobrar (abajo de las mesas).`
+        : cuenta.estado === 'cobrada'
+          ? `${cuenta.nombre} ya se cobró desde otra pantalla.`
+          : `${cuenta.nombre} se canceló desde otra pantalla.`);
       volverDeCuenta();
       return;
     }

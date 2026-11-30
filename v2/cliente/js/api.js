@@ -171,6 +171,13 @@ export const api = {
   cancelarCuenta: (cuentaId, motivo, seConsumio, version) =>
     conFolio('POST', `/api/cuentas/${cuentaId}/cancelar`, { motivo, seConsumio, version }),
 
+  /* ── Cuentas por cobrar (sólo caja) ── */
+  porCobrar: () => pedir('GET', '/api/cuentas/por-cobrar'),
+  apartarCuenta: (cuentaId, { motivo, quien = null, telefono = null, version } = {}) =>
+    conFolio('POST', `/api/cuentas/${cuentaId}/apartar`, { motivo, quien, telefono, version }),
+  revivirCuenta: (cuentaId, version) =>
+    conFolio('POST', `/api/cuentas/${cuentaId}/revivir`, { version }),
+
   /* ── Dinero (sólo caja) ── */
   cortesia: (cuentaId, lineaId, esCortesia, motivo, version) =>
     conFolio('POST', `/api/cuentas/${cuentaId}/cortesia`,

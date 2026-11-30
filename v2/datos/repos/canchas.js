@@ -55,6 +55,16 @@ const hoy = (ms = Date.now()) => {
 const minutoDelDia = (ms) => minutoNatural(ms) + (esMadrugada(ms) ? 24 * 60 : 0);
 const soloDigitos = (t) => String(t ?? '').replace(/\D/g, '');
 
+const APARTADA = 'La cuenta de esta reserva está apartada en 📌 Por cobrar. Para moverle algo, primero revívela (Mesas → 📌 Por cobrar).';
+
+/** ¿La cuenta de esta reserva está apartada («📌 Por cobrar»)? */
+function cuentaApartada(cuentaId) {
+  if (!cuentaId) return false;
+  return Boolean(base().prepare(
+    "SELECT 1 FROM cuentas WHERE id = ? AND estado = 'abierta' AND apartada IS NOT NULL"
+  ).get(cuentaId));
+}
+
 function alto(mensaje) {
   const e = new Error(mensaje);
   e.statusCode = 400;
@@ -415,8 +425,9 @@ function prestarEnFila(f, { palas = 0, rentadas = 0, pelotas = 0 }, cfg, usuario
     // La cuenta tiene que seguir abierta: rentar palas a una reserva cuya
     // cuenta ya se cobró metía $80 en un ticket cerrado, que no caían en
     // ningún corte.
-    const suCuenta = base().prepare('SELECT estado FROM cuentas WHERE id = ?').get(f.cuenta_id);
+    const suCuenta = base().prepare('SELECT estado, apartada FROM cuentas WHERE id = ?').get(f.cuenta_id);
     if (suCuenta?.estado !== 'abierta') throw alto('La cuenta de esta reserva ya se cerró: la renta de palas anótala en una cuenta nueva en Mesas.');
+    if (suCuenta.apartada) throw alto(APARTADA);
     // La renta de palas va en su propio renglón, a precio fijo: no cambia con el reloj.
     const ya = base().prepare(
       'SELECT id FROM lineas WHERE cuenta_id = ? AND familia = ? AND pagado = 0'
@@ -637,6 +648,9 @@ export function reprogramar({ id, fecha, inicio, cancha = null, usuario, ahora =
 export function ponerPromo({ id, nombre = null, pct = null, motivo = '', usuario, ahora = Date.now() }) {
   return enTransaccion(() => {
     const antes = exigirReserva(id, ['reservada', 'jugando', 'terminada']);
+    // La renta de una cuenta apartada es parte de lo que se debe: una promo
+    // ahí cambiaría la deuda sin que nadie la reviviera.
+    if (cuentaApartada(antes.cuenta_id)) throw alto(APARTADA);
     // Si la renta ya se pagó, una cortesía ya no regala nada: el dinero entró.
     // Se aceptaba, y el corte de canchas reportaba un regalo que no existió.
     const pagada = antes.linea_id ? base().prepare('SELECT pagado FROM lineas WHERE id = ?').get(antes.linea_id) : null;
@@ -727,6 +741,10 @@ export function cancelar({ id, motivo = '', serie = false, usuario, ahora = Date
 export function sincronizar(id, ahora = Date.now()) {
   const f = fila(id);
   if (!f || !f.linea_id) return false;
+  // Apartada en «📌 Por cobrar»: la renta se quedó con el precio del día en
+  // que se apartó. Si cambian las tarifas mientras tanto, lo que debe no se
+  // mueve; al revivirla se cobra como cualquier cuenta terminada.
+  if (cuentaApartada(f.cuenta_id)) return false;
   const l = base().prepare('SELECT * FROM lineas WHERE id = ?').get(f.linea_id);
   if (!l || l.pagado) return false;
 

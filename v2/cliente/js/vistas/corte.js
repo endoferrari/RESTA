@@ -175,7 +175,7 @@ export function pintarCorte() {
     <div class="fila-total sutil">
       <span>${nombreMetodo(m)}</span>
       <span class="dinero">${formatear(c.porMetodo[m] ?? 0)}</span>
-    </div>`).join('');
+    </div>`).join('') + delVendidoALoQueEntro(c);
 
   // ── Lo que no se cobró ──
   $('corte-canceladas').hidden = !c.canceladas.cuantas && !c.anulados;
@@ -204,6 +204,58 @@ export function pintarCorte() {
   cerrar.textContent = c.cuentasAbiertas > 0
     ? `Hay ${c.cuentasAbiertas} mesa(s) abierta(s)`
     : contado ? 'Cerrar la caja' : 'Cuenta el efectivo primero';
+
+  // Las apartadas no detienen el cierre, pero se dicen: es dinero que el bar
+  // espera cobrar otro día, y quien cierra debe saber que existe.
+  let nota = $('corte-por-cobrar');
+  if (!nota) {
+    nota = document.createElement('p');
+    nota.id = 'corte-por-cobrar';
+    nota.className = 'sutil';
+    cerrar.after(nota);
+  }
+  nota.hidden = !c.porCobrar?.cuantas;
+  nota.innerHTML = c.porCobrar?.cuantas
+    ? `📌 ${c.porCobrar.cuantas} cuenta(s) apartada(s) por cobrar, deben
+       <b class="dinero">${formatear(c.porCobrar.debe)}</b>. No detienen el cierre: se
+       cobran el día que regresen (Mesas → 📌 Por cobrar).`
+    : '';
+}
+
+/**
+ * Cuando «Total vendido» y lo que entró no dan lo mismo, se dice por qué,
+ * renglón por renglón. Pasa con las cuentas por cobrar: los abonos de una
+ * cuenta que se apartó entraron hoy pero se venderán el día que se termine
+ * de pagar; y al revés, la que se terminó de pagar hoy trae abonos de otro
+ * día que ya están en el cajón de ese día.
+ */
+function delVendidoALoQueEntro(c) {
+  const abonos = c.abonos?.monto ?? 0;
+  const antes = c.cobradoAntes?.monto ?? 0;
+  if (!abonos && !antes) return '';
+
+  const estadoDe = (x) => (x.cuenta?.estado === 'apartada' ? '📌 apartada'
+    : x.cuenta?.estado === 'cobrada' ? `se terminó de cobrar${x.cuenta.folio ? ` (ticket ${String(x.cuenta.folio).padStart(4, '0')})` : ''}`
+      : 'sigue abierta');
+
+  return `
+    <div class="titulo-bloque">Del vendido a lo que entró</div>
+    <div class="fila-total sutil"><span>Total vendido</span><span class="dinero">${formatear(c.total)}</span></div>
+    ${antes ? `
+      <div class="fila-total sutil"><span>− De estas cuentas ya se había cobrado en otro turno</span>
+        <span class="dinero">− ${formatear(antes)}</span></div>
+      ${c.cobradoAntes.lista.map((x) => `<div class="fila-total sutil corte-detalle">
+        <span>${esc(x.nombre)} · ticket ${String(x.folio).padStart(4, '0')}</span>
+        <span class="dinero">${formatear(x.monto)}</span></div>`).join('')}` : ''}
+    ${abonos ? `
+      <div class="fila-total sutil"><span>＋ Abonos de cuentas ${c.abonos.lista.every((x) => x.cuenta?.estado !== 'cobrada')
+        ? 'que siguen abiertas o apartadas' : 'que no se cerraron en este turno'}</span>
+        <span class="dinero">${formatear(abonos)}</span></div>
+      ${c.abonos.lista.map((x) => `<div class="fila-total sutil corte-detalle">
+        <span>${esc(x.nombre)} · ${esc(estadoDe(x))}</span>
+        <span class="dinero">${formatear(x.monto)}</span></div>`).join('')}` : ''}
+    <div class="fila-total"><span><b>Entró en este turno</b></span>
+      <span class="dinero"><b>${formatear(c.entro)}</b></span></div>`;
 }
 
 /** Cuántos productos distintos se enseñan antes de decir «ver todos». */
@@ -489,7 +541,9 @@ async function verDia() {
 
 function pintarDia(d) {
   if (!d.ventas) {
-    $('corte-dia-resultado').innerHTML = '<p class="sutil">Ese día no se vendió nada.</p>';
+    $('corte-dia-resultado').innerHTML = '<p class="sutil">Ese día no se vendió nada.</p>' +
+      (d.porCobrar?.cuantas ? `<p class="sutil">📌 ${d.porCobrar.cuantas} cuenta(s) de este día
+        siguen apartadas y deben <b>${formatear(d.porCobrar.debe)}</b>.</p>` : '');
     return;
   }
 
@@ -525,6 +579,12 @@ function pintarDia(d) {
 
     <div class="titulo-bloque">Cómo pagaron</div>
     ${metodos}
+    ${d.cobradoAntes ? `<p class="sutil">De estas ventas, <b>${formatear(d.cobradoAntes)}</b> se
+       habían pagado antes, en otro turno (abonos de una cuenta apartada): ese dinero está en
+       el corte de aquel turno, no en el de este día.</p>` : ''}
+    ${d.porCobrar?.cuantas ? `<p class="sutil">📌 ${d.porCobrar.cuantas} cuenta(s) de este día
+       siguen apartadas y deben <b>${formatear(d.porCobrar.debe)}</b>. Se cuentan como venta el
+       día que se cobren.</p>` : ''}
 
     <div class="titulo-bloque">Los tickets</div>
     <p class="sutil">Toca «Ticket» para volver a sacar un comprobante de ese día.</p>

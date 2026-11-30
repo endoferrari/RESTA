@@ -47,6 +47,9 @@ export const PERMISOS = {
     'cuenta.descuento',
     'cuenta.propina',
     'cuenta.cancelar',
+    // Apartar la cuenta del que quedó a deber, ver la lista «📌 Por cobrar»
+    // y revivirla cuando regresa. Es dinero: lo decide la caja, no el mesero.
+    'cuenta.apartar',
     'cuenta.imprimir',
     'cobro.registrar',
     'corte.ver',
@@ -103,7 +106,7 @@ export function motivoNegado(rol, accion) {
 
   const dineroDeCaja = [
     'cuenta.cortesia', 'cuenta.descuento', 'cuenta.propina',
-    'cuenta.cancelar', 'cobro.registrar',
+    'cuenta.cancelar', 'cuenta.apartar', 'cobro.registrar',
   ];
 
   if (rol === 'mesero' && dineroDeCaja.includes(accion)) {

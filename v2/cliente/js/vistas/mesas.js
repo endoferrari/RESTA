@@ -15,6 +15,7 @@ import { $, esc, avisar } from '../ui.js';
 import { formatear } from '/nucleo/dinero.js';
 import { esNombreDeMesa } from '/nucleo/clientes.js';
 import { cargarMarcas, marcasDeMesa, esMesaDeCancha } from './canchas.js';
+import { iniciarPorCobrar, cargarPorCobrar } from './por-cobrar.js';
 
 let alAbrirCuenta = null;
 
@@ -23,6 +24,9 @@ export function iniciarMesas(cuandoAbra) {
   $('form-nueva-mesa').addEventListener('submit', abrirMesa);
   $('lista-mesas').addEventListener('click', alTocarMesa);
   iniciarSugerencias();
+  // La lista «📌 Por cobrar» vive abajo de las mesas; al revivir una cuenta
+  // se abre igual que si se hubiera tocado su mesa.
+  iniciarPorCobrar(cuandoAbra);
 }
 
 /* ── Escoger al cliente ya registrado ──────────────────────────────────────
@@ -118,7 +122,8 @@ function escoger(c) {
 
 export async function cargarMesas() {
   try {
-    const [{ cuentas }] = await Promise.all([api.cuentas(), cargarMarcas()]);
+    // Las apartadas no vienen en `cuentas`: tienen su propia lista abajo.
+    const [{ cuentas }] = await Promise.all([api.cuentas(), cargarMarcas(), cargarPorCobrar()]);
     estado.cuentas = cuentas;
     pintarMesas();
   } catch (e) {
