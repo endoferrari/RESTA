@@ -27,6 +27,20 @@ export function esTelefono(texto) {
   return /^\+?[\d\s()-]{8,}$/.test(t) && normalizarTelefono(t) != null;
 }
 
+/**
+ * Para las pantallas que ve todo el bar (la tele de retas y de torneos, sin
+ * PIN): cada teléfono escrito dentro de un nombre («+52 55 1111 2222», o
+ * «+52 55 1111 2222 y Ana» en una pareja) sale como «Jugador ···2222». Él se
+ * reconoce y nadie más puede copiar el número. Caja sigue viendo el completo.
+ */
+export function taparTelefonos(texto) {
+  if (texto == null) return texto;
+  return String(texto).replace(/\+?\(?\d[\d\s().-]{5,}\d/g, (m) => {
+    const d = m.replace(/\D/g, '');
+    return d.length >= 7 ? `Jugador ···${d.slice(-4)}` : m;
+  });
+}
+
 /** El número para abrir un chat de WhatsApp: con 52 delante si es de México. */
 export function telefonoWhatsapp(tel) {
   if (!tel) return null;

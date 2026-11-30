@@ -22,7 +22,7 @@ import {
 } from '../../nucleo/retas.js';
 import { cobroDeCancha, diaDeLaSemana, choqueCon, textoHora, DIAS } from '../../nucleo/canchas.js';
 import { formatear, repartir } from '../../nucleo/dinero.js';
-import { esTelefono, normalizarTelefono } from '../../nucleo/clientes.js';
+import { esTelefono, normalizarTelefono, taparTelefonos } from '../../nucleo/clientes.js';
 
 export const FAMILIA_RETA = 'retas';
 
@@ -1210,8 +1210,7 @@ export function tablero(ahora = Date.now(), retaId = null) {
   // la ve todo el bar: ahí sale «Jugador ···2222», que él se reconoce y nadie
   // más puede copiar. Antes el número completo salía en la tabla, las canchas
   // y «Siguen». En parejas el nombre viene junto («Ana / +52…»): se revisa cada uno.
-  const tele = (n) => (n == null ? n : String(n).split(' / ')
-    .map((x) => (esTelefono(x) ? `Jugador ···${normalizarTelefono(x).slice(-4)}` : x)).join(' / '));
+  const tele = taparTelefonos;
   const partidoTele = (p) => ({ ...p, equipo1: p.equipo1.map(tele), equipo2: p.equipo2.map(tele) });
   const rondaTele = (x) => (x ? { ...x, partidos: x.partidos.map(partidoTele), descansan: (x.descansan ?? []).map(tele) } : x);
   let reta = null;

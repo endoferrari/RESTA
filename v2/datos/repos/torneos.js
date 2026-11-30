@@ -15,6 +15,7 @@ import { abrirCuenta, quitarLinea, tocar } from './cuentas.js';
 import { leerConfig, minutoDelDia, hoyCanchas } from './canchas.js';
 import { nivelesPorNombre } from './ranking.js';
 import { registrarSinFallar, vincularCuenta, anotarEventoCliente } from './clientes.js';
+import { taparTelefonos } from '../../nucleo/clientes.js';
 import { estrellasDe } from '../../nucleo/ranking.js';
 import { plano } from '../../nucleo/retas.js';
 import { cobroDeCancha, diaDeLaSemana, textoHora, choqueCon, DIAS } from '../../nucleo/canchas.js';
@@ -1731,15 +1732,9 @@ export function tableroTorneo(id = null) {
 /**
  * La tele no tiene PIN: si una pareja se inscribió con un teléfono en vez de
  * nombre («+52 55 1111 2222 y Ana», pegado del chat), en la pantalla grande
- * sale «Jugador ···2222». El número completo sólo lo ve caja.
+ * sale «Jugador ···2222». La misma regla que la tele de las retas.
  */
-function sinNumero(texto) {
-  if (texto == null) return texto;
-  return String(texto).replace(/\+?\(?\d[\d\s().-]{5,}\d/g, (m) => {
-    const d = m.replace(/\D/g, '');
-    return d.length >= 7 ? `Jugador ···${d.slice(-4)}` : m;
-  });
-}
+const sinNumero = taparTelefonos;
 
 /* ── El nivel de las parejas, desde el ranking ─────────────────────────── */
 
