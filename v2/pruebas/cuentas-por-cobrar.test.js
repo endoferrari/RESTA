@@ -598,7 +598,8 @@ test('la migración 027 marca los abonos del turno abierto y las incobrables de 
   `);
 
   const { aplicadas } = aplicarMigraciones(bd, { silencioso: true });
-  assert.deepEqual(aplicadas.filter((a) => a >= '027'), ['027_cuentas_por_cobrar.sql']);
+  // Se aplica la 027 (y las que vengan después, que no le toca revisar aquí).
+  assert.ok(aplicadas.includes('027_cuentas_por_cobrar.sql'), JSON.stringify(aplicadas));
 
   const turnoDe = (cuenta) => bd.prepare('SELECT turno_id FROM pagos WHERE cuenta_id = ?').get(cuenta).turno_id;
   assert.equal(turnoDe(1), null, 'el pago viejo se queda sin turno: cuenta donde se cerró su cuenta, como antes');
