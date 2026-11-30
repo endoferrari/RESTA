@@ -678,7 +678,12 @@ async function cobrar() {
   }
 
   if (metodo === 'tarjeta') {
-    const ref = await pedirTexto('Tarjeta', 'Últimos 4 números (opcional, para aclaraciones)');
+    // Antes el campo «opcional» no dejaba seguir vacío, y «Cancelar» cobraba
+    // de todas formas: quien tocaba Cancelar para arrepentirse de la tarjeta
+    // dejaba la cuenta cobrada con tarjeta. Ahora vacío se acepta y Cancelar
+    // no cobra nada.
+    const ref = await pedirTexto('Tarjeta', 'Últimos 4 números (opcional, para aclaraciones)', { opcional: true });
+    if (ref === null) return;
     if (ref) cuerpo.referencia = ref;
   }
 

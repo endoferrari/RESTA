@@ -112,7 +112,7 @@ export function confirmar(titulo, texto, textoSi = 'Sí') {
  * Pide un texto obligatorio (por ejemplo, el motivo de una cancelación).
  * Devuelve el texto, o null si se arrepintió.
  */
-export function pedirTexto(titulo, etiqueta, { sugerencias = [], valor = '' } = {}) {
+export function pedirTexto(titulo, etiqueta, { sugerencias = [], valor = '', opcional = false } = {}) {
   const chips = sugerencias.length
     ? `<div class="sugerencias">${sugerencias
         .map((s) => `<button type="button" data-sug="${esc(s)}">${esc(s)}</button>`).join('')}</div>`
@@ -132,7 +132,9 @@ export function pedirTexto(titulo, etiqueta, { sugerencias = [], valor = '' } = 
         clase: 'btn-ambar',
         valor: (fondo) => {
           const valor = fondo.querySelector('#campo-ventana').value.trim();
-          if (!valor) {
+          // Un campo opcional acepta vacío (devuelve ''), y así «Cancelar»
+          // (que devuelve null) puede querer decir de verdad «no sigas».
+          if (!valor && !opcional) {
             const err = fondo.querySelector('#error-ventana');
             err.textContent = 'Hace falta escribir algo.';
             err.hidden = false;
