@@ -212,3 +212,94 @@ test('si el bar cierra a las 2 am, las 0:40 siguen siendo la noche anterior', ()
   C.terminar({ id: r.id, usuario: CAJA, ahora: new Date(2026, 11, 13, 1, 40).getTime() });
   C.guardarConfig({ config: { ...C.leerConfig(), cierra: 24 * 60 }, usuario: CAJA });
 });
+
+/* ── Las tres que seguían sin existir (30-nov-2026) ────────────────────── */
+
+test('repetir cada semana aparta todas las semanas; la que ya está ocupada se salta y se avisa', () => {
+  C.crearReserva({ fecha: '2027-07-20', cancha: 1, inicio: h(18), fin: h(19), nombre: 'Estorbo', usuario: CAJA, ahora: a(1, 10) });
+  const r = C.crearReserva({ fecha: '2027-07-06', cancha: 1, inicio: h(18), fin: h(19), nombre: 'Clase de los martes',
+    semanal: true, semanas: 4, usuario: CAJA, ahora: a(1, 10) });
+  assert.deepEqual(r.serie.creadas, ['2027-07-06', '2027-07-13', '2027-07-27']);
+  assert.deepEqual(r.serie.saltadas.map((x) => x.fecha), ['2027-07-20']);
+  assert.equal(C.buscarReserva(r.id).serieSiguen, 2);
+  // Cancelar sólo una deja las demás; cancelar «ésta y las que siguen» se lleva el resto.
+  const segunda = C.reservasDelDia('2027-07-13', a(1, 10)).find((x) => x.nombre === 'Clase de los martes');
+  const hecho = C.cancelar({ id: segunda.id, motivo: 'Se acabó la clase', serie: true, usuario: CAJA });
+  assert.equal(hecho.canceladasDeLaSerie, 1);
+  assert.equal(C.buscarReserva(r.id).estado, 'reservada', 'la anterior no se toca');
+  assert.equal(C.reservasDelDia('2027-07-27', a(1, 10)).filter((x) => x.estado === 'reservada').length, 0);
+});
+
+test('una pareja entra con el TORNEO empezado: juega contra todo su grupo, sin encimarse con nadie', () => {
+  const t = T.crearTorneo({ nombre: 'Copa Tardía', fecha1: '2027-08-07', inicio1: h(12), minutos1: 20, fecha2: '2027-08-08',
+    inicio2: h(10), minutos2: 25, canchas: [1, 2, 3], maxParejas: 8, cuota: 0, usuario: CAJA });
+  T.agregarParejas({ id: t.id, usuario: CAJA, texto: Array.from({ length: 8 }, (_, i) => `Tar${i}A y Tar${i}B`).join('\n') });
+  T.armarGrupos({ id: t.id, modo: 'nivel', usuario: CAJA });
+  T.generarRol({ id: t.id, usuario: CAJA });
+  T.empezarTorneo({ id: t.id, usuario: CAJA, ahora: new Date(2027, 7, 7, 12).getTime() });
+  let x = T.buscarTorneo(t.id);
+  for (const p of x.rol.partidos.filter((y) => y.turno === 1)) T.marcadorTorneo({ id: t.id, partidoId: p.id, puntosA: 11, puntosB: 4, usuario: CAJA });
+  const antes = x.rol.partidos.length;
+  assert.throws(() => T.altaTardia({ id: t.id, nombres: 'Tar0A y Nueva', usuario: CAJA }), /ya está en este/);
+  const r = T.altaTardia({ id: t.id, nombres: 'Tarde Uno y Tarde Dos', grupo: 1, usuario: CAJA });
+  x = r.torneo;
+  const nueva = x.parejas.find((p) => p.jugador1 === 'Tarde Uno');
+  const suyos = x.rol.partidos.filter((p) => p.a === nueva.id || p.b === nueva.id);
+  assert.equal(suyos.length, 4, 'contra las 4 de su grupo');
+  assert.equal(x.rol.partidos.length, antes + 4);
+  assert.ok(suyos.every((p) => p.turno >= 2), 'nada en el turno que ya se jugó');
+  // Nadie juega dos veces en un turno ni hay dos partidos en la misma cancha.
+  for (const k of new Set(x.rol.partidos.map((p) => p.turno))) {
+    const enTurno = x.rol.partidos.filter((p) => p.turno === k);
+    const ids = enTurno.flatMap((p) => [p.a, p.b]);
+    assert.equal(new Set(ids).size, ids.length, `turno ${k}: una pareja dos veces`);
+    assert.equal(new Set(enTurno.map((p) => p.cancha)).size, enTurno.length, `turno ${k}: cancha repetida`);
+  }
+  assert.equal(x.maxParejas, 9, 'el cupo creció con ella');
+});
+
+test('una pareja entra con la LIGA empezada: un partido por jornada, y jornadas nuevas si no alcanzan', () => {
+  const L = T.crearTorneo({ nombre: 'Liga con alta', tipo: 'liga', fecha1: '2027-09-07', inicio1: h(19), minutos1: 30,
+    canchas: [1, 2, 3], maxParejas: 6, cuota: 0, ligaCada: 7, ligaVueltas: 1, ligaLiguilla: 4, usuario: CAJA });
+  T.agregarParejas({ id: L.id, usuario: CAJA, texto: Array.from({ length: 6 }, (_, i) => `Alta${i}A y Alta${i}B`).join('\n') });
+  T.armarGrupos({ id: L.id, modo: 'nivel', usuario: CAJA });
+  let x = T.generarRol({ id: L.id, usuario: CAJA });
+  const jornadasAntes = x.rol.jornadas;                    // 5
+  T.empezarTorneo({ id: L.id, usuario: CAJA, ahora: new Date(2027, 8, 7, 19).getTime() });
+  for (const p of T.buscarTorneo(L.id).rol.partidos.filter((y) => y.jornada === 1)) T.marcadorTorneo({ id: L.id, partidoId: p.id, puntosA: 11, puntosB: 5, usuario: CAJA });
+  const r = T.altaTardia({ id: L.id, nombres: 'Nueva Uno y Nueva Dos', usuario: CAJA });
+  x = r.torneo;
+  const nueva = x.parejas.find((p) => p.jugador1 === 'Nueva Uno');
+  const suyos = x.rol.partidos.filter((p) => p.a === nueva.id || p.b === nueva.id);
+  assert.equal(suyos.length, 6);
+  assert.ok(suyos.every((p) => p.jornada >= 2), 'no se le pone nada en la jornada ya jugada');
+  assert.equal(new Set(suyos.map((p) => p.jornada)).size, 6, 'un partido por jornada');
+  assert.equal(x.rol.jornadas, jornadasAntes + 2, 'jornadas 2 a 7: dos nuevas al final');
+  assert.equal(r.alta.jornadasNuevas, 2);
+  // Las canchas de las jornadas nuevas y de la liguilla recorrida quedaron apartadas.
+  const apartadas = (f) => C.reservasDelDia(f, Date.now()).filter((q) => q.torneoId === L.id && q.estado === 'reservada').length;
+  const ultima = x.rol.lista.filter((k) => k.jornada === x.rol.jornadas)[0].fecha;
+  assert.equal(apartadas(ultima), 3);
+  assert.ok(x.horario.dia2.fecha > ultima, 'la liguilla va después de la última jornada');
+  assert.equal(apartadas(x.horario.dia2.fecha), 3);
+});
+
+test('si el bar cierra de madrugada, un torneo puede acabar después de la medianoche; si no, se rechaza', () => {
+  const armar = (nombre, fecha) => {
+    const t = T.crearTorneo({ nombre, fecha1: fecha, inicio1: h(21), minutos1: 30, fecha2: null,
+      canchas: [1], maxParejas: 6, cuota: 0, usuario: CAJA });
+    T.agregarParejas({ id: t.id, usuario: CAJA, texto: Array.from({ length: 6 }, (_, i) => `${nombre}${i}A y ${nombre}${i}B`).join('\n') });
+    T.guardarTorneo({ id: t.id, grupos: 2, usuario: CAJA });
+    T.armarGrupos({ id: t.id, modo: 'nivel', usuario: CAJA });
+    return t;
+  };
+  // 6 partidos en una cancha desde las 21:00, de 30 min: los grupos acaban a las 24:00 y las copas se pasan.
+  const uno = armar('Noche', '2027-10-02');
+  assert.throws(() => T.generarRol({ id: uno.id, usuario: CAJA }), /madrugada/);
+  C.guardarConfig({ config: { ...C.leerConfig(), cierra: 30 * 60 }, usuario: CAJA });
+  const x = T.generarRol({ id: uno.id, usuario: CAJA });
+  assert.ok(x.horario.dia2.fin > 24 * 60, 'las copas acaban de madrugada');
+  const res = C.reservasDelDia('2027-10-02', Date.now()).filter((q) => q.torneoId === uno.id);
+  assert.ok(res.some((q) => q.fin > 24 * 60), 'y sus canchas quedan apartadas hasta esa hora, en la misma noche');
+  C.guardarConfig({ config: { ...C.leerConfig(), cierra: 24 * 60 }, usuario: CAJA });
+});

@@ -127,19 +127,19 @@ function horario(t, est, turnosRol = null, turnosCopas = null) {
   if (t.tipo === 'liga') {
     // Cada jornada, el mismo horario; la liguilla, en su día (o una jornada después de la última).
     const turnos = turnosRol ?? est.turnos;
-    const d1 = { fecha: t.fecha1, inicio: t.inicio1, fin: Math.min(24 * 60, t.inicio1 + turnos * t.minutos1), turnos, jornadas: est.jornadas };
+    const d1 = { fecha: t.fecha1, inicio: t.inicio1, fin: Math.min(topeDelDia(), t.inicio1 + turnos * t.minutos1), turnos, jornadas: est.jornadas };
     const turnos2 = t.ligaLiguilla ? (turnosCopas ?? est.turnosDomingo) : 0;
     const inicio2 = t.fecha2 ? (t.inicio2 ?? t.inicio1) : t.inicio1;
-    const d2 = { fecha: t.fecha2 || fechaJornada(t, est.jornadas + 1), inicio: inicio2, fin: Math.min(24 * 60, inicio2 + turnos2 * t.minutos2), turnos: turnos2 };
+    const d2 = { fecha: t.fecha2 || fechaJornada(t, est.jornadas + 1), inicio: inicio2, fin: Math.min(topeDelDia(), inicio2 + turnos2 * t.minutos2), turnos: turnos2 };
     return { dia1: d1, dia2: d2 };
   }
   // Con el rol ya hecho, manda el rol: puede llevar un turno más que el mínimo.
   const turnos = turnosRol ?? est.turnos;
   const turnos2 = turnosCopas ?? est.turnosDomingo;
-  const d1 = { fecha: t.fecha1, inicio: t.inicio1, fin: Math.min(24 * 60, t.inicio1 + turnos * t.minutos1) };
+  const d1 = { fecha: t.fecha1, inicio: t.inicio1, fin: Math.min(topeDelDia(), t.inicio1 + turnos * t.minutos1) };
   const fecha2 = t.fecha2 || t.fecha1;
   const inicio2 = t.fecha2 ? (t.inicio2 ?? t.inicio1) : d1.fin;
-  const d2 = { fecha: fecha2, inicio: inicio2, fin: Math.min(24 * 60, inicio2 + turnos2 * t.minutos2) };
+  const d2 = { fecha: fecha2, inicio: inicio2, fin: Math.min(topeDelDia(), inicio2 + turnos2 * t.minutos2) };
   return { dia1: { ...d1, turnos }, dia2: { ...d2, turnos: turnos2 } };
 }
 
@@ -215,7 +215,10 @@ function armar(f) {
   const rol = rolDe(t, parejas, grupos);
   const est = ahora.elegida ?? lleno.elegida;
   const copas = copasDe(t, parejas, est, rol);
-  const h = horario(t, est, (t.tipo === 'liga' ? rol?.porJornada : rol?.turnos) ?? null, copas?.turnos ?? null);
+  // En una liga con calendario, las jornadas que cuentan son las que de verdad
+  // tiene (una pareja que entró tarde puede haber agregado alguna al final).
+  const estH = t.tipo === 'liga' && rol?.jornadas && est ? { ...est, jornadas: rol.jornadas } : est;
+  const h = horario(t, estH, (t.tipo === 'liga' ? rol?.porJornada : rol?.turnos) ?? null, copas?.turnos ?? null);
   return {
     ...t,
     fechaTexto: fechaTexto(t.fecha1),
@@ -971,6 +974,16 @@ export function generarRol({ id, usuario }) {
 const nParejas = (n) => `${n} ${n === 1 ? 'pareja' : 'parejas'}`;
 
 /**
+ * Hasta qué minuto puede llegar un día de torneo. Normalmente la medianoche;
+ * si el bar puso que las canchas cierran de madrugada (⚙️ Precios y reglas),
+ * hasta esa hora: un torneo que acaba a la 1:00 am sigue siendo «del sábado»,
+ * igual que una reserva (ver «el día de las canchas» en canchas.js).
+ */
+function topeDelDia() {
+  return Math.max(24 * 60, leerConfig().cierra);
+}
+
+/**
  * Que ningún día se pase de la medianoche: la agenda es de un solo día y la
  * reserva se cortaba a las 24:00 sin avisar (y las copas «el mismo día»
  * empezaban a las 24:00 sin canchas).
@@ -981,9 +994,11 @@ function revisarMedianoche(t, est, turnos1, turnos2 = null) {
   const inicio2 = t.fecha2 ? (t.inicio2 ?? t.inicio1) : fin1;
   const fin2 = inicio2 + t2 * t.minutos2;
   const hhmm = (m) => `${Math.floor(m / 60) % 24}:${String(m % 60).padStart(2, '0')}`;
-  if (fin1 > 24 * 60) throw alto(`Así el primer día acabaría a las ${hhmm(fin1)} de la madrugada. Empieza más temprano o haz los turnos más cortos.`);
-  if (t.tipo !== 'liga' && fin2 > 24 * 60) {
-    throw alto(`Así las copas acabarían a las ${hhmm(fin2)} de la madrugada. ${t.fecha2 ? 'Empiézalas más temprano' : 'Ponlas otro día'} o haz los turnos más cortos.`);
+  const tope = topeDelDia();
+  const cierre = tope > 24 * 60 ? ` Las canchas cierran a las ${hhmm(tope)}.` : ' Si el bar cierra de madrugada, ponlo en ⚙️ Precios y reglas → «Cierran».';
+  if (fin1 > tope) throw alto(`Así el primer día acabaría a las ${hhmm(fin1)} de la madrugada. Empieza más temprano o haz los turnos más cortos.${cierre}`);
+  if (t.tipo !== 'liga' && fin2 > tope) {
+    throw alto(`Así las copas acabarían a las ${hhmm(fin2)} de la madrugada. ${t.fecha2 ? 'Empiézalas más temprano' : 'Ponlas otro día'} o haz los turnos más cortos.${cierre}`);
   }
 }
 
@@ -998,7 +1013,7 @@ function reapartarDia(id, dia, usuario) {
   if (!est || !t.horario || t.tipo === 'liga') return;
   const d = dia === 1 ? t.horario.dia1 : t.horario.dia2;
   const finCrudo = d.inicio + d.turnos * (dia === 1 ? t.minutos1 : t.minutos2);
-  if (finCrudo > 24 * 60) throw alto('Así el día se pasaría de la medianoche.');
+  if (finCrudo > topeDelDia()) throw alto(topeDelDia() > 24 * 60 ? 'Así el día se pasaría de la hora en que cierran las canchas.' : 'Así el día se pasaría de la medianoche.');
   if (dia === 2) {
     // Se suelta todo lo del torneo que no sea el bloque del primer día. Antes
     // se buscaba el apartado por su fecha y hora NUEVAS, no se encontraba el
@@ -1036,6 +1051,9 @@ function generarCalendarioLiga(t, est, usuario) {
       VALUES (?, 'grupos', ?, ?, ?, ?, ?, ?)`);
     for (const p of cal.partidos) meter.run(t.id, p.grupo, p.jornada, p.turno, p.cancha, p.a, p.b);
     base().prepare('UPDATE torneos SET liga_turnos = ? WHERE id = ?').run(cal.turnosPorJornada, t.id);
+    if (t.inicio1 + cal.turnosPorJornada * t.minutos1 > topeDelDia()) {
+      throw alto('Así cada jornada acabaría después de la hora en que cierran las canchas. Empieza más temprano, haz los turnos más cortos o usa más canchas.');
+    }
     const tt = { ...t, ligaTurnos: cal.turnosPorJornada };
     const h = horario(tt, { ...est, jornadas: cal.jornadas }, cal.turnosPorJornada);
     const dias = Array.from({ length: cal.jornadas }, (_, j) => ({ ...h.dia1, fecha: fechaJornada(t, j + 1) }));
@@ -1103,6 +1121,149 @@ export function retirarPareja({ id, parejaId, regreso = false, usuario }) {
     }
     anotarEvento({ tipo: regreso ? 'torneo.regreso' : 'torneo.retiro', referencia: `torneo:${id}`, usuario, detalle: { parejaId, pareja: nombre } });
     return buscarTorneo(id);
+  });
+}
+
+/**
+ * Inscribir una pareja con el torneo o la liga YA EMPEZADOS (llegó tarde, o
+ * se abrió un lugar). Entra a un grupo y se le crean sus partidos contra
+ * todas las de ese grupo, acomodados en lo que falta por jugar:
+ *
+ *  · TORNEO: en el primer turno que viene donde las dos parejas estén libres
+ *    y haya cancha; si no hay, en turnos nuevos al final (el día se alarga y
+ *    la agenda se entera).
+ *  · LIGA: un partido por jornada desde la primera que no se ha jugado; si
+ *    las jornadas no alcanzan, se agregan al final, con sus canchas, y la
+ *    liguilla se recorre.
+ *
+ * Los partidos ya jugados no se tocan. Sólo durante los grupos: con las
+ * copas armadas ya no hay a dónde entrar.
+ */
+export function altaTardia({ id, nombres, grupo = null, usuario }) {
+  const f = exigirTorneo(id, ['grupos']);
+  const [leida] = leerParejas(String(nombres ?? ''));
+  if (!leida?.jugador1 || !leida?.jugador2) throw alto('Escribe los dos nombres: «Ana Ruiz y Beto Luna».');
+  const t0 = buscarTorneo(id);
+  if (!t0.rol) throw alto('Ese torneo todavía no tiene rol.');
+  const liga = t0.tipo === 'liga';
+  const inscritas = t0.parejas.filter((p) => p.estado === 'inscrita');
+  for (const jug of [leida.jugador1, leida.jugador2]) {
+    const dup = inscritas.find((p) => [p.jugador1, p.jugador2].filter(Boolean).some((n) => plano(n) === plano(jug)));
+    if (dup) throw alto(`${jug} ya está en este ${liga ? 'liga' : 'torneo'} (${dup.nombre}).`);
+  }
+  const numeros = t0.grupos.map((g) => g.numero);
+  grupo = grupo == null || grupo === '' ? [...t0.grupos].sort((x, y) => x.parejas.length - y.parejas.length)[0].numero : entero(grupo);
+  if (!numeros.includes(grupo)) throw alto(liga ? 'Esa división no existe.' : 'Ese grupo no existe.');
+  const rivales = t0.grupos.find((g) => g.numero === grupo).parejas.filter((p) => !p.retirada);
+
+  return enTransaccion(() => {
+    const k = claveDe(leida.jugador1, leida.jugador2);
+    const vieja = base().prepare('SELECT id FROM torneos_parejas WHERE torneo_id = ? AND clave = ?').get(id, k);
+    const orden = base().prepare('SELECT COALESCE(MAX(orden), 0) + 1 AS o FROM torneos_parejas WHERE torneo_id = ?').get(id).o;
+    const nivel = nivelDePareja(leida.jugador1, leida.jugador2);
+    let nuevaId;
+    if (vieja) {
+      base().prepare("UPDATE torneos_parejas SET estado = 'inscrita', retirada = 0, grupo = ?, orden = ? WHERE id = ?").run(grupo, orden, vieja.id);
+      nuevaId = vieja.id;
+    } else {
+      nuevaId = Number(base().prepare(`
+        INSERT INTO torneos_parejas (torneo_id, jugador1, jugador2, clave, orden, nivel, grupo) VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(id, leida.jugador1.slice(0, 40), leida.jugador2.slice(0, 40), k, orden, nivel, grupo).lastInsertRowid);
+    }
+    // El cupo no estorba: si ya estaba lleno, crece con ella.
+    base().prepare('UPDATE torneos SET max_parejas = MAX(max_parejas, ?) WHERE id = ?').run(inscritas.length + 1, id);
+    for (const jug of [leida.jugador1, leida.jugador2]) {
+      anotarEventoCliente(registrarSinFallar({ nombre: jug, origen: f.tipo }), f.tipo, id, f.fecha1);
+    }
+
+    const todos = () => base().prepare("SELECT * FROM torneos_partidos WHERE torneo_id = ? AND fase = 'grupos'").all(id);
+    const ocupado = (lista, turno) => lista.filter((x) => x.turno === turno);
+    const libreEn = (lista, turno, a, b) => {
+      const ahi = ocupado(lista, turno);
+      if (ahi.some((x) => [x.pareja_a, x.pareja_b].includes(a) || [x.pareja_a, x.pareja_b].includes(b))) return null;
+      return t0.canchas.find((c) => !ahi.some((x) => x.cancha === c)) ?? null;
+    };
+    const meter = base().prepare(`
+      INSERT INTO torneos_partidos (torneo_id, fase, llave, dia, turno, cancha, pareja_a, pareja_b)
+      VALUES (?, 'grupos', ?, ?, ?, ?, ?, ?)`);
+    let turnosNuevos = 0, jornadasNuevas = 0, desdeJornada = null;
+
+    if (!liga) {
+      const desde = Math.max(1, f.turno_actual + 1);
+      for (const r of rivales) {
+        const lista = todos();
+        const total = Math.max(...lista.map((x) => x.turno));
+        let turno = null, cancha = null;
+        for (let q = desde; q <= total && cancha == null; q++) { cancha = libreEn(lista, q, nuevaId, r.id); if (cancha != null) turno = q; }
+        if (cancha == null) { turno = total + 1; cancha = t0.canchas[0]; turnosNuevos++; }
+        meter.run(id, grupo, 1, turno, cancha, r.id, nuevaId);
+      }
+      if (turnosNuevos) reapartarDia(id, 1, usuario);
+    } else {
+      const T0 = f.liga_turnos;
+      const lista0 = todos();
+      const jugadas = lista0.filter((x) => x.puntos_a != null && !x.wo).map((x) => x.dia);
+      desdeJornada = Math.max(jugadas.length ? Math.max(...jugadas) + 1 : 1, Math.ceil(Math.max(1, f.turno_actual) / T0));
+      const ultima0 = Math.max(...lista0.map((x) => x.dia));
+      // Se prueba en papel, sin tocar la base: con los turnos de siempre, y
+      // con UN turno más por jornada. Si las canchas ya van llenas en todos
+      // los turnos, sin ese turno extra cada partido suyo necesitaría una
+      // jornada nueva (6 partidos = 6 semanas más de liga).
+      const acomodar = (T) => {
+        const lista = lista0.map((x) => ({ ...x, turno: (x.dia - 1) * T + ((x.turno - 1) % T0) + 1 }));
+        const puestos = [];
+        for (const r of rivales) {
+          for (let j = desdeJornada, puesto = false; !puesto; j++) {
+            if (j > ultima0 + rivales.length + 1) throw alto('No encontré dónde acomodar sus partidos.');
+            // Una por jornada para la pareja nueva.
+            if (lista.some((x) => x.dia === j && [x.pareja_a, x.pareja_b].includes(nuevaId))) continue;
+            for (let l = 1; l <= T && !puesto; l++) {
+              const turno = (j - 1) * T + l;
+              const cancha = libreEn(lista, turno, nuevaId, r.id);
+              if (cancha == null) continue;
+              const x = { dia: j, turno, cancha, pareja_a: r.id, pareja_b: nuevaId };
+              lista.push(x); puestos.push(x); puesto = true;
+            }
+          }
+        }
+        return { T, puestos, ultima: Math.max(ultima0, ...puestos.map((x) => x.dia)) };
+      };
+      let plan = acomodar(T0);
+      if (plan.ultima > ultima0 && t0.inicio1 + (T0 + 1) * t0.minutos1 <= topeDelDia()) {
+        const conOtroTurno = acomodar(T0 + 1);
+        if (conOtroTurno.ultima < plan.ultima) plan = conOtroTurno;
+      }
+      if (plan.T !== T0) {
+        // Un turno más por jornada: los turnos de todos se renumeran (de atrás
+        // para adelante), y con ellos el turno en curso y sus horas reales.
+        const mover = (k) => (Math.ceil(k / T0) - 1) * plan.T + ((k - 1) % T0) + 1;
+        base().prepare("UPDATE torneos_partidos SET turno = (dia - 1) * ? + ((turno - 1) % ?) + 1 WHERE torneo_id = ? AND fase = 'grupos'").run(plan.T, T0, id);
+        let reales = {};
+        try { reales = JSON.parse(f.turnos_reales || '{}'); } catch { reales = {}; }
+        const nuevas = Object.fromEntries(Object.entries(reales).map(([k, v]) => [mover(Number(k)), v]));
+        base().prepare('UPDATE torneos SET liga_turnos = ?, turno_actual = ?, turnos_reales = ? WHERE id = ?')
+          .run(plan.T, f.turno_actual > 0 ? mover(f.turno_actual) : f.turno_actual, JSON.stringify(nuevas), id);
+        turnosNuevos = 1;
+      }
+      for (const x of plan.puestos) meter.run(id, grupo, x.dia, x.turno, x.cancha, x.pareja_a, x.pareja_b);
+      const ultima = Math.max(...todos().map((x) => x.dia));
+      jornadasNuevas = ultima - ultima0;
+      // Las canchas de lo que falta se vuelven a apartar (hay fechas nuevas y la liguilla se recorre).
+      const n = buscarTorneo(id);
+      base().prepare(`
+        UPDATE reservas_cancha SET estado = 'cancelada', motivo = 'Entró una pareja a la liga', version = version + 1
+         WHERE torneo_id = ? AND estado = 'reservada' AND fecha >= ?`).run(id, fechaJornada(n, desdeJornada));
+      if (jornadasNuevas && n.fecha2 && fechaJornada(n, ultima) >= n.fecha2) base().prepare('UPDATE torneos SET fecha2 = NULL WHERE id = ?').run(id);
+      const m = buscarTorneo(id);
+      const dias = [];
+      for (let j = desdeJornada; j <= ultima; j++) dias.push({ ...m.horario.dia1, fecha: fechaJornada(m, j) });
+      if (m.ligaLiguilla) dias.push(m.horario.dia2);
+      apartarCanchas(m, dias, usuario);
+    }
+    const nombre = `${leida.jugador1} y ${leida.jugador2}`;
+    anotarEvento({ tipo: 'torneo.alta-tardia', referencia: `torneo:${id}`, usuario,
+      detalle: { pareja: nombre, grupo, partidos: rivales.length, turnosNuevos, jornadasNuevas } });
+    return { torneo: buscarTorneo(id), alta: { nombre, partidos: rivales.length, turnosNuevos, jornadasNuevas, desdeJornada } };
   });
 }
 

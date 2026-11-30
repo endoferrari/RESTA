@@ -146,11 +146,15 @@ function armar(f, cfg, ahora) {
     promo: f.promo_pct ? { nombre: f.promo_nombre, pct: f.promo_pct, motivo: f.promo_motivo } : null,
     palasPrestadas: f.palas_prestadas, palasRentadas: f.palas_rentadas, palasDevueltas: f.palas_devueltas,
     pelotasPrestadas: f.pelotas_prestadas, pelotasDevueltas: f.pelotas_devueltas,
-    semanal: f.semanal === 1, motivo: f.motivo, creadaPor: f.creada_nom, version: f.version,
+    semanal: f.semanal === 1, serieId: f.serie_id ?? null, motivo: f.motivo, creadaPor: f.creada_nom, version: f.version,
     retaId: f.reta_id ?? null,
     torneoId: f.torneo_id ?? null,
     tramos: tramosDe(f.id),
   };
+  // De su serie semanal, cuántas quedan después de ésta («y 5 semanas más»).
+  if (f.serie_id && f.estado === 'reservada') {
+    r.serieSiguen = base().prepare("SELECT COUNT(*) AS n FROM reservas_cancha WHERE serie_id = ? AND estado = 'reservada' AND fecha > ?").get(f.serie_id, f.fecha).n;
+  }
   r.palasFuera = palasFuera(r);
   r.pelotasFuera = pelotasFuera(r);
   r.jugados = minutosJugados(f, cfg, ahora);
@@ -255,7 +259,7 @@ function exigirLibre({ id = null, fecha, cancha, inicio, fin }, ahora) {
 
 /* ── Reservar ──────────────────────────────────────────────────────────── */
 
-export function crearReserva({ fecha, cancha, inicio, fin = null, nombre, telefono = '', semanal = false, usuario, ahora = Date.now() }) {
+export function crearReserva({ fecha, cancha, inicio, fin = null, nombre, telefono = '', semanal = false, semanas = null, usuario, ahora = Date.now() }) {
   const cfg = leerConfig();
   const limpio = String(nombre ?? '').trim().replace(/\s+/g, ' ');
   if (!limpio) throw alto('Escribe a nombre de quién es la reserva.');
@@ -271,19 +275,40 @@ export function crearReserva({ fecha, cancha, inicio, fin = null, nombre, telefo
     throw alto(`La hora de salida tiene que ser después de la de entrada y antes de las ${textoHora(cfg.cierra)}.`);
   }
 
+  // «Repetir cada semana»: cuántas semanas en total, contando ésta (de 2 a 26).
+  // Sin número, 8: dos meses, que es lo que dura una clase o un grupo fijo
+  // antes de que alguien pregunte si siguen.
+  const veces = semanal ? Math.min(26, Math.max(2, Math.trunc(Number(semanas)) || 8)) : 1;
+
   return enTransaccion(() => {
     exigirLibre({ fecha, cancha, inicio, fin }, ahora);
-    const r = base().prepare(`
-      INSERT INTO reservas_cancha (fecha, cancha, inicio, fin, nombre, telefono, telefono_clave, semanal, creada_por, creada_nom)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(fecha, cancha, inicio, fin, limpio, String(telefono ?? '').trim(), soloDigitos(telefono),
-      semanal ? 1 : 0, usuario?.id ?? null, usuario?.nombre ?? null);
-    const id = Number(r.lastInsertRowid);
+    const meter = base().prepare(`
+      INSERT INTO reservas_cancha (fecha, cancha, inicio, fin, nombre, telefono, telefono_clave, semanal, serie_id, creada_por, creada_nom)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    const datos = [limpio, String(telefono ?? '').trim(), soloDigitos(telefono), semanal ? 1 : 0];
+    const id = Number(meter.run(fecha, cancha, inicio, fin, ...datos, null, usuario?.id ?? null, usuario?.nombre ?? null).lastInsertRowid);
     // Quien reserva queda en Clientes (con su teléfono, si lo dio).
     anotarEventoCliente(registrarSinFallar({ nombre: limpio, telefono, origen: 'cancha' }), 'cancha', id, fecha);
+
+    // Las semanas que siguen, mismo día y hora. La que choque con algo ya
+    // apartado (un torneo, otra reserva) NO se crea y se avisa cuál fue:
+    // mejor una semana sin cancha, dicha desde hoy, que una reserva encimada.
+    const creadas = [fecha], saltadas = [];
+    if (veces > 1) {
+      base().prepare('UPDATE reservas_cancha SET serie_id = ? WHERE id = ?').run(id, id);
+      const [a, m, d] = fecha.split('-').map(Number);
+      for (let k = 1; k < veces; k++) {
+        const otra = new Date(a, m - 1, d + 7 * k).toLocaleDateString('sv-SE');
+        try { exigirLibre({ fecha: otra, cancha, inicio, fin }, ahora); } catch (e) { saltadas.push({ fecha: otra, porque: e.message }); continue; }
+        meter.run(otra, cancha, inicio, fin, ...datos, id, usuario?.id ?? null, usuario?.nombre ?? null);
+        creadas.push(otra);
+      }
+    }
     anotarEvento({ tipo: 'cancha.reservar', referencia: `reserva:${id}`, usuario,
-      detalle: { fecha, cancha, inicio, fin, nombre: limpio } });
-    return buscarReserva(id, ahora);
+      detalle: { fecha, cancha, inicio, fin, nombre: limpio, ...(veces > 1 ? { semanas: creadas.length, saltadas: saltadas.map((x) => x.fecha) } : {}) } });
+    const r = buscarReserva(id, ahora);
+    return veces > 1 ? { ...r, serie: { creadas, saltadas } } : r;
   });
 }
 
@@ -570,13 +595,22 @@ export function noLlego({ id, usuario, ahora = Date.now() }) {
   return buscarReserva(id, ahora);
 }
 
-export function cancelar({ id, motivo = '', usuario, ahora = Date.now() }) {
-  exigirReserva(id, ['reservada']);
+export function cancelar({ id, motivo = '', serie = false, usuario, ahora = Date.now() }) {
+  const f = exigirReserva(id, ['reservada']);
   const m = String(motivo ?? '').trim();
   if (!m) throw alto('Escribe por qué se cancela.');
-  base().prepare("UPDATE reservas_cancha SET estado = 'cancelada', motivo = ?, version = version + 1 WHERE id = ?").run(m, id);
-  anotarEvento({ tipo: 'cancha.cancelar', referencia: `reserva:${id}`, usuario, detalle: { motivo: m } });
-  return buscarReserva(id, ahora);
+  return enTransaccion(() => {
+    base().prepare("UPDATE reservas_cancha SET estado = 'cancelada', motivo = ?, version = version + 1 WHERE id = ?").run(m, id);
+    // «Ésta y las que siguen»: el resto de la serie semanal, de esta fecha en adelante.
+    let tambien = 0;
+    if (serie && f.serie_id) {
+      tambien = base().prepare(`
+        UPDATE reservas_cancha SET estado = 'cancelada', motivo = ?, version = version + 1
+         WHERE serie_id = ? AND estado = 'reservada' AND fecha > ?`).run(m, f.serie_id, f.fecha).changes;
+    }
+    anotarEvento({ tipo: 'cancha.cancelar', referencia: `reserva:${id}`, usuario, detalle: { motivo: m, ...(tambien ? { deLaSerie: tambien } : {}) } });
+    return { ...buscarReserva(id, ahora), canceladasDeLaSerie: tambien };
+  });
 }
 
 /* ── El renglón de la cuenta ───────────────────────────────────────────── */
