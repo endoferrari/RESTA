@@ -596,31 +596,31 @@ input[type="date"].campo.corto { min-width: 160px; }
 .canchas-vivo { display: grid; grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr)); gap: 12px; }
 .cancha-vivo { display: grid; gap: 8px; min-width: 0; border: 1px solid var(--linea); border-radius: var(--radio); padding: 10px; background: var(--tarjeta); }
 .cancha-vivo header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.pista-vivo { background: var(--pista-afuera); border-radius: 12px; padding: 9px; }
-.lado-vivo { position: relative; background: var(--pista); border: 2px solid var(--pista-raya); padding: 10px 8px;
-  display: grid; grid-template-columns: 1fr 1fr; gap: 8px; min-height: 96px; align-content: center; }
-.lado-vivo.arriba { border-bottom: 0; border-radius: 8px 8px 0 0; }
-.lado-vivo.abajo { border-top: 0; border-radius: 0 0 8px 8px; }
-.lado-vivo::before { content: ""; position: absolute; left: 0; right: 0; height: 26%; background: var(--pista-cocina); }
-.lado-vivo.arriba::before { bottom: 0; } .lado-vivo.abajo::before { top: 0; }
-.red-vivo { height: 7px; background: var(--cromo-3); border-left: 2px solid var(--pista-raya); border-right: 2px solid var(--pista-raya); }
-.ficha-vivo, .hueco-vivo { position: relative; z-index: 1; border-radius: 10px; min-height: 48px; padding: 6px 8px; font-weight: 800;
-  font-size: .9rem; line-height: 1.15; text-align: center; overflow-wrap: anywhere; display: grid; align-content: center; }
+/* El mismo dibujo que «Las canchas en vivo» (svg de fondo) y, encima, las
+   fichas: el equipo de la izquierda en su mitad, el de la derecha en la suya. */
+.pista-vivo { position: relative; aspect-ratio: 50 / 30; border-radius: 10px; overflow: hidden; }
+.pista-vivo > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.lados-vivo { position: absolute; inset: 9% 5%; display: grid; grid-template-columns: 1fr 1fr; column-gap: 10%; }
+.lado-vivo { display: grid; grid-template-rows: 1fr 1fr; gap: 8%; min-width: 0; }
+.ficha-vivo, .hueco-vivo { position: relative; z-index: 1; border-radius: 10px; min-height: 0; padding: 4px 6px; font-weight: 800;
+  font-size: .82rem; line-height: 1.15; text-align: center; overflow-wrap: anywhere; display: grid; align-content: center; }
 .ficha-vivo { background: var(--tarjeta); color: var(--tinta); border: 2px solid transparent; box-shadow: var(--sombra-alta); }
 .ficha-vivo small { display: block; font-weight: 700; font-size: .68rem; color: var(--tinta-suave); }
 .ficha-vivo.debe small { color: var(--aviso); }
 .ficha-vivo.sel { border-color: var(--ambar); outline: 3px solid var(--ambar); outline-offset: 1px; }
 .ficha-vivo.destino, .hueco-vivo.destino { border-color: var(--ambar); }
 .hueco-vivo { background: transparent; border: 2px dashed var(--pista-raya); color: var(--pista-raya); font-weight: 700; }
-.ficha-vivo.en-fila, .fichas-banca .ficha-vivo { background: var(--verde-claro); border-color: var(--linea); box-shadow: none; min-width: 112px; }
+.ficha-vivo.en-fila, .fichas-banca .ficha-vivo { background: var(--verde-claro); border-color: var(--linea); box-shadow: none; min-width: 112px; min-height: 48px; font-size: .9rem; }
 .ficha-vivo.sigue { border-color: var(--verde-medio); }
 .fichas-banca .ficha-vivo.sel { border-color: var(--ambar); }
 /* Con el tablero, la tabla baja: las tres canchas necesitan todo el ancho
    (en media pantalla los ＋ de una cancha quedaban encima de la de al lado). */
 .rondas-reta.con-tablero { grid-template-columns: minmax(0, 1fr); }
-.marcador-vivo { display: grid; grid-template-columns: 1fr; gap: 6px; }
-.marcador-vivo .puntos-vivo::before { content: "arriba"; font-size: .72rem; color: var(--tinta-suave); width: 3.4em; }
-.marcador-vivo .puntos-vivo + .puntos-vivo::before { content: "abajo"; }
+/* El marcador de cada equipo va debajo de SU lado de la cancha (Rosendo,
+   30-nov-2026): el de la izquierda a la izquierda, el de la derecha a la
+   derecha. Uno encima del otro no se sabía de quién era cada número. */
+.marcador-vivo { display: grid; grid-template-columns: 1fr 1fr; gap: 8%; padding: 0 5%; }
+.marcador-vivo .puntos-vivo { justify-content: center; }
 .puntos-vivo { display: flex; align-items: center; justify-content: center; gap: 6px; }
 .puntos-vivo b { font-size: 2rem; min-width: 1.7ch; text-align: center; font-variant-numeric: tabular-nums; }
 .puntos-vivo.gana b { color: var(--exito); }

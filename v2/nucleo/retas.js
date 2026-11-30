@@ -134,7 +134,14 @@ export function leerChat(texto, { formato = 'individual', max = 18, ignorar = []
     lista.splice(i, 1);
   };
 
-  for (const cruda of String(texto ?? '').split(/\r?\n/)) {
+  // Una lista copiada a veces pierde el salto de renglón y pega dos
+  // anotados: «18.- Mariana y Arturo Cordera19.- Begoña y Mariano». Cada
+  // «19.-» (o «19.» pegado a una letra) empieza un renglón nuevo; si no, los
+  // cuatro quedaban como una sola pareja con un nombre de dos renglones.
+  const separado = String(texto ?? '')
+    .replace(/(?<=\S)\s*(?=\d{1,2}\s*[.)]\s*[-–—]\s*\p{L})/gu, '\n')
+    .replace(/(?<=\p{L})(?=\d{1,2}[.)]\s*\p{L})/gu, '\n');
+  for (const cruda of separado.split(/\r?\n/)) {
     const linea = cruda.replace(/[‎‏‪-‮]/g, '').trim();
     if (!linea) continue;
 
@@ -142,7 +149,14 @@ export function leerChat(texto, { formato = 'individual', max = 18, ignorar = []
     if (!m) {
       const n = linea.match(NUMERADA);
       if (n) {
-        const [nom, par] = n[1].split(/\s*🤝\s*/);
+        let [nom, par] = n[1].split(/\s*🤝\s*/);
+        // «1.- Erika Toral y Omar López»: en una lista numerada, «y» (o «e»,
+        // «&», «/») junta a DOS personas. Antes entraban como un solo nombre:
+        // la pareja ocupaba un lugar en vez de dos y pagaba una entrada.
+        if (!par) {
+          const dos = nom.match(/^(.*?\p{L}.*?)\s+(?:y|e|&|\/|con|\+)\s+(\p{L}.*)$/iu);
+          if (dos) [nom, par] = [dos[1], dos[2]];
+        }
         if (limpiarMensaje(nom)) alta(nom.trim(), par?.trim() ?? null, linea);
       }
       continue;
@@ -193,7 +207,7 @@ const clave = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
  * —así nadie descansa dos veces seguidas si se puede evitar— y se buscan
  * parejas y rivales que todavía no se hayan tocado.
  */
-export function rondasIndividual(nombres, canchas, cuantas, niveles = null, previos = []) {
+export function rondasIndividual(nombres, canchas, cuantas, niveles = null, previos = [], { singles = true } = {}) {
   // Con el ranking, además de no repetir pareja, se buscan partidos parejos:
   // cada 50 puntos de diferencia entre las dos parejas pesan como un rival
   // repetido. Sin niveles, todo queda como antes.
@@ -204,7 +218,11 @@ export function rondasIndividual(nombres, canchas, cuantas, niveles = null, prev
   const juntos = {}, contra = {};
   const rondas = [];
   const porCancha = Math.min(canchas, Math.floor(n / 4));
-  if (!porCancha) return rondas;
+  // Las canchas que sobran se usan con 1 contra 1, para que descanse el menos
+  // posible: con 7 y 3 canchas, un 2 contra 2 y un 1 contra 1 (antes, uno solo
+  // y dos canchas vacías). Se puede apagar por reta.
+  const sencillos = singles ? Math.min(canchas - porCancha, Math.floor((n - porCancha * 4) / 2)) : 0;
+  if (!porCancha && !sencillos) return rondas;
   let descansoAnterior = new Set();
 
   // Lo que ya se jugó cuenta: al rehacer las rondas (llegó alguien tarde) no
@@ -229,7 +247,8 @@ export function rondasIndividual(nombres, canchas, cuantas, niveles = null, prev
       || (descansoAnterior.has(b) ? 1 : 0) - (descansoAnterior.has(a) ? 1 : 0)
       || ((a + r * 5) % n) - ((b + r * 5) % n));
     const juegan = orden.slice(0, porCancha * 4);
-    const descansan = orden.slice(porCancha * 4);
+    const enSingles = orden.slice(porCancha * 4, porCancha * 4 + sencillos * 2);
+    const descansan = orden.slice(porCancha * 4 + sencillos * 2);
 
     // Se prueban varias maneras de juntarlos y se queda la que menos repite
     // pareja (pesa mucho) y rival (pesa poco). Con números fijos, no al
@@ -271,9 +290,24 @@ export function rondasIndividual(nombres, canchas, cuantas, niveles = null, prev
       for (const x of [a, b]) for (const y of [c, d]) contra[clave(x, y)] = (contra[clave(x, y)] ?? 0) + 1;
       for (const x of [a, b, c, d]) jugados[x]++;
     }
+    // Los de 1 contra 1: cada quien contra el que menos ha enfrentado.
+    const uno = [];
+    const libresS = [...enSingles];
+    while (libresS.length >= 2) {
+      const a = libresS.shift();
+      let bi = 0, cb = Infinity;
+      libresS.forEach((b, i) => { const c = contra[clave(a, b)] ?? 0; if (c < cb) { cb = c; bi = i; } });
+      const b = libresS.splice(bi, 1)[0];
+      contra[clave(a, b)] = (contra[clave(a, b)] ?? 0) + 1;
+      jugados[a]++; jugados[b]++;
+      uno.push([a, b]);
+    }
     descansoAnterior = new Set(descansan);
     rondas.push({
-      partidos: mejor.map(([a, b, c, d]) => ({ equipo1: [nombres[a], nombres[b]], equipo2: [nombres[c], nombres[d]] })),
+      partidos: [
+        ...mejor.map(([a, b, c, d]) => ({ equipo1: [nombres[a], nombres[b]], equipo2: [nombres[c], nombres[d]] })),
+        ...uno.map(([a, b]) => ({ equipo1: [nombres[a]], equipo2: [nombres[b]] })),
+      ],
       descansan: descansan.map((i) => nombres[i]),
     });
   }
@@ -397,7 +431,7 @@ export function textoInvitacion(reta, { negocio, fechaTexto, formatear }) {
     `📅 ${fechaTexto}`,
     `🕑 ${hora(reta.inicio)} a ${hora(reta.fin)} · ${reta.canchas.length} ${reta.canchas.length === 1 ? 'cancha' : 'canchas'}`,
     reta.organiza === 'libre'
-      ? `🎾 Juego libre: nos organizamos entre nosotros${reta.marcadores === false ? '' : ', con marcador'}`
+      ? `🎾 Todos contra todos: pagas tu entrada y juegas todo lo que puedas de ${hora(reta.inicio)} a ${hora(reta.fin)}`
       : `🎾 ${textoFormato(reta)}, ${textoPartido(reta)}`,
     `💵 ${textoCobro(reta, formatear)}`,
     `👥 Máximo ${reta.max} jugadores`,

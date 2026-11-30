@@ -20,7 +20,9 @@ let recibido = 0;
 
 async function preguntar() {
   try {
-    const r = await fetch('/api/tablero', { signal: AbortSignal.timeout(6000) });
+    // Abierta desde el botón «📺 Tele» de una reta, trae ?reta=N: enseña ésa.
+    const reta = new URLSearchParams(location.search).get('reta');
+    const r = await fetch(`/api/tablero${reta ? `?reta=${encodeURIComponent(reta)}` : ''}`, { signal: AbortSignal.timeout(6000) });
     const d = await r.json();
     if (!r.ok || !d.ok) {
       // La caja SÍ contestó, pero no sabe de esta pantalla: casi siempre es
@@ -71,11 +73,61 @@ function equipo(nombres, pts, gana) {
     <span class="tb-pts">${pts ?? '–'}</span></div>`;
 }
 
+/**
+ * La reta en la tele (Rosendo, 30-nov-2026). Dos pantallas que se turnan
+ * solas cada 15 s:
+ *  1. Las canchas: quién juega en cada una y cómo van (los puntos salen en
+ *     cuanto caja toca ＋), y quién sigue esperando, con nombre.
+ *  2. La tabla de la reta: partidos jugados y ganados de cada quien. Sólo si
+ *     ya hay marcadores; sin ellos se queda fija en las canchas.
+ * Sin reloj: en las retas se juega todo el horario.
+ */
+const CADA_VISTA = 15000;
+
+function pintarRetaLibre(r) {
+  $('tb-titulo').textContent = `🏆 ${r.titulo} · ${r.fechaTexto ?? ''}`;
+  const hayTabla = r.marcadores !== false && r.tabla.length > 0;
+  const vista = hayTabla && Math.floor(Date.now() / CADA_VISTA) % 2 === 1 ? 'tabla' : 'canchas';
+  const n = r.vivo.canchas.length;
+  const cab = `<div class="tb-ronda"><div class="tb-ronda-num"><small>todos contra todos</small>${vista === 'tabla' ? 'Tabla de la reta' : 'En la cancha'}</div>
+    <div class="tb-crono">${hora(r.inicio)} a ${hora(r.fin)}</div></div>
+    ${hayTabla ? `<div class="tb-puntitos" aria-hidden="true"><i class="${vista === 'canchas' ? 'on' : ''}"></i><i class="${vista === 'tabla' ? 'on' : ''}"></i></div>` : ''}`;
+
+  if (vista === 'tabla') {
+    const filas = r.tabla.map((x, i) => `<tr class="p${i + 1}"><td class="n">${i + 1}</td><td>${esc(x.nombre)}</td><td>${x.jugados}</td><td class="g">${x.ganados}</td><td>${x.diferencia > 0 ? '+' : ''}${x.diferencia}</td></tr>`);
+    const mitad = Math.ceil(filas.length / 2);
+    const tabla = (lista) => `<table><thead><tr><th>#</th><th>${r.formato === 'parejas' ? 'Pareja' : 'Jugador'}</th><th>Jugados</th><th>Ganados</th><th>Dif</th></tr></thead><tbody>${lista.join('')}</tbody></table>`;
+    $('tb-cuerpo').innerHTML = `${cab}<div class="tb-tabla tb-tabla-grande">${filas.length > 10
+      ? `<div class="tb-dos">${tabla(filas.slice(0, mitad))}${tabla(filas.slice(mitad))}</div>` : tabla(filas)}</div>`;
+    return;
+  }
+
+  const canchas = r.vivo.canchas.map((c) => {
+    const izq = c.lugares.slice(0, 2).filter(Boolean), der = c.lugares.slice(2).filter(Boolean);
+    const nombre = esc(r.nombresCanchas[c.cancha] ?? `Cancha ${c.cancha}`);
+    if (!izq.length && !der.length) return `<div class="tb-cancha"><div class="tb-cancha-cab"><span>${nombre}</span><span>🏓</span></div>
+      <div class="tb-equipo"><span class="tb-nombres">Libre</span><span class="tb-pts"></span></div></div>`;
+    // Los puntos salen cuando ya se anotó alguno; antes, sólo los nombres.
+    const pts = (lado) => (r.marcadores !== false && (c.p[0] || c.p[1]) ? c.p[lado] : '');
+    return `<div class="tb-cancha"><div class="tb-cancha-cab"><span>${nombre}</span><span>🏓</span></div>
+      ${equipo(izq.length ? izq : ['—'], pts(0), c.p[0] > c.p[1])}${equipo(der.length ? der : ['—'], pts(1), c.p[1] > c.p[0])}</div>`;
+  }).join('');
+  const fila = r.vivo.fila;
+  const sigue = fila.length
+    ? `<div class="tb-sigue"><h3>Siguen · esperan su turno</h3><ol class="tb-fila">${fila.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>
+       ${r.vivo.esperan > fila.length ? `<div class="tb-descansan">y ${r.vivo.esperan - fila.length} más</div>` : ''}</div>`
+    : `<div class="tb-sigue"><h3>Siguen</h3><p class="tb-descansan">Todos están jugando.</p></div>`;
+  $('tb-cuerpo').innerHTML = `${cab}<div class="tb-izq tb-izq-ancha"><div class="tb-canchas" style="--n:${n}">${canchas}</div>${sigue}</div>`;
+}
+
 function pintarReta(r) {
+  if (r.organiza === 'libre' && r.vivo) return pintarRetaLibre(r);
   $('tb-titulo').textContent = `🏆 ${r.titulo}`;
   const ronda = r.ronda ?? (r.estado === 'abierta' ? null : null);
   const n = Object.keys(r.nombresCanchas).length;
-  const cronoHtml = r.estado === 'jugando' && r.cronometro
+  // Las retas sin rondas no llevan reloj: se juega todo el horario.
+  const cronoHtml = r.organiza === 'libre' ? `<div class="tb-crono">${hora(r.inicio)} a ${hora(r.fin)}</div>`
+    : r.estado === 'jugando' && r.cronometro
     ? `<div class="tb-crono" data-crono>--:--</div>`
     : r.estado === 'abierta' ? `<div class="tb-crono">Empieza a las ${hora(r.inicio)}</div>`
     : '<div class="tb-crono">¡Terminó!</div>';
@@ -89,10 +141,14 @@ function pintarReta(r) {
         ? `${equipo(arriba.length ? arriba : ['—'], r.marcadores === false ? '' : c.p[0], g1)}${equipo(abajo.length ? abajo : ['—'], r.marcadores === false ? '' : c.p[1], g2)}`
         : '<div class="tb-equipo"><span class="tb-nombres">Libre</span><span class="tb-pts"></span></div>'}</div>`;
   }).join('') : null;
-  const canchas = enVivo ?? (ronda ? ronda.partidos.map((p) => {
+  // Todas las canchas de la reta: la que no tiene partido en esta ronda dice «Libre».
+  const canchas = enVivo ?? (ronda ? [...new Set([...Object.keys(r.nombresCanchas).map(Number), ...ronda.partidos.map((p) => p.cancha)])].map((n) => {
+    const p = ronda.partidos.find((x) => x.cancha === n);
+    if (!p) return `<div class="tb-cancha"><div class="tb-cancha-cab"><span>${esc(r.nombresCanchas[n] ?? `Cancha ${n}`)}</span><span>🏓</span></div>
+      <div class="tb-equipo"><span class="tb-nombres">Libre</span><span class="tb-pts"></span></div></div>`;
     const g1 = p.puntos1 != null && p.puntos1 > p.puntos2, g2 = p.puntos2 != null && p.puntos2 > p.puntos1;
     return `<div class="tb-cancha"><div class="tb-cancha-cab"><span>${esc(r.nombresCanchas[p.cancha] ?? `Cancha ${p.cancha}`)}</span><span>🏓</span></div>
-      ${equipo(p.equipo1, p.puntos1, g1)}${equipo(p.equipo2, p.puntos2, g2)}</div>`;
+      ${equipo(p.equipo1.length ? p.equipo1 : ['—'], p.puntos1, g1)}${equipo(p.equipo2.length ? p.equipo2 : ['—'], p.puntos2, g2)}</div>`;
   }).join('') : '');
 
   const sigue = r.vivo
@@ -111,7 +167,7 @@ function pintarReta(r) {
 
   $('tb-cuerpo').innerHTML = `
     <div class="tb-ronda"><div class="tb-ronda-num"><small>${r.organiza === 'libre' ? 'todos contra todos' : r.partido === 'tiempo' ? `partidos de ${r.minutos} min` : `partidos a ${r.puntos} puntos`}</small>
-      ${r.estado === 'jugando' ? (r.organiza === 'libre' ? 'Juego libre' : `Ronda ${r.rondaActual} de ${r.totalRondas}`) : r.estado === 'abierta' ? `${hora(r.inicio)} a ${hora(r.fin)}` : 'Resultados'}</div>${cronoHtml}</div>
+      ${r.estado === 'jugando' ? (r.organiza === 'libre' ? 'Retas' : `Ronda ${r.rondaActual} de ${r.totalRondas}`) : r.estado === 'abierta' ? `${hora(r.inicio)} a ${hora(r.fin)}` : 'Resultados'}</div>${cronoHtml}</div>
     <div class="tb-grid"><div class="tb-izq">
       ${canchas ? `<div class="tb-canchas" style="--n:${n}">${canchas}</div>` : ''}
       ${sigue}
@@ -152,3 +208,5 @@ document.addEventListener('fullscreenchange', () => { $('tb-completa').hidden = 
 preguntar();
 setInterval(preguntar, 5000);
 setInterval(pintarReloj, 1000);
+// La reta turna canchas y tabla aunque no llegue nada nuevo de la caja.
+setInterval(() => { if (datos?.reta?.organiza === 'libre') pintar(); }, CADA_VISTA);

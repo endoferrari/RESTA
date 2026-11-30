@@ -12,7 +12,7 @@
 
 import {
   listarRetas, buscarReta, crearReta, cancelarReta, guardarLista, agregarJugador, darDeBaja,
-  llego, seFue, moverVivo, anotarPartido, quitarPartido, armarRondas, empezarReta, cambiarRonda, marcador, cerrarReta, tablero,
+  llego, seFue, moverVivo, ajustarReta, anotarPartido, quitarPartido, armarRondas, empezarReta, cambiarRonda, marcador, cerrarReta, tablero,
 } from '../../datos/repos/retas.js';
 import { exigir } from '../auth.js';
 import { conFolio } from '../idempotencia.js';
@@ -20,7 +20,8 @@ import { avisarATodos } from '../tiempo-real.js';
 
 export function registrarRutasRetas(app) {
 
-  app.get('/api/tablero', async () => ({ ok: true, ...tablero() }));
+  // ?reta=N: la tele de esa reta en particular (el botón «📺 Tele» de la reta).
+  app.get('/api/tablero', async (peticion) => ({ ok: true, ...tablero(Date.now(), Number(peticion.query?.reta) || null) }));
 
   app.get('/api/retas', async (peticion) => {
     exigir(peticion, 'canchas.ver');
@@ -65,6 +66,7 @@ export function registrarRutasRetas(app) {
   accion('/api/retas/:id/ronda', (c) => cambiarRonda(c));
   accion('/api/retas/:id/marcador', (c) => marcador(c));
   accion('/api/retas/:id/vivo', (c) => moverVivo(c));
+  accion('/api/retas/:id/ajustes', (c) => ajustarReta(c));
   accion('/api/retas/:id/partido', (c) => anotarPartido(c));
   accion('/api/retas/:id/quitar-partido', (c) => quitarPartido(c));
   accion('/api/retas/:id/cerrar', (c) => cerrarReta(c));

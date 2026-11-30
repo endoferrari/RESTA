@@ -92,3 +92,16 @@ body {
   .tb-canchas, .tb-libres, .tb-sigue ul { grid-template-columns: 1fr; }
   .tb-crono { font-size: 2.6em; }
 }
+
+/* La reta sin rondas: dos pantallas que se turnan (canchas · tabla). */
+.tb-izq-ancha { flex: 1; min-height: 0; }
+.tb-fila { margin: 0; padding: 0 0 0 1.4em; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .3em 1.4em; font-size: 1.15em; font-weight: 700; }
+.tb-tabla-grande { flex: 1; font-size: 1.25em; }
+.tb-dos { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5em; }
+.tb-puntitos { display: flex; gap: .4em; justify-content: center; margin: -.4em 0 .4em; }
+.tb-puntitos i { width: .55em; height: .55em; border-radius: 50%; background: var(--lateral-suave); opacity: .5; }
+.tb-puntitos i.on { background: var(--ambar); opacity: 1; }
+/* En la tabla grande cada número bajo su columna (antes «Ganados» se iba a la derecha, pegado a «Dif»). */
+.tb-tabla-grande th, .tb-tabla-grande td { text-align: center; }
+.tb-tabla-grande th:nth-child(2), .tb-tabla-grande td:nth-child(2) { text-align: left; }
+.tb-tabla-grande td.g { text-align: center; }

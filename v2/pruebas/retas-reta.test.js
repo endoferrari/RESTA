@@ -102,8 +102,13 @@ test('al cobrar su cuenta, la reta lo marca como pagado', () => {
   assert.equal(r.cobrado, 15000);
 });
 
-test('con menos de 4 presentes no se pueden armar rondas', () => {
+test('con menos de 4 presentes: sin 1 contra 1 no se arman rondas; con 1 contra 1 sí', () => {
+  // De fábrica la reta usa las canchas que sobran con 1 contra 1 (Rosendo, 30-nov-2026).
+  R.ajustarReta({ id: reta.id, singles: false, usuario: CAJA });
   assert.throws(() => R.armarRondas({ id: reta.id, usuario: CAJA }), /al menos 4/);
+  R.ajustarReta({ id: reta.id, singles: true, usuario: CAJA });
+  // Aquí sólo ha llegado uno: ni para 1 contra 1.
+  assert.throws(() => R.armarRondas({ id: reta.id, usuario: CAJA }), /al menos 2/);
 });
 
 test('llegan los demás, se arman las rondas y empieza', () => {
