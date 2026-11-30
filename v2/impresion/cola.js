@@ -210,7 +210,13 @@ async function procesar() {
         try { alCorregir?.(r.corregido); } catch { /* apuntar es de lujo; imprimir no */ }
       }
 
-      cola.shift();
+      // Se quita ESTE trabajo, buscándolo, y no «el primero de la fila». Por
+      // Bluetooth un envío tarda segundos, y en ese rato la caja puede tocar
+      // «Quitar» en el que se está imprimiendo (o vaciar la cola): ya no está
+      // adelante, y un `cola.shift()` se llevaba al ticket de atrás, que nunca
+      // salía en papel y desaparecía de la lista sin que nadie lo tocara.
+      const i = cola.indexOf(trabajo);
+      if (i >= 0) cola.splice(i, 1);
       marcar(
         cola.length ? 'ambar' : 'verde',
         cola.length ? `${cola.length} en cola` : 'Lista',
@@ -221,6 +227,11 @@ async function procesar() {
         },
       );
     } catch (e) {
+      // Si lo quitaron de la cola mientras se intentaba, su fallo ya no le
+      // importa a nadie: se sigue con el siguiente sin esperar ni prender el
+      // foco rojo por un papel que la caja ya dio por perdido.
+      if (!cola.includes(trabajo)) continue;
+
       trabajo.intentos++;
       trabajo.ultimoError = e.message;
 

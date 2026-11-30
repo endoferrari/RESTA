@@ -217,16 +217,47 @@ async function huellaDe(ruta) {
  * Si ya estaba bajado y verifica bien, no lo vuelve a bajar: son más de 100 MB
  * y en el WiFi del bar eso son varios minutos.
  */
-export async function descargarActualizacion({ traer = fetch, publicacion = null } = {}) {
+export async function descargarActualizacion(opciones = {}) {
   if (descarga.estado === 'bajando') return estadoDeLaDescarga();
 
+  // Se aparta el lugar ANTES de la primera espera. Antes se marcaba «bajando»
+  // hasta después de preguntarle a GitHub (y de sacarle la huella a un
+  // instalador ya bajado, que son 100 MB): en esos segundos la pantalla
+  // recibía «quieta», volvía a pintar el botón de bajar, la persona lo tocaba
+  // otra vez y dos descargas escribían en el mismo archivo hasta que la
+  // huella no cuadraba.
+  Object.assign(descarga, {
+    estado: 'bajando', version: null, bajado: 0, total: 0, porcentaje: 0, ruta: null, error: null,
+  });
+  moverLaAguja();
+
+  try {
+    return await bajar(opciones);
+  } catch (e) {
+    // Cualquier fallo queda a la vista, también los de antes de empezar a bajar
+    // («esa publicación no trae instalador» mientras GitHub todavía lo está
+    // compilando, o «no hay internet»). La ruta no espera a que esto
+    // termine, así que si el fallo no se guarda aquí nadie se entera: el
+    // botón se tocaba y no pasaba nada, igualito que el botón viejo.
+    Object.assign(descarga, { estado: 'error', error: e.message, ruta: null });
+    moverLaAguja();
+    throw e;
+  }
+}
+
+async function bajar({ traer = fetch, publicacion = null } = {}) {
   // `publicacion` y `traer` existen para poder PROBAR esto sin red y sin
   // bajar cien megas de verdad. En el bar siempre van vacíos.
   const info = publicacion ?? await buscarActualizacion({ forzar: true });
 
   if (!info.sePudo)         throw new Error(info.motivo ?? 'No se pudo preguntar a GitHub.');
   if (!info.hayNueva)       throw new Error('Ya estás en la última versión.');
-  if (!info.nombreArchivo)  throw new Error('Esa publicación no trae instalador.');
+  // Pasa de verdad: al publicar una versión, GitHub tarda unos minutos en
+  // compilar y subir el .exe. El mensaje dice qué hacer, no sólo qué falta.
+  if (!info.nombreArchivo) {
+    throw new Error('Esa versión todavía no trae instalador: GitHub tarda unos minutos en ' +
+      'prepararlo después de publicarla. Vuelve a intentar al rato.');
+  }
 
   const destino = join(DIR_ACTUALIZACIONES, info.nombreArchivo);
   const aMedias = `${destino}.parte`;

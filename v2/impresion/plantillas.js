@@ -17,7 +17,7 @@
 import { formatear } from '../nucleo/dinero.js';
 import { soloImprimible } from './escpos.js';
 import {
-  texto, titulo, dosColumnas, separador, salto, cortar, logo,
+  texto, titulo, dosColumnas, separador, salto, cortar, logo, columnas,
 } from './documento.js';
 
 /** La fecha y hora como se leen en el bar, no como las guarda la base. */
@@ -141,7 +141,7 @@ export function cuenta({ negocio, cuenta: c, pie, logoRaster = null }) {
 
 /* ── TICKET (ya pagó) ──────────────────────────────────────────────────── */
 
-export function ticket({ negocio, ticket: t, cuenta: c, pie, logoRaster = null, copia = false }) {
+export function ticket({ negocio, ticket: t, cuenta: c, pie, logoRaster = null, copia = false, anchoMm = 80 }) {
   // La copia se marca desde arriba, antes que nada. Dos papeles idénticos con
   // el mismo folio son un agujero en la caja: el día que se cuadre a mano,
   // uno de los dos se contaría de más. Y si el ticket está anulado eso pesa
@@ -149,7 +149,20 @@ export function ticket({ negocio, ticket: t, cuenta: c, pie, logoRaster = null, 
   const marca = t.anulado ? 'TICKET ANULADO' : copia ? 'COPIA' : null;
   const doc = [...encabezado(negocio, marca, logoRaster)];
 
-  doc.push(dosColumnas(`Ticket ${t.folio}`, soloImprimible(t.nombre), { negrita: true }));
+  // El folio y el nombre de la cuenta van juntos sólo si caben. En un mismo
+  // renglón se recorta lo de la izquierda, y lo de la izquierda es el FOLIO:
+  // «Torneo · Fernanda López y Alejandro Martínez» dejaba «Tic» en vez de
+  // «Ticket 1234», y en el papel de 58 mm «Cancha 2 · Familia Ruiz» dejaba
+  // «Ticket 1» — un folio que existe y es de otra cuenta. Si no caben, cada
+  // uno en su renglón: el nombre se parte, el folio sale entero.
+  const folio = `Ticket ${t.folio}`;
+  const nombreCuenta = soloImprimible(t.nombre);
+  if (folio.length + 1 + nombreCuenta.length <= columnas(anchoMm)) {
+    doc.push(dosColumnas(folio, nombreCuenta, { negrita: true }));
+  } else {
+    doc.push(texto(folio, { negrita: true }));
+    doc.push(texto(nombreCuenta, { negrita: true }));
+  }
 
   // En una copia, la fecha del encabezado es la de HOY —la del papel—, no la
   // del cobro. Si el cliente vuelve al día siguiente, la que vale es ésta.

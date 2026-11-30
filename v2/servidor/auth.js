@@ -23,6 +23,15 @@ const INTENTOS_LIBRES = 5;
 const VENTANA_MS      = 60_000;   // los intentos se olvidan al minuto
 const CASTIGO_MS      = 30_000;   // y si se pasa, espera medio minuto
 
+// El castigo se DOBLA cada vez que se vuelve a pasar sin haber entrado bien
+// (30 s, 1 min, 2, 4, 8, hasta 15 min). Con el medio minuto fijo, quien se
+// sentara a probar podía meter ~500 PIN por hora desde una tablet, y con
+// cuatro personas en el sistema atinaba al de alguien en un par de horas. Al
+// mesero que se equivoca no le cambia nada: su primer freno sigue siendo de
+// medio minuto, y entrar bien (o una hora sin fallar) lo deja en ceros.
+const CASTIGO_MAXIMO_MS = 15 * 60_000;
+const OLVIDO_MS         = 60 * 60_000;
+
 // En memoria a propósito: si se reinicia el servidor el castigo se pierde,
 // pero también se pierde el ataque. No vale la pena ensuciar la base.
 const intentos = new Map();
@@ -38,7 +47,11 @@ export function frenoActivo(desde) {
 
 export function anotarIntentoFallido(desde) {
   const ahora = Date.now();
-  const r = intentos.get(desde) ?? { fallos: 0, desde: ahora };
+  const r = intentos.get(desde) ?? { fallos: 0, desde: ahora, castigos: 0, ultimoFallo: ahora };
+
+  // Una hora sin fallar y los castigos de antes se olvidan.
+  if (ahora - (r.ultimoFallo ?? ahora) > OLVIDO_MS) r.castigos = 0;
+  r.ultimoFallo = ahora;
 
   // Si el último intento fue hace rato, se empieza a contar de nuevo.
   if (ahora - r.desde > VENTANA_MS) {
@@ -48,7 +61,9 @@ export function anotarIntentoFallido(desde) {
 
   r.fallos++;
   if (r.fallos >= INTENTOS_LIBRES) {
-    r.bloqueadoHasta = ahora + CASTIGO_MS;
+    const castigos = r.castigos ?? 0;
+    r.bloqueadoHasta = ahora + Math.min(CASTIGO_MS * 2 ** castigos, CASTIGO_MAXIMO_MS);
+    r.castigos = castigos + 1;
     r.fallos = 0;
     r.desde = ahora;
   }

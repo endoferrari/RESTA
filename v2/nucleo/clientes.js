@@ -60,5 +60,9 @@ export function esNombreDeMesa(texto) {
 /** El aviso con el nombre de cada quien: «Hola {nombre}» → «Hola Carlos». */
 export function personalizar(texto, cliente) {
   const primero = String(cliente.nombre ?? '').split(' ')[0];
+  // Quien llegó del chat sin estar guardado tiene su NÚMERO por nombre
+  // («55 1234 5678»), y el aviso le llegaba como «¡Hola 55!». Sin un nombre
+  // de verdad se quita el hueco entero: «¡Hola!», «Hola, un aviso…».
+  if (!/\p{L}/u.test(primero)) return String(texto ?? '').replace(/\s*\{nombre\}/gi, '');
   return String(texto ?? '').replace(/\{nombre\}/gi, primero);
 }

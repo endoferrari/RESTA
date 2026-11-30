@@ -38,6 +38,7 @@ import {
 import { alCambiarEstado } from '../impresion/index.js';
 import { alAvanzarLaDescarga } from './actualizaciones.js';
 import { registrarTiempoReal, avisarATodos } from './tiempo-real.js';
+import { limpiarFoliosViejos } from './idempotencia.js';
 
 const AQUI = dirname(fileURLToPath(import.meta.url));
 const DIR_CLIENTE = join(AQUI, '..', 'cliente');
@@ -158,6 +159,20 @@ export async function crearServidor() {
   // y avisa a todas las pantallas cuando alguien cumple la hora o la media.
   const reloj = arrancarRelojDeCanchas();
   app.addHook('onClose', async () => clearInterval(reloj));
+
+  // Los folios de cada acción (`X-Folio-Operacion`) se guardan con su
+  // resultado entero —la cuenta completa, unos 2 KB— para contestar igual si
+  // la misma petición llega repetida. Un reintento llega en segundos, pero
+  // `limpiarFoliosViejos()` nunca se llamaba: la base crecía ~2 KB por cada
+  // cerveza anotada, para siempre, y cada respaldo de cada hora copiaba todo
+  // eso. Se limpia al arrancar y luego cada 6 horas (deja los de 3 días).
+  const limpiarFolios = () => {
+    try { limpiarFoliosViejos(); } catch { /* limpiar es de lujo; atender no */ }
+  };
+  limpiarFolios();
+  const relojFolios = setInterval(limpiarFolios, 6 * 60 * 60 * 1000);
+  relojFolios.unref?.();
+  app.addHook('onClose', async () => clearInterval(relojFolios));
 
   // El foquito de la impresora se enciende y se apaga solo en todas las
   // pantallas: quien esté en la caja se entera de que falta papel sin tener

@@ -238,6 +238,8 @@ export function imprimirTicket({ ticket, cuenta, copia = false, forzar = false }
     plantillaTicket({
       negocio: config.negocio, ticket, cuenta,
       pie: config.pie, logoRaster: config.logoRaster, copia,
+      // Para saber si el folio y el nombre caben en un solo renglón.
+      anchoMm: config.anchoMm,
     }),
     'ticket',
     copia ? `copia del ticket ${ticket.folio}` : `ticket ${ticket.folio}`,

@@ -18,7 +18,9 @@
  *   · al apagar la aplicación.
  *
  * Se guardan 30 días. Un respaldo diario de un bar pesa poco, pero tampoco
- * tiene sentido acumular tres años de copias en la laptop.
+ * tiene sentido acumular tres años de copias en la laptop. Y las de cada
+ * hora sólo se guardan todas las últimas 48 horas: de ahí para atrás, una
+ * por día (ver `limpiarViejos`).
  */
 
 import { readdirSync, statSync, unlinkSync, existsSync } from 'node:fs';
@@ -57,16 +59,45 @@ export async function respaldarAhora(motivo = 'manual') {
   return { archivo: destino, bytes: tam, borrados };
 }
 
-/** Tira los respaldos más viejos que el plazo configurado. */
+/**
+ * Cuántos días se guardan TODAS las copias de cada hora. Más atrás, de las
+ * automáticas sólo se queda la última de cada día.
+ */
+const DIAS_CON_TODAS_LAS_HORAS = 2;
+const UN_DIA_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Tira los respaldos más viejos que el plazo configurado, y entre los que se
+ * quedan, las copias automáticas de cada hora que ya sobran.
+ *
+ * Con el respaldo cada hora y la laptop prendida día y noche, «30 días» eran
+ * 720 copias COMPLETAS de la base: con una base de 50 MB, 36 GB de disco, y
+ * creciendo con la base. El día que el disco se llena SQLite ya no puede
+ * escribir y no se puede cobrar. Las copias de las últimas 48 horas se
+ * quedan todas (son las que sirven si algo se rompió hoy); de ahí para atrás
+ * basta la última de cada día. Las del cierre de turno, la de al apagar y
+ * las manuales no se tocan: se guardan los 30 días enteros.
+ */
 export function limpiarViejos() {
   const dias = Number(leerAjuste('respaldo.dias_a_guardar', '30'));
   if (!Number.isFinite(dias) || dias <= 0) return 0;
 
-  const limite = Date.now() - dias * 24 * 60 * 60 * 1000;
+  const ahora = Date.now();
+  const limite = ahora - dias * UN_DIA_MS;
+  const recientes = ahora - DIAS_CON_TODAS_LAS_HORAS * UN_DIA_MS;
+  const diasConSuCopia = new Set();
   let borrados = 0;
 
+  // `listar()` viene del más nuevo al más viejo: la primera automática que
+  // aparece de cada día es la última que se hizo ese día, y ésa se queda.
   for (const archivo of listar()) {
-    if (archivo.momento < limite) {
+    let sobra = archivo.momento < limite;
+    if (!sobra && archivo.momento < recientes && archivo.nombre.endsWith('_automatico.db')) {
+      const dia = new Date(archivo.momento).toLocaleDateString('sv-SE');
+      sobra = diasConSuCopia.has(dia);
+      diasConSuCopia.add(dia);
+    }
+    if (sobra) {
       try { unlinkSync(archivo.ruta); borrados++; } catch { /* si no se pudo, será la próxima */ }
     }
   }

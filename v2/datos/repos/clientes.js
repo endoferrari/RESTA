@@ -138,9 +138,12 @@ export function buscarClientes(q, { verTelefono = false, limite = 8 } = {}) {
      LIMIT ?
   `).all(texto, `%${texto}%`, digitos.length >= 3 ? digitos : '', `%${digitos}%`, `${texto}%`, limite);
   return filas.map((c) => ({
-    // Quien llegó sólo con su número tiene el número POR NOMBRE: al mesero
-    // tampoco se le enseña completo ahí.
-    id: c.id, nombre: !verTelefono && c.clave.startsWith('tel ') && c.telefono ? `…${c.telefono.slice(-4)}` : nombreCompleto(c),
+    // Quien llegó sólo con su número tiene el número POR NOMBRE, y ese nombre
+    // es el que se vuelve el de la cuenta al escogerlo: si la caja lo abría
+    // así, la mesa «33 1111 2222» le enseñaba el número entero a todos los
+    // meseros en Mesas. Como nombre va sólo con sus últimos 4, también para
+    // la caja; el número completo la caja lo sigue viendo en `telefono`.
+    id: c.id, nombre: c.clave.startsWith('tel ') && c.telefono ? `…${c.telefono.slice(-4)}` : nombreCompleto(c),
     visitas: c.visitas ?? 0, ultima: c.ultima,
     telefono: c.telefono ? (verTelefono ? telefonoBonito(c.telefono) : `…${c.telefono.slice(-4)}`) : null,
   }));
