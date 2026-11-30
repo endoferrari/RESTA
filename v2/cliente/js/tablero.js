@@ -87,11 +87,15 @@ const CADA_VISTA = 15000;
 function pintarRetaLibre(r) {
   $('tb-titulo').textContent = `🏆 ${r.titulo} · ${r.fechaTexto ?? ''}`;
   const hayTabla = r.marcadores !== false && r.tabla.length > 0;
-  const vista = hayTabla && Math.floor(Date.now() / CADA_VISTA) % 2 === 1 ? 'tabla' : 'canchas';
+  // Ya cerrada, nadie está en las canchas (y quizá ya juegan otros): durante
+  // la hora en que todavía se ve, sólo los resultados. Antes seguía turnando
+  // con las canchas y enseñaba a los últimos que jugaron.
+  const cerrada = r.estado === 'cerrada';
+  const vista = cerrada || (hayTabla && Math.floor(Date.now() / CADA_VISTA) % 2 === 1) ? 'tabla' : 'canchas';
   const n = r.vivo.canchas.length;
-  const cab = `<div class="tb-ronda"><div class="tb-ronda-num"><small>todos contra todos</small>${vista === 'tabla' ? 'Tabla de la reta' : 'En la cancha'}</div>
-    <div class="tb-crono">${hora(r.inicio)} a ${hora(r.fin)}</div></div>
-    ${hayTabla ? `<div class="tb-puntitos" aria-hidden="true"><i class="${vista === 'canchas' ? 'on' : ''}"></i><i class="${vista === 'tabla' ? 'on' : ''}"></i></div>` : ''}`;
+  const cab = `<div class="tb-ronda"><div class="tb-ronda-num"><small>todos contra todos</small>${cerrada ? 'Resultados' : vista === 'tabla' ? 'Tabla de la reta' : 'En la cancha'}</div>
+    <div class="tb-crono">${cerrada ? '¡Terminó!' : `${hora(r.inicio)} a ${hora(r.fin)}`}</div></div>
+    ${hayTabla && !cerrada ? `<div class="tb-puntitos" aria-hidden="true"><i class="${vista === 'canchas' ? 'on' : ''}"></i><i class="${vista === 'tabla' ? 'on' : ''}"></i></div>` : ''}`;
 
   if (vista === 'tabla') {
     const filas = r.tabla.map((x, i) => `<tr class="p${i + 1}"><td class="n">${i + 1}</td><td>${esc(x.nombre)}</td><td>${x.jugados}</td><td class="g">${x.ganados}</td><td>${x.diferencia > 0 ? '+' : ''}${x.diferencia}</td></tr>`);
@@ -123,7 +127,8 @@ function pintarRetaLibre(r) {
 function pintarReta(r) {
   if (r.organiza === 'libre' && r.vivo) return pintarRetaLibre(r);
   $('tb-titulo').textContent = `🏆 ${r.titulo}`;
-  const ronda = r.ronda ?? (r.estado === 'abierta' ? null : null);
+  // Cerrada, ya no hay nadie en las canchas: queda la tabla (los resultados).
+  const ronda = r.estado === 'cerrada' ? null : r.ronda ?? null;
   const n = Object.keys(r.nombresCanchas).length;
   // Las retas sin rondas no llevan reloj: se juega todo el horario.
   const cronoHtml = r.organiza === 'libre' ? `<div class="tb-crono">${hora(r.inicio)} a ${hora(r.fin)}</div>`

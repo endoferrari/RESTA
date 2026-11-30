@@ -12,14 +12,15 @@
 import { base, enTransaccion } from '../conexion.js';
 import { anotarEvento } from './eventos.js';
 import { leerAjuste } from './ajustes.js';
-import { abrirCuenta, anotarLinea, ponerCortesia, quitarLinea, cancelarCuenta, tocar } from './cuentas.js';
+import { abrirCuenta, anotarLinea, ponerCortesia, quitarLinea, cancelarCuenta, tocar, claveDeCuenta, buscarCuenta } from './cuentas.js';
 import { nivelesPorNombre } from './ranking.js';
 import { registrarSinFallar, vincularCuenta, anotarEventoCliente } from './clientes.js';
 import { leerConfig, reservasDelDia, hoyCanchas, minutoDelDia } from './canchas.js';
 import {
   plano, leerChat, rondasIndividual, rondasParejas, rondasQueCaben,
-  tablaDePosiciones, textoInvitacion, textoLista, textoResultados,
+  tablaDePosiciones, textoInvitacion, textoLista, textoResultados, repartirPorRenglon,
 } from '../../nucleo/retas.js';
+import { calcularDescuento } from '../../nucleo/cuenta.js';
 import { cobroDeCancha, diaDeLaSemana, choqueCon, textoHora, DIAS } from '../../nucleo/canchas.js';
 import { formatear, repartir } from '../../nucleo/dinero.js';
 import { esTelefono, normalizarTelefono, taparTelefonos } from '../../nucleo/clientes.js';
@@ -89,7 +90,10 @@ function jugadoresDe(id) {
   return base().prepare(`
     SELECT j.*, l.precio AS linea_precio, l.pagado AS linea_pagada, l.cortesia AS linea_cortesia, l.cant AS linea_cant,
            (SELECT COUNT(*) FROM pagos p WHERE p.cuenta_id = j.cuenta_id) AS abonos,
-           c.estado AS cuenta_estado, c.descuento_tipo AS desc_tipo, c.descuento_valor AS desc_valor
+           c.estado AS cuenta_estado, c.nombre AS cuenta_nombre, c.descuento_tipo AS desc_tipo, c.descuento_valor AS desc_valor,
+           (SELECT t.subtotal FROM tickets t WHERE t.cuenta_id = j.cuenta_id AND t.anulado = 0 ORDER BY t.id DESC LIMIT 1) AS t_subtotal,
+           (SELECT t.consumo FROM tickets t WHERE t.cuenta_id = j.cuenta_id AND t.anulado = 0 ORDER BY t.id DESC LIMIT 1) AS t_consumo,
+           (SELECT COALESCE(SUM(x.precio * x.cant), 0) FROM lineas x WHERE x.cuenta_id = j.cuenta_id AND x.cortesia = 0) AS c_consumo
       FROM retas_jugadores j
       LEFT JOIN lineas l ON l.id = j.linea_id
       LEFT JOIN cuentas c ON c.id = j.cuenta_id
@@ -99,13 +103,13 @@ function jugadoresDe(id) {
     id: j.id, nombre: j.nombre, pareja: j.pareja, invitadoPor: j.invitado_por,
     estado: j.estado, llego: j.llego === 1, llegoMs: j.llego_ms, cuentaId: j.cuenta_id,
     precio: j.linea_precio ?? null,
-    // Lo que de verdad entra por su reta: nada si se le puso de cortesía, y
-    // menos si la cuenta lleva descuento. «Cobrado de la reta» sumaba el
-    // precio de lista de todos y decía $450 cuando habían entrado $225.
     cortesia: j.linea_cortesia === 1,
-    cobrable: j.linea_cortesia === 1 ? 0
-      : j.desc_tipo === 'porcentaje' ? Math.round((j.linea_precio ?? 0) * (100 - Math.min(100, j.desc_valor)) / 100)
-      : (j.linea_precio ?? 0),
+    // Lo que de verdad entró por su reta (el renglón entero: en parejas fijas,
+    // las dos personas). «Cobrado de la reta» sumaba el precio de lista y
+    // decía $450 cuando habían entrado $225.
+    cobrado: cobradoDeLaReta(j),
+    // Cómo se llama su cuenta en Mesas (con apellido o apodo si se le puso).
+    cuentaNombre: j.cuenta_nombre ?? null,
     // «Pagó» = su cuenta ya se cobró (o al menos el renglón de la reta).
     pago: j.cuenta_estado === 'cobrada' || j.linea_pagada === 1,
     // Si caja le canceló la cuenta en Mesas, ya no cuenta como que llegó:
@@ -118,6 +122,23 @@ function jugadoresDe(id) {
     fijo: j.linea_pagada === 1 || (j.cuenta_estado != null && j.cuenta_estado !== 'abierta') || j.abonos > 0,
     aMano: j.a_mano === 1,
   }));
+}
+
+/**
+ * Lo que de verdad entró por la reta de un jugador: nada si fue de cortesía, y
+ * menos su parte del descuento de la cuenta, sea de porcentaje o de una
+ * cantidad fija. Antes sólo se restaba el de porcentaje: con $60 de descuento
+ * a una cuenta de reta + cerveza, «Cobrado de la reta» seguía diciendo $100.
+ * Igual que en los torneos: con la cuenta cobrada, lo dice su ticket.
+ */
+function cobradoDeLaReta(j) {
+  if (!j.linea_id || j.linea_cortesia === 1) return 0;
+  const bruto = (j.linea_precio ?? 0) * (j.linea_cant ?? 1);
+  if (j.cuenta_estado === 'cobrada') return j.t_consumo > 0 ? Math.round((bruto * j.t_subtotal) / j.t_consumo) : 0;
+  if (j.linea_pagada !== 1) return 0;
+  // Pagó su reta aparte («cada quien lo suyo») y la cuenta sigue abierta.
+  const descuento = calcularDescuento(j.c_consumo, j.desc_tipo ? { tipo: j.desc_tipo, valor: j.desc_valor } : null);
+  return j.c_consumo > 0 ? Math.round((bruto * (j.c_consumo - descuento)) / j.c_consumo) : 0;
 }
 
 function partidosDe(id) {
@@ -190,14 +211,18 @@ function divisorRenta(r, jugadores) {
  * un peso más: antes, si uno pagaba temprano y caro, los demás pagaban
  * además su parte completa y el bar cobraba $132 de más.
  */
-function repartoPendiente(r, jugadores) {
+function pendienteDeRenta(r, jugadores) {
   const personas = (j) => (r.formato === 'parejas' && j.pareja ? 2 : 1);
   const cuentan = jugadores.filter((j) => j.llego && !j.cuentaCancelada);
   const fijos = cuentan.filter((j) => j.fijo);
   const yaFijo = fijos.reduce((s, j) => s + (j.precio ?? 0) * personas(j), 0);
   const personasFijas = fijos.reduce((s, j) => s + personas(j), 0);
-  const faltan = Math.max(1, divisorRenta(r, jugadores) - personasFijas);
-  return repartir(Math.max(0, rentaDeLaReta(r) - yaFijo), faltan);
+  return { total: Math.max(0, rentaDeLaReta(r) - yaFijo), faltan: Math.max(1, divisorRenta(r, jugadores) - personasFijas) };
+}
+
+function repartoPendiente(r, jugadores) {
+  const { total, faltan } = pendienteDeRenta(r, jugadores);
+  return repartir(total, faltan);
 }
 
 function armar(f, ahora = Date.now()) {
@@ -251,7 +276,11 @@ function armar(f, ahora = Date.now()) {
     personas: dentro.reduce((s, j) => s + (j.pareja ? 2 : 1), 0),
     llegaron: llegaronPersonas,
     pagaron: llegaron.filter((j) => j.pago).reduce((s, j) => s + personasDe(j), 0),
-    cobrado: llegaron.filter((j) => j.pago).reduce((s, j) => s + (j.cobrable ?? 0) * personasDe(j), 0),
+    cobrado: llegaron.filter((j) => j.pago).reduce((s, j) => s + j.cobrado, 0),
+    // «5 · Cierre»: los que llegaron y deben. Quien tiene la cuenta cancelada
+    // ya no debe nada: antes salía en «Falta que paguen» aunque no hubiera
+    // cuenta que cobrarle.
+    faltanDePagar: llegaron.filter((j) => !j.pago).map((j) => (r.formato === 'parejas' && j.pareja ? `${j.nombre} y ${j.pareja}` : j.nombre)),
     // Para armar rondas: 4 personas en individual, 2 parejas en parejas fijas.
     puedeArmar: r.formato === 'parejas' ? (quienes.parejas ?? []).length >= 2 : (quienes.nombres ?? []).length >= (r.singles ? 2 : 4),
     renta,
@@ -286,6 +315,12 @@ function leerVivo(f) {
  * su cuenta deja su lugar solo, sin que nadie tenga que acordarse de quitarlo.
  */
 function tableroVivo(r, f, jugadores, ahora = Date.now()) {
+  // Cerrada la reta, ya nadie está en las canchas: la tele seguía enseñando a
+  // los últimos que jugaron durante la hora en que todavía se ve la reta (y
+  // las canchas ya eran de otros). Lo que queda es la tabla.
+  if (r.estado === 'cerrada') {
+    return { canchas: r.canchas.map((n) => ({ cancha: n, lugares: [null, null, null, null], p: [0, 0], minutos: null })), fila: [] };
+  }
   const v = leerVivo(f);
   const presentes = nombresPresentes(jugadores);
   const vivos = new Map(presentes.map((n) => [plano(n), n]));
@@ -350,7 +385,8 @@ function vivoLibre(r, f, accion, d, usuario, ahora) {
   };
   const canchaDe = (n) => {
     const c = t.canchas.find((x) => x.cancha === Number(n));
-    if (!c) throw alto('Esa cancha no es de esta reta.');
+    // Lo más común: otra pantalla la quitó en ⚙️ Ajustes mientras ésta la enseñaba.
+    if (!c) throw alto('Esa cancha ya no es de esta reta (la quitaron en ⚙️ Ajustes, quizá en otra pantalla). Los que estaban ahí pasaron a esperar su turno.');
     return c;
   };
   const donde = (n) => { for (const c of t.canchas) { const i = c.lugares.findIndex((x) => x && plano(x) === plano(n)); if (i >= 0) return { c, i }; } return null; };
@@ -649,7 +685,7 @@ function exigirReta(id, estados) {
 export function crearReta({
   titulo = 'Retas', fecha, inicio, fin, canchas = [1, 2, 3], max = 18, formato = 'individual',
   partido = 'tiempo', minutos = 15, puntos = 11, cobro = 'fijo', precio = 0, bebida = false,
-  organiza = 'resta', marcadores = true, singles = true, usuario, ahora = Date.now(),
+  organiza = 'libre', marcadores = true, singles = true, usuario, ahora = Date.now(),
 }) {
   const cfg = leerConfig();
   titulo = String(titulo ?? '').trim().slice(0, 40) || 'Retas';
@@ -757,8 +793,14 @@ export function guardarLista({ id, texto, usuario, ahora = Date.now() }) {
   }
 
   return enTransaccion(() => {
-    const ya = new Map(base().prepare('SELECT * FROM retas_jugadores WHERE reta_id = ?').all(id)
-      .map((j) => [j.nombre_clave, j]));
+    const filas = base().prepare('SELECT * FROM retas_jugadores WHERE reta_id = ?').all(id);
+    const ya = new Map(filas.map((j) => [j.nombre_clave, j]));
+    // A quien se le puso apellido o apodo al llegar («Carlos» → «Carlos Luna»,
+    // porque ya había otra «Reta · Carlos» abierta), en el grupo sigue
+    // escribiendo como «Carlos»: es él. Sin esto, volver a pegar el chat
+    // anotaba a un «Carlos» nuevo que nunca iba a llegar y le apartaba lugar.
+    for (const j of filas) if (j.nombre_chat && !ya.has(j.nombre_chat)) ya.set(j.nombre_chat, j);
+    const esVisto = (j, vistos) => vistos.has(j.nombre_clave) || (j.nombre_chat != null && vistos.has(j.nombre_chat));
     // La pareja que el chat no menciona se conserva (la pudo poner caja a
     // mano), salvo que la pareja se haya bajado en el chat («Ana: ya no voy»):
     // antes volvía de la base y a Carlos le cobraban dos entradas viniendo solo.
@@ -784,7 +826,10 @@ export function guardarLista({ id, texto, usuario, ahora = Date.now() }) {
     // Todos los que se anotan quedan en Clientes; los que escribieron sin estar
     // guardados en el teléfono llegan con su número, y se guarda.
     for (const j of [...leido.dentro, ...leido.espera]) {
-      anotarEventoCliente(registrarSinFallar({ nombre: j.nombre, origen: 'reta' }), 'reta', id, r.fecha);
+      // Con el nombre que tiene en la reta: al «Carlos» del chat que resultó
+      // ser Carlos Luna no se le vuelve a apuntar la reta al otro Carlos.
+      const enLaReta = ya.get(plano(j.nombre))?.nombre ?? j.nombre;
+      anotarEventoCliente(registrarSinFallar({ nombre: enLaReta, origen: 'reta' }), 'reta', id, r.fecha);
       if (j.pareja) anotarEventoCliente(registrarSinFallar({ nombre: j.pareja, origen: 'reta' }), 'reta', id, r.fecha);
     }
     // Los lugares se reparten AQUÍ y no con lo que dijo `leerChat`, que no sabe
@@ -795,13 +840,17 @@ export function guardarLista({ id, texto, usuario, ahora = Date.now() }) {
     const ocupa = (j) => (j.pareja ? 2 : 1);
     const delChat = [...leido.dentro, ...leido.espera];
     const enChat = new Set(delChat.map((j) => plano(j.nombre)));
-    let usados = [...ya.values()]
-      .filter((j) => !enChat.has(j.nombre_clave) && j.estado === 'dentro' && (j.llego || j.a_mano))
+    let usados = filas
+      .filter((j) => !esVisto(j, enChat) && j.estado === 'dentro' && (j.llego || j.a_mano))
       .reduce((n, j) => n + ocupa(j), 0);
     let nDentro = 0, nEspera = 0;
     leido.dentro = []; leido.espera = [];
+    // Si en el chat sale con sus dos nombres («Carlos» y «Carlos Luna»), es
+    // una sola persona: un solo lugar.
+    const colocados = new Set();
     for (const j of delChat) {
       const antes = ya.get(plano(j.nombre));
+      if (antes) { if (colocados.has(antes.id)) continue; colocados.add(antes.id); }
       if (antes?.baja_manual && !antes.llego) { poner(j, 'baja', antes.orden); continue; }
       const cuanto = ocupa({ pareja: parejaDe(j, antes) });
       if (antes?.llego || usados + cuanto <= r.max) {
@@ -809,9 +858,9 @@ export function guardarLista({ id, texto, usuario, ahora = Date.now() }) {
       } else { leido.espera.push(j); poner(j, 'espera', 1000 + nEspera++); }
     }
     leido.personas = usados;
-    for (const [k, j] of ya) {
+    for (const j of filas) {
       // Los agregados a mano no están en el chat: no por eso se bajan.
-      if (!vistos.has(k) && !j.llego && !j.a_mano && j.estado !== 'baja') {
+      if (!esVisto(j, vistos) && !j.llego && !j.a_mano && j.estado !== 'baja') {
         base().prepare("UPDATE retas_jugadores SET estado = 'baja' WHERE id = ?").run(j.id);
       }
     }
@@ -830,7 +879,11 @@ export function agregarJugador({ id, nombre, pareja = null, usuario, ahora = Dat
   const limpio = String(nombre ?? '').replace(/^[\s\-–—•*·]+/, '').trim().replace(/\s+/g, ' ');
   if (!limpio) throw alto('Escribe el nombre.');
   const k = plano(limpio);
-  const ya = base().prepare('SELECT * FROM retas_jugadores WHERE reta_id = ? AND nombre_clave = ?').get(id, k);
+  // También por el nombre con que lo conoce el chat: si a «Carlos» se le puso
+  // «Carlos Luna» al llegar, agregar a «Carlos» a mano es él, no otro.
+  const ya = base().prepare(
+    'SELECT * FROM retas_jugadores WHERE reta_id = ? AND (nombre_clave = ? OR nombre_chat = ?) ORDER BY nombre_clave = ? DESC LIMIT 1'
+  ).get(id, k, k, k);
   const personas = base().prepare(
     "SELECT COALESCE(SUM(1 + (pareja IS NOT NULL)), 0) AS n FROM retas_jugadores WHERE reta_id = ? AND estado = 'dentro'"
   ).get(id).n;
@@ -844,8 +897,8 @@ export function agregarJugador({ id, nombre, pareja = null, usuario, ahora = Dat
       INSERT INTO retas_jugadores (reta_id, nombre, nombre_clave, pareja, orden, estado, a_mano) VALUES (?, ?, ?, ?, ?, ?, 1)
     `).run(id, limpio, k, f.formato === 'parejas' ? (String(pareja ?? '').trim() || null) : null, estado === 'dentro' ? orden : 1000 + orden, estado);
   }
-  anotarEventoCliente(registrarSinFallar({ nombre: limpio, origen: 'reta' }), 'reta', id, f.fecha);
-  anotarEvento({ tipo: 'reta.agregar', referencia: `reta:${id}`, usuario, detalle: { nombre: limpio } });
+  anotarEventoCliente(registrarSinFallar({ nombre: ya?.nombre ?? limpio, origen: 'reta' }), 'reta', id, f.fecha);
+  anotarEvento({ tipo: 'reta.agregar', referencia: `reta:${id}`, usuario, detalle: { nombre: ya?.nombre ?? limpio } });
   return buscarReta(id, ahora);
 }
 
@@ -887,18 +940,102 @@ export function darDeBaja({ id, jugadorId, usuario, ahora = Date.now() }) {
   return buscarReta(id, ahora);
 }
 
+/* ── Dos personas con el mismo nombre ──────────────────────────────────── */
+
+/**
+ * ¿Ya hay OTRA cuenta abierta que se llama igual que la que se le va a abrir?
+ * En Mesas sólo puede haber una cuenta abierta con cada nombre, y antes
+ * `abrirCuenta` devolvía ésa: dos «Carlos» (de otra reta, de otro día, o una
+ * cuenta abierta a mano) acababan en UNA cuenta, uno salía pagado sin pagar y
+ * cancelar a uno cancelaba al otro. Devuelve la pregunta para caja.
+ */
+function otraCuentaConEseNombre(nombreCuenta, r, j) {
+  const c = base().prepare("SELECT * FROM cuentas WHERE nombre_clave = ? AND estado = 'abierta'").get(claveDeCuenta(nombreCuenta));
+  if (!c || c.id === j.cuenta_id) return null;
+  const de = base().prepare(`
+    SELECT x.reta_id, x.nombre, t.titulo, t.fecha FROM retas_jugadores x JOIN retas t ON t.id = x.reta_id
+     WHERE x.cuenta_id = ? AND x.id <> ? ORDER BY x.id DESC LIMIT 1`).get(c.id, j.id);
+  // Dos jugadores de la MISMA reta no pueden compartir cuenta: cada quien
+  // paga su entrada. Pasa con dos números que acaban igual («Reta · …2222»).
+  const mismaReta = de?.reta_id === r.id;
+  const debe = buscarCuenta(c.id)?.totales.restante ?? 0;
+  const deQuien = !de ? `abierta en Mesas${c.abierta_nom ? ` por ${c.abierta_nom}` : ''}`
+    : mismaReta ? 'de otro jugador de esta misma reta'
+    : `de «${de.titulo}», ${fechaTexto(de.fecha)}`;
+  return {
+    cuentaId: c.id, cuenta: c.nombre, deQuien, debe, puedeJuntar: !mismaReta,
+    pregunta: `Ya hay una cuenta abierta «${c.nombre}» (${deQuien}${debe > 0 ? `, debe ${formatear(debe)}` : ''}). `
+      + (mismaReta ? 'No puede ser la misma cuenta: escribe su apellido o un apodo para distinguirlo.' : '¿Es la misma persona?'),
+  };
+}
+
+/**
+ * El nombre que caja escribió para distinguirlo («Carlos Luna», «Carlos (el
+ * alto)»). Igual que en Clientes, nombre + distintivo: si luego resulta que
+ * «Carlos» y «Carlos Luna» son el mismo, se unen en Clientes.
+ */
+function nombreQueLoDistingue(j, texto, r) {
+  const limpio = String(texto ?? '').replace(/^[\s\-–—•*·]+/, '').trim().replace(/\s+/g, ' ').slice(0, 40);
+  if (!limpio) throw alto('Escribe su apellido o un apodo para distinguirlo, por ejemplo «Carlos Luna» o «Carlos (el alto)».');
+  const k = plano(limpio);
+  if (k === plano(j.nombre)) throw alto('Ése es el mismo nombre: agrégale su apellido o un apodo, por ejemplo «Carlos Luna» o «Carlos (el alto)».');
+  if (j.pareja && plano(j.pareja) === k) throw alto('Ése es el nombre de su pareja: escribe otro.');
+  const otro = base().prepare(
+    'SELECT nombre FROM retas_jugadores WHERE reta_id = ? AND id <> ? AND (nombre_clave = ? OR nombre_chat = ?)'
+  ).get(r.id, j.id, k, k);
+  if (otro) throw alto(`Ya hay un «${otro.nombre}» en la lista de esta reta: escribe otro apellido o apodo.`);
+  return limpio;
+}
+
+/**
+ * Le pone el nombre nuevo en la lista de la reta (y en lo que ya jugó en
+ * ella). El del chat se guarda en `nombre_chat`: en el grupo sigue siendo
+ * «Carlos». En Clientes queda como otra persona, y esta reta se pasa a su
+ * ficha (al pegar el chat se le había apuntado al «Carlos» que ya existía).
+ * Devuelve su cliente.
+ */
+function ponerleOtroNombre(j, nuevo, r, usuario) {
+  const antes = j.nombre;
+  base().prepare('UPDATE retas_jugadores SET nombre = ?, nombre_clave = ?, nombre_chat = COALESCE(nombre_chat, ?) WHERE id = ?')
+    .run(nuevo, plano(nuevo), j.nombre_clave, j.id);
+  for (const p of base().prepare('SELECT id, equipo1, equipo2 FROM retas_partidos WHERE reta_id = ?').all(r.id)) {
+    const [e1, e2] = [p.equipo1, p.equipo2].map((e) => JSON.stringify(JSON.parse(e).map((n) => (n === antes ? nuevo : n))));
+    if (e1 !== p.equipo1 || e2 !== p.equipo2) base().prepare('UPDATE retas_partidos SET equipo1 = ?, equipo2 = ? WHERE id = ?').run(e1, e2, p.id);
+  }
+  // Si escribió en el grupo con su número, el número es suyo: se queda en su ficha.
+  const nuevoCli = registrarSinFallar({ nombre: nuevo, telefono: esTelefono(antes) ? antes : null, origen: 'reta' });
+  const viejoCli = registrarSinFallar({ nombre: antes, origen: 'reta' });
+  const sigueOtro = base().prepare(
+    'SELECT 1 FROM retas_jugadores WHERE reta_id = ? AND id <> ? AND (nombre_clave = ? OR nombre_chat = ?)'
+  ).get(r.id, j.id, plano(antes), plano(antes)) || jugadoresDe(r.id).some((x) => x.pareja && plano(x.pareja) === plano(antes));
+  if (nuevoCli && viejoCli && nuevoCli !== viejoCli && !sigueOtro) {
+    base().prepare("UPDATE OR IGNORE clientes_eventos SET cliente_id = ? WHERE cliente_id = ? AND tipo = 'reta' AND referencia = ?")
+      .run(nuevoCli, viejoCli, r.id);
+  }
+  anotarEvento({ tipo: 'reta.otro-nombre', referencia: `reta:${r.id}`, usuario,
+    detalle: { antes, ahora: nuevo, porque: 'ya había otra cuenta abierta con su nombre' } });
+  return nuevoCli;
+}
+
 /* ── Llegan ────────────────────────────────────────────────────────────── */
 
 /**
  * Llegó: se le abre su cuenta con la reta. Si la reta incluye bebida y caja
  * escogió cuál, se anota de cortesía (así sale en la comanda de barra y el
  * almacén sabe que se fue una cerveza, aunque no se cobre).
+ *
+ * Si ya hay otra cuenta abierta con su nombre, NO hace nada y contesta
+ * `{ reta, mismoNombre }`: la pantalla pregunta «¿Es la misma persona?» y
+ * vuelve a mandar «Llegó» con la respuesta:
+ *   · `juntarCon: <id de esa cuenta>` → «Sí, es él»: se junta en esa cuenta.
+ *   · `otroNombre: 'Carlos Luna'` → «No, es otro»: con ese nombre en la lista
+ *     y su propia cuenta «Reta · Carlos Luna» (si ése también choca, pregunta otra vez).
  */
-export function llego({ id, jugadorId, productoId = null, detalle = '', usuario, ahora = Date.now() }) {
+export function llego({ id, jugadorId, productoId = null, detalle = '', juntarCon = null, otroNombre = null, usuario, ahora = Date.now() }) {
   const f = exigirReta(id, ['abierta', 'jugando']);
   const r = comoReta(f);
   return enTransaccion(() => {
-    const j = base().prepare('SELECT * FROM retas_jugadores WHERE id = ? AND reta_id = ?').get(jugadorId, id);
+    let j = base().prepare('SELECT * FROM retas_jugadores WHERE id = ? AND reta_id = ?').get(jugadorId, id);
     if (!j) throw alto('Ese jugador no está en la lista.');
     // Si caja le canceló la cuenta por error en Mesas, tocar «Llegó» otra vez
     // le abre una nueva. Antes se quedaba fuera de la reta sin remedio: ni
@@ -927,7 +1064,22 @@ export function llego({ id, jugadorId, productoId = null, detalle = '', usuario,
     // clientes que sólo tienen teléfono. En la lista de la reta (caja) sigue
     // el número completo.
     const enMesas = (n) => (esTelefono(n) ? `…${normalizarTelefono(n).slice(-4)}` : n);
-    const { cuenta } = abrirCuenta({ nombre: `Reta · ${enPareja ? `${enMesas(j.nombre)} y ${enMesas(j.pareja)}` : enMesas(j.nombre)}`, usuario });
+    const nombreDeSuCuenta = (n) => `Reta · ${enPareja ? `${enMesas(n)} y ${enMesas(j.pareja)}` : enMesas(n)}`;
+
+    // ¿Ya hay otra cuenta abierta con ese nombre? Caja decide si es él.
+    const nombre = otroNombre != null ? nombreQueLoDistingue(j, otroNombre, r) : j.nombre;
+    const choque = otraCuentaConEseNombre(nombreDeSuCuenta(nombre), r, j);
+    if (choque) {
+      // Sin respuesta (o la cuenta por la que se preguntó ya no es ésa): se pregunta.
+      if (Number(juntarCon) !== choque.cuentaId) return { reta: buscarReta(id, ahora), mismoNombre: { ...choque, nombre } };
+      if (!choque.puedeJuntar) throw alto('Esa cuenta es de otro jugador de esta misma reta: no se pueden juntar. Escribe su apellido o un apodo para distinguirlo.');
+    }
+    let suCliente = null;
+    if (nombre !== j.nombre) {
+      suCliente = ponerleOtroNombre(j, nombre, r, usuario);
+      j = base().prepare('SELECT * FROM retas_jugadores WHERE id = ?').get(jugadorId);
+    }
+    const { cuenta } = abrirCuenta({ nombre: nombreDeSuCuenta(j.nombre), usuario });
     const l = base().prepare(`
       INSERT INTO lineas (cuenta_id, producto_id, nombre, icono, familia, detalle, precio, cant, comandada_cant, anotada_por, anotada_nom)
       VALUES (?, NULL, ?, '🏆', ?, ?, ?, ?, ?, ?, ?)
@@ -939,7 +1091,7 @@ export function llego({ id, jugadorId, productoId = null, detalle = '', usuario,
       UPDATE retas_jugadores SET llego = 1, llego_ms = ?, estado = 'dentro', cuenta_id = ?, linea_id = ? WHERE id = ?
     `).run(ahora, cuenta.id, Number(l.lastInsertRowid), jugadorId);
     for (const quien of enPareja ? [j.nombre, j.pareja] : [j.nombre]) {
-      const cli = registrarSinFallar({ nombre: quien, origen: 'reta' });
+      const cli = (quien === j.nombre && suCliente) || registrarSinFallar({ nombre: quien, origen: 'reta' });
       vincularCuenta(cli, cuenta.id);
       anotarEventoCliente(cli, 'reta', id, r.fecha);
     }
@@ -953,7 +1105,8 @@ export function llego({ id, jugadorId, productoId = null, detalle = '', usuario,
     }
     tocar(cuenta.id);
     if (r.cobro === 'repartir') repartirRenta(id);
-    anotarEvento({ tipo: 'reta.llego', referencia: `reta:${id}`, usuario, detalle: { nombre: j.nombre, cuentaId: cuenta.id } });
+    anotarEvento({ tipo: 'reta.llego', referencia: `reta:${id}`, usuario,
+      detalle: { nombre: j.nombre, cuentaId: cuenta.id, ...(choque ? { juntoCon: choque.cuenta } : {}) } });
     return buscarReta(id, ahora);
   });
 }
@@ -968,24 +1121,39 @@ export function repartirRenta(id) {
   const r = comoReta(filaReta(id));
   if (r.cobro !== 'repartir') return;
   const jugadores = jugadoresDe(id);
-  const partes = repartoPendiente(r, jugadores);
   const filas = base().prepare(
     'SELECT id, linea_id, cuenta_id FROM retas_jugadores WHERE reta_id = ? AND llego = 1 ORDER BY llego_ms, id'
   ).all(id);
-  let persona = 0;
-  for (const x of filas) {
-    const j = jugadores.find((y) => y.id === x.id);
-    // Nunca se toca lo que ya se cobró, se abonó o se canceló: el ticket ya
-    // salió con ese precio (antes una cuenta cobrada bajaba de $256 a $213
-    // y otra con $500 a cuenta quedaba con saldo negativo).
-    if (!j || j.cuentaCancelada || j.fijo || !x.linea_id) continue;
-    // El renglón de una pareja vale por dos: toma la parte de su primera
-    // persona y avanza dos lugares.
-    const parte = partes[Math.min(persona, partes.length - 1)];
-    persona += r.formato === 'parejas' && j.pareja ? 2 : 1;
-    base().prepare('UPDATE lineas SET precio = ? WHERE id = ?').run(parte, x.linea_id);
+  // Nunca se toca lo que ya se cobró, se abonó o se canceló: el ticket ya
+  // salió con ese precio (antes una cuenta cobrada bajaba de $256 a $213
+  // y otra con $500 a cuenta quedaba con saldo negativo).
+  const aPoner = filas.map((x) => ({ x, j: jugadores.find((y) => y.id === x.id) }))
+    .filter(({ x, j }) => j && !j.cuentaCancelada && !j.fijo && x.linea_id);
+  // El renglón de una pareja vale por dos personas. Antes tomaba la parte de
+  // su primera persona por dos y, si el centavo de más caía en ella, la suma
+  // de las cuentas se pasaba de la renta: `repartirPorRenglon` lo evita.
+  const pesos = aPoner.map(({ j }) => (r.formato === 'parejas' && j.pareja ? 2 : 1));
+  const { total, faltan } = pendienteDeRenta(r, jugadores);
+  const precios = repartirPorRenglon(total, pesos, Math.max(0, faltan - pesos.reduce((s, w) => s + w, 0)));
+  aPoner.forEach(({ x }, i) => {
+    base().prepare('UPDATE lineas SET precio = ? WHERE id = ?').run(precios[i], x.linea_id);
     tocar(x.cuenta_id);
-  }
+  });
+}
+
+/**
+ * Se canceló en Mesas la cuenta de alguien de una reta: ya no juega ni paga,
+ * y su parte de la renta repartida se reparte AL MOMENTO entre los que no han
+ * pagado. Antes esperaba a la siguiente llegada, lista o cierre; si mientras
+ * tanto los demás pagaban, esa parte la ponía el bar. Lo llama la ruta de
+ * cancelar cuenta (`servidor/rutas/cuentas.js`), dentro de su folio.
+ */
+export function despuesDeCancelarCuentaDeReta(cuentaId) {
+  const retas = base().prepare(`
+    SELECT DISTINCT j.reta_id FROM retas_jugadores j JOIN retas r ON r.id = j.reta_id
+     WHERE j.cuenta_id = ? AND r.estado <> 'cancelada' AND r.cobro = 'repartir'`).all(cuentaId);
+  for (const { reta_id: id } of retas) repartirRenta(id);
+  return retas.map((x) => x.reta_id);
 }
 
 /**

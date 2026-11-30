@@ -16,6 +16,7 @@ import {
   marcarComandado, cancelarCuenta, marcarCuentaImpresa,
 } from '../../datos/repos/cuentas.js';
 import { antesDeCancelarCuenta, despuesDeCancelarCuenta } from '../../datos/repos/canchas.js';
+import { despuesDeCancelarCuentaDeReta } from '../../datos/repos/retas.js';
 import { cerrarSiYaQuedoPagada, avisarSiSeCerro } from './cobro.js';
 import { exigir } from '../auth.js';
 import { conFolio } from '../idempotencia.js';
@@ -205,6 +206,9 @@ export function registrarRutasCuentas(app) {
 
       const hecha = cancelarCuenta({ cuentaId, motivo, seConsumio: !!seConsumio, usuario });
       despuesDeCancelarCuenta(cuentaId, motivo);
+      // Si era de una reta con la renta repartida, los demás absorben su parte
+      // ya, no hasta la siguiente llegada (si pagaban antes, la ponía el bar).
+      despuesDeCancelarCuentaDeReta(cuentaId);
       return hecha;
     });
     avisarATodos('canchas.cambio', {});

@@ -343,7 +343,7 @@ function htmlLlegadas(r) {
     <div class="jugadores-reta">${anotados.map((j) => `<div class="jug-reta${j.llego ? ' llego' : ''}">
       <div class="top"><b>${esc(j.nombre)}${r.formato === 'parejas' && j.pareja ? ` 🤝 ${esc(j.pareja)}` : ''}</b>${j.seFue ? '<span class="chip chip-fin">se fue</span>' : ''}${j.cuentaCancelada ? '<span class="chip chip-pala">cuenta cancelada</span>' : j.pago ? '<span class="chip chip-juego">pagó</span>' : j.llego ? '<span class="chip chip-termino">por pagar</span>' : j.estado === 'espera' ? '<span class="chip chip-fin">en espera</span>' : '<span class="chip chip-libre">no ha llegado</span>'}</div>
       ${j.cuentaCancelada ? '<span class="poco">Su cuenta se canceló en Mesas: no juega ni paga. Si fue un error, toca «Llegó» y se le abre otra.</span>'
-        : j.llego ? `<span class="poco">⛓ Reta · ${esc(j.nombre)}${j.precio != null ? ` — ${j.cortesia ? 'de cortesía' : formatear(j.precio)}` : ''}</span>` : ''}
+        : j.llego ? `<span class="poco">⛓ ${esc(j.cuentaNombre ?? `Reta · ${j.nombre}`)}${j.precio != null ? ` — ${j.cortesia ? 'de cortesía' : formatear(j.precio)}` : ''}</span>` : ''}
       <div class="acc">${(!j.llego || j.cuentaCancelada) && operar() ? `<button class="btn btn-oscuro" data-r="llego" data-id="${j.id}">Llegó</button>`
         : j.llego && !j.pago ? `<button class="btn" data-r="cuenta" data-id="${j.cuentaId}">Abrir su cuenta</button>` : ''}
         ${j.llego && !j.cuentaCancelada && operar() && r.estado !== 'cerrada' ? `<button class="btn btn-chico" data-r="${j.seFue ? 'regreso' : 'se-fue'}" data-id="${j.id}">${j.seFue ? '↩ Regresó' : 'Se fue'}</button>` : ''}</div></div>`).join('')}</div>
@@ -536,10 +536,12 @@ function htmlTabla(r) {
 }
 
 function htmlCierre(r) {
-  const sinPagar = r.jugadores.filter((j) => j.llego && !j.pago);
+  // Lo dice el servidor: quien tiene la cuenta cancelada no debe nada (antes
+  // salía aquí aunque no hubiera cuenta que cobrarle).
+  const sinPagar = r.faltanDePagar ?? [];
   return `<div class="dos-cajas">
     <div class="caja-config"><h3>🏆 Ganadores</h3>${htmlTabla(r)}
-      ${sinPagar.length ? `<p class="nota-roja">⚠ Falta que paguen: ${sinPagar.map((j) => esc(j.nombre)).join(', ')}. Sus cuentas siguen abiertas en Mesas.</p>` : r.llegaron ? '<p class="nota-verde">✓ Todos pagaron.</p>' : ''}
+      ${sinPagar.length ? `<p class="nota-roja">⚠ Falta que paguen: ${sinPagar.map(esc).join(', ')}. Sus cuentas siguen abiertas en Mesas.</p>` : r.llegaron ? '<p class="nota-verde">✓ Todos pagaron.</p>' : ''}
       ${r.estado !== 'cerrada' && operar() ? '<button class="btn btn-ambar" data-r="cerrar">Cerrar la reta y liberar las canchas</button>' : ''}</div>
     <div class="caja-config"><h3>El mensaje de resultados</h3><div class="mensaje-wa">${esc(r.textos.resultados)}</div>
       <button class="btn btn-wa" data-r="copiar" data-texto="resultados">📋 Copiar para WhatsApp</button></div></div>`;
@@ -651,7 +653,13 @@ async function tocarVivo(que, b, r) {
   if (que === 'vivo-acomodar') return mover({ accion: 'acomodar' });
   if (que === 'vivo-vaciar') return mover({ accion: 'vaciar', cancha: Number(b.dataset.c) });
   if (que === 'vivo-terminar') {
-    const c = r.vivo.canchas.find((x) => x.cancha === Number(b.dataset.c));
+    const c = r.vivo?.canchas.find((x) => x.cancha === Number(b.dataset.c));
+    // La cancha ya no es de la reta (otra pantalla la quitó en ⚙️ Ajustes y
+    // aquí todavía se veía): antes el toque tronaba sin decir nada.
+    if (!c) {
+      avisar('Esa cancha ya no es de esta reta: la quitaron en ⚙️ Ajustes, quizá en otra pantalla. Los que estaban ahí pasaron a esperar su turno.', true);
+      return cargar();
+    }
     const hayGanador = r.marcadores && c.p[0] !== c.p[1];
     // No es torneo: quién se queda en la cancha lo deciden ellos (o caja) cada vez.
     const quedan = await ventana({
@@ -848,7 +856,61 @@ async function llegoVentana(r, jugadorId) {
     detalle = await preguntarOpciones(prod);
     if (detalle === null) return;
   }
-  return mandar(`/api/retas/${r.id}/llego`, { jugadorId, productoId: productoId || null, detalle }, `${j.nombre} llegó: su cuenta ya está abierta en Mesas`);
+  return mandarLlego(r, j, { jugadorId, productoId: productoId || null, detalle });
+}
+
+/**
+ * «Llegó», con la pregunta de los nombres repetidos (Rosendo, 30-nov-2026).
+ * En Mesas sólo puede haber una cuenta abierta con cada nombre: si ya hay
+ * otra «Reta · Carlos» (de otra reta, de otro día), el servidor no hace nada
+ * y contesta `mismoNombre`. Caja decide: «Sí, es él» la junta en esa cuenta;
+ * «No, es otro» le pone apellido o apodo y tiene la suya. La decisión viaja
+ * en la misma petición, así que dos tablets no se pisan.
+ */
+async function mandarLlego(r, j, cuerpo) {
+  for (;;) {
+    let hecho;
+    try {
+      hecho = await api.enviar(`/api/retas/${r.id}/llego`, cuerpo);
+    } catch (e) {
+      avisar(e.message, true);
+      // Si lo que no sirvió fue el nombre nuevo («ya hay un Gil»), se vuelve a pedir.
+      if (!cuerpo.otroNombre) return null;
+      const otro = await pedirOtroNombre(cuerpo.otroNombre);
+      if (!otro) return null;
+      cuerpo = { ...cuerpo, otroNombre: otro };
+      continue;
+    }
+    if (hecho.reta) { R.reta = hecho.reta; recibido = Date.now(); }
+    try { R.lista = (await api.obtener('/api/retas')).retas; } catch { /* la lista se pone al día con el siguiente aviso */ }
+    repintar();
+    const m = hecho.mismoNombre;
+    if (!m) {
+      const ya = hecho.reta?.jugadores.find((x) => x.id === j.id);
+      avisar(`${ya?.nombre ?? j.nombre} llegó: su cuenta ya está abierta en Mesas`);
+      return hecho;
+    }
+    const decision = await ventana({
+      titulo: m.puedeJuntar ? '¿Es la misma persona?' : 'Dos jugadores con el mismo nombre',
+      cuerpo: `<p class="texto-ventana">${esc(m.pregunta)}</p>
+        ${m.puedeJuntar ? `<p class="poco"><b>Sí, es él:</b> su reta se suma a esa cuenta y paga todo junto.<br>
+          <b>No, es otro:</b> le pones su apellido o un apodo y tiene su propia cuenta.</p>` : ''}`,
+      botones: [{ texto: 'Cancelar', valor: null }, { texto: 'No, es otro', valor: 'otro' },
+        ...(m.puedeJuntar ? [{ texto: 'Sí, es él', valor: 'juntar', clase: 'btn-ambar' }] : [])],
+    });
+    if (!decision) return null;
+    if (decision === 'juntar') { cuerpo = { ...cuerpo, juntarCon: m.cuentaId }; continue; }
+    const otro = await pedirOtroNombre(m.nombre ?? j.nombre);
+    if (!otro) return null;
+    cuerpo = { ...cuerpo, otroNombre: otro, juntarCon: null };
+  }
+}
+
+/** «No, es otro»: su nombre con apellido o apodo, como en Clientes. */
+function pedirOtroNombre(actual) {
+  // Si llegó del chat con su número, se escribe el nombre desde cero.
+  const base = /^[+\d…]/.test(actual) ? '' : `${String(actual).replace(/\s+\(.*\)$/, '')} `;
+  return pedirTexto('No, es otro', `¿Cómo lo distinguimos? Con su apellido o un apodo, por ejemplo «${base.trim() || 'Pepe'} Luna» o «${base.trim() || 'Pepe'} (el alto)». Así sale en la lista y en su cuenta.`, { valor: base });
 }
 
 async function ventanaTele(retaId = null) {

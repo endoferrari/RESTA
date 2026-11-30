@@ -41,7 +41,7 @@ after(() => { cerrarBase(); rmSync(CARPETA, { recursive: true, force: true }); }
 /* ── 1 · La renta entre los que llegaron ───────────────────────────────── */
 
 test('renta repartida: al empezar, se reparte sólo entre los que llegaron', () => {
-  const r = R.crearReta({ fecha: '2026-12-07', inicio: h(14), fin: h(16), canchas: [1], max: 12, cobro: 'repartir', usuario: CAJA, ahora: a(1, 10) });
+  const r = R.crearReta({ fecha: '2026-12-07', inicio: h(14), fin: h(16), canchas: [1], max: 12, cobro: 'repartir', organiza: 'resta', usuario: CAJA, ahora: a(1, 10) });
   let x = R.guardarLista({ id: r.id, texto: chat(['A: yo', 'B: yo', 'C: yo', 'D: yo', 'E: yo', 'F: yo', 'G: yo', 'H: yo']), usuario: CAJA }).reta;
   for (const n of ['A', 'B', 'C', 'D']) x = R.llego({ id: r.id, jugadorId: x.jugadores.find((j) => j.nombre === n).id, usuario: CAJA });
   // Antes de empezar: entre los 8 anotados.
@@ -53,7 +53,7 @@ test('renta repartida: al empezar, se reparte sólo entre los que llegaron', () 
 });
 
 test('renta repartida: si uno pagó temprano, los demás pagan lo que FALTA (nunca de más)', () => {
-  const r = R.crearReta({ fecha: '2026-12-08', inicio: h(14), fin: h(16), canchas: [1], max: 12, cobro: 'repartir', usuario: CAJA, ahora: a(1, 10) });
+  const r = R.crearReta({ fecha: '2026-12-08', inicio: h(14), fin: h(16), canchas: [1], max: 12, cobro: 'repartir', organiza: 'resta', usuario: CAJA, ahora: a(1, 10) });
   let x = R.guardarLista({ id: r.id, texto: chat(['P1: yo', 'P2: yo']), usuario: CAJA }).reta;
   x = R.llego({ id: r.id, jugadorId: x.jugadores[0].id, usuario: CAJA });
   const p1 = x.jugadores[0];
@@ -69,7 +69,7 @@ test('renta repartida: si uno pagó temprano, los demás pagan lo que FALTA (nun
 /* ── 2 · Se fue ────────────────────────────────────────────────────────── */
 
 test('«se fue»: ya no sale en las rondas que faltan, su cuenta no se toca, y puede regresar', () => {
-  const r = R.crearReta({ fecha: '2026-12-09', inicio: h(14), fin: h(16), canchas: [1], max: 12, precio: 15000, usuario: CAJA, ahora: a(1, 10) });
+  const r = R.crearReta({ fecha: '2026-12-09', inicio: h(14), fin: h(16), canchas: [1], max: 12, precio: 15000, organiza: 'resta', usuario: CAJA, ahora: a(1, 10) });
   let x = R.guardarLista({ id: r.id, texto: chat(['J1: yo', 'J2: yo', 'J3: yo', 'J4: yo', 'J5: yo']), usuario: CAJA }).reta;
   for (const j of x.jugadores) R.llego({ id: r.id, jugadorId: j.id, usuario: CAJA });
   R.armarRondas({ id: r.id, usuario: CAJA });
@@ -350,7 +350,7 @@ test('reta libre sin marcadores: sólo lista, llegadas y cuentas', () => {
 });
 
 test('una reta normal sigue igual, y la raya de una lista pegada no queda en el nombre', () => {
-  const r = R.crearReta({ fecha: '2026-12-15', inicio: h(8), fin: h(10), canchas: [1], max: 12, usuario: CAJA, ahora: a(1, 10) });
+  const r = R.crearReta({ fecha: '2026-12-15', inicio: h(8), fin: h(10), canchas: [1], max: 12, organiza: 'resta', usuario: CAJA, ahora: a(1, 10) });
   assert.equal(r.organiza, 'resta');
   assert.equal(r.marcadores, true);
   const x = R.guardarLista({ id: r.id, texto: '1. - Oscar González\n2. - Carlos Ruiz.\n3. • Jesus R.', usuario: CAJA }).reta;
@@ -404,7 +404,7 @@ test('canchas en vivo: poner, intercambiar, puntos con − y ＋, terminar y dec
 });
 
 test('canchas en vivo en una reta con rondas: marcador con ＋ y cambiar a un jugador por el que descansa', () => {
-  const r = R.crearReta({ fecha: '2026-12-17', inicio: h(8), fin: h(10), canchas: [1], max: 12, precio: 15000, usuario: CAJA, ahora: a(1, 10) });
+  const r = R.crearReta({ fecha: '2026-12-17', inicio: h(8), fin: h(10), canchas: [1], max: 12, precio: 15000, organiza: 'resta', usuario: CAJA, ahora: a(1, 10) });
   let x = R.guardarLista({ id: r.id, texto: chat(['R1: yo', 'R2: yo', 'R3: yo', 'R4: yo', 'R5: yo']), usuario: CAJA }).reta;
   for (const j of x.jugadores) R.llego({ id: r.id, jugadorId: j.id, usuario: CAJA });
   R.armarRondas({ id: r.id, usuario: CAJA });
@@ -421,7 +421,7 @@ test('canchas en vivo en una reta con rondas: marcador con ＋ y cambiar a un ju
 /* ── Que jueguen todos: 3 canchas, 1 contra 1 y ajustes (30-nov-2026) ──── */
 
 test('reta de 7 con 3 canchas: un 2 contra 2 y un 1 contra 1; se mete al que descansa en la cancha libre', () => {
-  const r = R.crearReta({ fecha: '2026-12-18', inicio: h(8), fin: h(10), canchas: [1, 2, 3], max: 18, precio: 15000, usuario: CAJA, ahora: a(1, 10) });
+  const r = R.crearReta({ fecha: '2026-12-18', inicio: h(8), fin: h(10), canchas: [1, 2, 3], max: 18, precio: 15000, organiza: 'resta', usuario: CAJA, ahora: a(1, 10) });
   let x = R.guardarLista({ id: r.id, texto: chat(['S1: yo', 'S2: yo', 'S3: yo', 'S4: yo', 'S5: yo', 'S6: yo', 'S7: yo']), usuario: CAJA }).reta;
   for (const j of x.jugadores) R.llego({ id: r.id, jugadorId: j.id, usuario: CAJA });
   x = R.armarRondas({ id: r.id, usuario: CAJA });
