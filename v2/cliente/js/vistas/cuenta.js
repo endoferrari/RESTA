@@ -18,6 +18,7 @@ import { estado, puede, producto } from '../estado.js';
 import { $, esc, avisar, ventana, confirmar, pedirTexto } from '../ui.js';
 import { laComandaImprime } from './impresora.js';
 import { pintarFranjaDeCuenta } from './canchas.js';
+import { apartar } from './por-cobrar.js';
 import { formatear } from '/nucleo/dinero.js';
 import { preguntaAplica, resumirEleccion } from '/nucleo/opciones.js';
 
@@ -67,6 +68,9 @@ export function iniciarCuenta(cuandoVuelva) {
   $('boton-comandar').addEventListener('click', mandarComanda);
   $('boton-pedir-cuenta').addEventListener('click', pedirLaCuenta);
   $('boton-cancelar-cuenta').addEventListener('click', cancelar);
+  $('boton-apartar-cuenta').addEventListener('click', async () => {
+    if (await apartar(estado.cuenta)) alVolver?.();
+  });
 }
 
 /* ── Pintar ────────────────────────────────────────────────────────────── */
@@ -303,6 +307,9 @@ function pintarBotones() {
   $('boton-ir-cobrar').hidden = !puede('cobro.registrar');
   $('boton-pedir-cuenta').hidden = !puede('cuenta.imprimir');
   $('boton-cancelar-cuenta').hidden = !puede('cuenta.cancelar');
+  // 📌 Apartar sólo tiene sentido si algo se debe: una cuenta vacía se
+  // cancela, una pagada se cierra sola.
+  $('boton-apartar-cuenta').hidden = !puede('cuenta.apartar') || c.totales.restante <= 0;
 }
 
 /* ── Tocar cosas ───────────────────────────────────────────────────────── */

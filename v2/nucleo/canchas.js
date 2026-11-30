@@ -116,6 +116,11 @@ export function normalizarConfig(entrada = {}) {
     canchas: [],
   };
   if (cfg.cierra <= cfg.abre) { cfg.abre = f.abre; cfg.cierra = f.cierra; }
+  // Más de 24 horas entre abrir y cerrar se encima consigo mismo (ver
+  // problemaDeHorario). Guardarlo ya no se deja; esto es para un horario que
+  // quedó guardado antes de esa regla: se recorre la hora de ABRIR, porque la
+  // de cerrar es la que hace que la noche del bar llegue a la madrugada.
+  if (cfg.cierra - cfg.abre > 24 * 60) cfg.abre = cfg.cierra - 24 * 60;
   if (cfg.palasDanadas > cfg.palas) cfg.palasDanadas = cfg.palas;
 
   for (const u of UNIDADES) {
@@ -139,6 +144,48 @@ export function normalizarConfig(entrada = {}) {
   });
 
   return cfg;
+}
+
+/** «24:00», «2:00 de la madrugada» o «23:30»: la hora de cerrar como se dice en el bar. */
+export function textoCierre(cierra) {
+  if (cierra === 24 * 60) return '24:00';
+  return cierra > 24 * 60 ? `${textoHora(cierra)} de la madrugada` : textoHora(cierra);
+}
+
+/**
+ * ¿El horario que se quiere guardar tiene sentido? Devuelve el aviso para la
+ * persona, o null si está bien.
+ *
+ * Lo que se rechaza es que entre abrir y cerrar haya MÁS DE 24 HORAS. Con
+ * «abren 0:00, cierran 2:00 de la madrugada», de 0:00 a 2:00 existe dos
+ * veces: como madrugada de la noche anterior (minuto 1440–1560 del día de
+ * ayer) y como mañana de hoy (minuto 0–120). Son la misma hora del reloj, así
+ * que la agenda deja apartar la misma cancha dos veces a la misma hora, una
+ * en cada día, y el reloj no sabe a cuál de los dos le toca la tarifa.
+ *
+ * También se avisa cuando la hora de cerrar queda antes de la de abrir: hasta
+ * ahora se regresaba en silencio al horario de fábrica (8:00 a 24:00), y quien
+ * quiso escoger «la 1:00 de la madrugada» y tocó «1:00» nunca supo por qué su
+ * horario no se guardó.
+ */
+export function problemaDeHorario(entrada = {}) {
+  const f = CONFIG_FABRICA;
+  const abre = entero(entrada?.abre, 0, 23 * 60, f.abre);
+  const cierra = entero(entrada?.cierra, 60, 30 * 60, f.cierra);
+
+  if (cierra <= abre) {
+    return `Cierran (${textoCierre(cierra)}) antes de abrir (${textoHora(abre)}). ` +
+      'Si cierran pasada la medianoche, escoge en «Cierran» la hora que dice «de la madrugada».';
+  }
+  if (cierra - abre > 24 * 60) {
+    const tope = cierra - 24 * 60;
+    return `Abren a las ${textoHora(abre)} y cierran a las ${textoCierre(cierra)}: son ` +
+      `${textoDuracion(cierra - abre)} y el día sólo tiene 24. De ${textoHora(abre)} a ${textoHora(tope)} ` +
+      'contaría dos veces —como madrugada de la noche anterior y como mañana del día siguiente— y se ' +
+      'podría apartar la misma cancha dos veces a la misma hora. ' +
+      `Para cerrar a las ${textoCierre(cierra)}, que abran a las ${textoHora(tope)} o más tarde.`;
+  }
+  return null;
 }
 
 /* ── Fechas y horas ──────────────────────────────────────────────────────── */

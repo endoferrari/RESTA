@@ -65,8 +65,9 @@ function cancha(t, n) { return t.canchas.find((c) => c.numero === n)?.nombre ?? 
 
 function tarjeta(t, p) {
   const ganaA = p.jugado && p.puntosA > p.puntosB, ganaB = p.jugado && p.puntosB > p.puntosA;
+  // Un regalado (el rival se retiró) ocupa su lugar del rol, pero nadie lo juega.
   return `<div class="tb-cancha">
-    <div class="tb-cancha-cab"><span>${esc(cancha(t, p.cancha))}</span><span>${esc(p.etiqueta)}</span></div>
+    <div class="tb-cancha-cab"><span>${esc(cancha(t, p.cancha))}</span><span>${esc(p.etiqueta)}${p.wo ? ' · sin jugar, se retiró' : ''}</span></div>
     <div class="tb-equipo ${ganaA ? 'gana' : ''}"><span class="tb-nombres">${esc(p.nombreA)}</span><span class="tb-pts">${p.puntosA ?? ''}</span></div>
     <div class="tb-equipo ${ganaB ? 'gana' : ''}"><span class="tb-nombres">${esc(p.nombreB)}</span><span class="tb-pts">${p.puntosB ?? ''}</span></div>
   </div>`;
@@ -76,22 +77,36 @@ function htmlRol(t) {
   const j = t.juego;
   // Una liga sin liguilla, ya cerrada, no trae «juego»: igual hay campeón que enseñar.
   if (!j && t.estado !== 'cerrado') return '<p class="tb-espera">El rol todavía no está listo.</p>';
-  // Ya terminó: los campeones, no «empiezan a las…».
+  // Ya terminó: los campeones, no «empiezan a las…». El servidor dice quién
+  // ganó cada copa o, en una liga sin liguilla, cada división (sin contar a
+  // las retiradas). Antes la liga enseñaba sólo al 1.º de la división A, aunque
+  // se hubiera retirado.
   if (t.estado === 'cerrado') {
+    const campeones = t.campeones ?? t.llaves.map((l) => ({ titulo: l.nombre, campeon: l.campeon, subcampeon: l.subcampeon }));
     return `<div class="tb-ronda"><div class="tb-ronda-num"><small>terminó</small>¡Gracias por jugar!</div></div>
-      ${t.llaves.map((l) => `<div class="tb-sigue"><h3>${esc(l.nombre)}</h3><ul style="--n:1"><li>🏆 ${esc(l.campeon ?? '')}<small>${l.subcampeon ? `2.º ${esc(l.subcampeon)}` : ''}</small></li></ul></div>`).join('')
-        || (t.tablas[0] ? `<div class="tb-sigue"><h3>Campeones</h3><ul style="--n:1"><li>🏆 ${esc(t.tablas[0].filas[0]?.nombre ?? '')}</li></ul></div>` : '')}`;
+      ${campeones.map((c) => `<div class="tb-sigue"><h3>${esc(c.titulo)}</h3><ul style="--n:1"><li>🏆 ${esc(c.campeon ?? '')}<small>${c.subcampeon ? `2.º ${esc(c.subcampeon)}` : ''}</small></li></ul></div>`).join('')}`;
   }
   const actual = j.empezo ? j.lista[j.actual - 1] : j.lista[0];
-  const siguen = j.lista.slice(j.empezo ? j.actual : 1, (j.empezo ? j.actual : 1) + 2);
+  // «Sigue»: sólo lo que de verdad se va a jugar. Un regalado por retiro no
+  // se anuncia (la pareja creía que le tocaba), y un turno que se quedó sin
+  // partidos (en la liga, al agregar un turno por jornada) no sale vacío.
+  const siguen = j.lista.slice(j.empezo ? j.actual : 1)
+    .map((k) => ({ ...k, partidos: k.partidos.filter((p) => !p.wo) }))
+    .filter((k) => k.partidos.length).slice(0, 2);
   const atraso = j.empezo && j.atraso > 0 ? ` · vamos ${j.atraso} min tarde` : '';
-  const fin = j.lista.length ? j.lista[j.lista.length - 1].hora + j.minutos : null;
+  // En la liga, «terminan» es la jornada de hoy, no la última de la temporada.
+  const delDia = actual?.jornada ? j.lista.filter((k) => k.jornada === actual.jornada && k.partidos.length) : j.lista;
+  const fin = delDia.length ? delDia[delDia.length - 1].hora + j.minutos : null;
+  // Otra jornada es otro día: se dice cuál, no «turno 3 · 19:00» como si fuera hoy.
+  const cuando = (k) => (k.jornada && k.jornada !== actual?.jornada
+    ? `jornada ${k.jornada}${k.fechaTexto ? `, ${esc(k.fechaTexto)}` : ''} · turno ${k.local}`
+    : `turno ${k.local ?? k.numero}`);
   return `<div class="tb-ronda">
       <div class="tb-ronda-num"><small>${esc(j.que)}${actual?.jornada ? ` · jornada ${actual.jornada}, ${esc(actual.fechaTexto ?? '')}` : ''}${j.empezo ? '' : ' · empieza a las ' + hora(actual?.hora)}</small>Turno ${actual?.local ?? actual?.numero ?? '–'} de ${actual?.local ? t.porJornada : j.total}</div>
       <div class="tt-fin">Terminan ≈ <b>${hora(fin)}</b>${atraso}</div>
     </div>
     <div class="tb-canchas" style="--n:${Math.max(t.canchas.length, actual?.partidos.length ?? 0)}">${(actual?.partidos ?? []).map((p) => tarjeta(t, p)).join('')}</div>
-    ${siguen.map((k) => `<div class="tb-sigue"><h3>Sigue · turno ${k.numero} · ${hora(k.hora)}</h3>
+    ${siguen.map((k) => `<div class="tb-sigue"><h3>Sigue · ${cuando(k)} · ${hora(k.hora)}</h3>
       <ul style="--n:${t.canchas.length}">${k.partidos.map((p) => `<li>${esc(p.nombreA)} <small>vs</small> ${esc(p.nombreB)}<small>${esc(cancha(t, p.cancha))} · ${esc(p.etiqueta)}</small></li>`).join('')}</ul></div>`).join('')}`;
 }
 

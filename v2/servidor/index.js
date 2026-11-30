@@ -33,8 +33,10 @@ import { registrarRutasTorneos } from './rutas/torneos.js';
 import { registrarRutasRanking } from './rutas/ranking.js';
 import { registrarRutasClientes } from './rutas/clientes.js';
 import {
-  arrancarRespaldoAutomatico, detenerRespaldoAutomatico, respaldarAhora,
+  arrancarRespaldoAutomatico, detenerRespaldoAutomatico, respaldarAhora, RESPALDO_CADA_MINUTOS,
 } from '../datos/respaldo.js';
+import { cerrarSesionesSinUso, horasParaPedirPin } from '../datos/repos/usuarios.js';
+import { anotarEvento } from '../datos/repos/eventos.js';
 import { alCambiarEstado } from '../impresion/index.js';
 import { alAvanzarLaDescarga } from './actualizaciones.js';
 import { registrarTiempoReal, avisarATodos } from './tiempo-real.js';
@@ -164,7 +166,7 @@ export async function crearServidor() {
   // resultado entero —la cuenta completa, unos 2 KB— para contestar igual si
   // la misma petición llega repetida. Un reintento llega en segundos, pero
   // `limpiarFoliosViejos()` nunca se llamaba: la base crecía ~2 KB por cada
-  // cerveza anotada, para siempre, y cada respaldo de cada hora copiaba todo
+  // cerveza anotada, para siempre, y cada respaldo automático copiaba todo
   // eso. Se limpia al arrancar y luego cada 6 horas (deja los de 3 días).
   const limpiarFolios = () => {
     try { limpiarFoliosViejos(); } catch { /* limpiar es de lujo; atender no */ }
@@ -173,6 +175,28 @@ export async function crearServidor() {
   const relojFolios = setInterval(limpiarFolios, 6 * 60 * 60 * 1000);
   relojFolios.unref?.();
   app.addHook('onClose', async () => clearInterval(relojFolios));
+
+  // «Pedir el PIN otra vez después de N horas sin usar la tablet»
+  // (Configuración → Quién entra, apagado de fábrica). Encendido, se revisa
+  // al arrancar y cada 10 minutos: con 4 horas como lo más corto, diez
+  // minutos de más no los nota nadie, y revisar es una consulta de nada.
+  // Si la laptop estuvo apagada toda la noche, al prender ya se cierran las
+  // de ayer.
+  const vencerSesiones = () => {
+    try {
+      const cerradas = cerrarSesionesSinUso();
+      if (cerradas > 0) {
+        anotarEvento({ tipo: 'sesion.vencer', detalle: { cerradas, horas: horasParaPedirPin() } });
+        // Las tablets cuyo pase se acaba de cerrar se van al PIN ya, sin
+        // esperar a que alguien toque y le salga «tu sesión terminó».
+        avisarATodos('sesiones.cerradas');
+      }
+    } catch { /* revisar es de lujo; atender no */ }
+  };
+  vencerSesiones();
+  const relojSesiones = setInterval(vencerSesiones, 10 * 60 * 1000);
+  relojSesiones.unref?.();
+  app.addHook('onClose', async () => clearInterval(relojSesiones));
 
   // El foquito de la impresora se enciende y se apaga solo en todas las
   // pantallas: quien esté en la caja se entera de que falta papel sin tener
@@ -200,9 +224,9 @@ export async function arrancar() {
   abrirBase();
   console.log(`   archivo: ${RUTA_BASE}`);
 
-  // Copia de seguridad cada hora, mientras RESTA esté prendido.
-  arrancarRespaldoAutomatico({ cadaMinutos: 60 });
-  console.log('   respaldo automático: cada hora');
+  // Copia de seguridad cada media hora, mientras RESTA esté prendido.
+  arrancarRespaldoAutomatico();
+  console.log(`   respaldo automático: cada ${RESPALDO_CADA_MINUTOS} minutos`);
 
   const app = await crearServidor();
   await app.listen({ port: PUERTO, host: DIRECCION });
@@ -245,6 +269,28 @@ export async function detener(app) {
 
   cerrarBase();
   console.log('   base de datos cerrada correctamente');
+}
+
+/**
+ * Windows se está apagando (o reiniciando, o cerrando la sesión).
+ *
+ * Electron NO avisa `before-quit` en un apagado de Windows, así que
+ * `detener()` nunca corría: ni el último respaldo ni el cierre de la base.
+ * Aquí se hace lo único que da tiempo, y sin esperar nada: en cuanto la
+ * ventana le contesta a Windows, Windows puede matar el proceso en cualquier
+ * momento, y un `await` a medias no termina nunca.
+ *
+ *  · Se para el reloj del respaldo, para que no empiece una copia que se
+ *    quedaría cortada a la mitad.
+ *  · Se cierra la base: el WAL entra al archivo principal y `resta.db` queda
+ *    completo por sí solo. El respaldo de al apagar NO se hace —es asíncrono
+ *    y no alcanzaría—; el último automático tiene, a lo mucho, media hora.
+ *
+ * Se puede llamar dos veces: la segunda no hace nada.
+ */
+export function cerrarAlApagarWindows() {
+  try { detenerRespaldoAutomatico(); } catch { /* sigue */ }
+  try { cerrarBase(); } catch { /* ya no hay a quién avisarle */ }
 }
 
 // ── Si este archivo se ejecuta directamente (npm run servidor) ────────────

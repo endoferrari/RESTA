@@ -133,7 +133,7 @@ test('parejas fijas: las rondas caben en el horario y no repiten un duelo ya jug
 });
 
 test('«siguiente» en la última ronda no reinicia el cronómetro', () => {
-  const r = R.crearReta({ fecha: '2026-12-11', inicio: h(14), fin: h(14, 20), canchas: [1], max: 8, minutos: 15, usuario: CAJA, ahora: a(1, 10) });
+  const r = R.crearReta({ fecha: '2026-12-11', inicio: h(14), fin: h(14, 20), canchas: [1], max: 8, minutos: 15, organiza: 'resta', usuario: CAJA, ahora: a(1, 10) });
   let x = R.guardarLista({ id: r.id, texto: chat(['A: yo', 'B: yo', 'C: yo', 'D: yo']), usuario: CAJA }).reta;
   for (const j of x.jugadores) R.llego({ id: r.id, jugadorId: j.id, usuario: CAJA });
   R.armarRondas({ id: r.id, usuario: CAJA });

@@ -43,6 +43,22 @@ export class ErrorRESTA extends Error {
   }
 }
 
+/* ── ¿Alguien está usando esta tablet? ─────────────────────────────────────
+   Si el administrador encendió «pedir el PIN otra vez después de N horas sin
+   usar la tablet», el servidor tiene que distinguir a una persona de la
+   pantalla refrescándose sola (Canchas pregunta cada 30 s; cada cerveza que
+   anota otra tablet recarga las mesas). Aquí se apunta el último toque, y
+   las lecturas de hasta un minuto después llevan la marca `X-En-Uso`. Lo que
+   cambia algo siempre cuenta: eso lo decide el servidor. La hora de verdad
+   la sigue poniendo la laptop: esto sólo mide «hace cuánto», nunca «cuándo». */
+
+const TOQUE_RECIENTE_MS = 60_000;
+let ultimoToque = Date.now();      // abrir la pantalla ya es usarla
+
+for (const tipo of ['pointerdown', 'keydown', 'touchstart']) {
+  globalThis.addEventListener?.(tipo, () => { ultimoToque = Date.now(); }, { capture: true, passive: true });
+}
+
 /** Aviso de "tu sesión ya no sirve": la app lo escucha para pedir el PIN. */
 function sesionCaida() {
   guardarPase(null);
@@ -70,6 +86,7 @@ async function pedir(metodo, ruta, cuerpo, { folio } = {}) {
 
   const pase = paseGuardado();
   if (pase) opciones.headers['X-Pase'] = pase;
+  if (Date.now() - ultimoToque < TOQUE_RECIENTE_MS) opciones.headers['X-En-Uso'] = '1';
 
   let respuesta;
   try {
@@ -134,6 +151,8 @@ export const api = {
   editarUsuario: (id, nombre, rol) => conFolio('PUT', `/api/usuarios/${id}`, { nombre, rol }),
   cambiarPin:   (id, pin) => conFolio('POST', `/api/usuarios/${id}/pin`, { pin }),
   darDeBaja:    (id) => pedir('DELETE', `/api/usuarios/${id}`),
+  /** Cada cuántas horas sin usar la tablet se vuelve a pedir el PIN (0 = nunca). */
+  pedirPinCada: (horas) => conFolio('PUT', '/api/sesion/pedir-pin', { horas }),
 
   /* ── Cuentas ── */
   cuentas:     () => pedir('GET', '/api/cuentas'),
@@ -151,6 +170,13 @@ export const api = {
 
   cancelarCuenta: (cuentaId, motivo, seConsumio, version) =>
     conFolio('POST', `/api/cuentas/${cuentaId}/cancelar`, { motivo, seConsumio, version }),
+
+  /* ── Cuentas por cobrar (sólo caja) ── */
+  porCobrar: () => pedir('GET', '/api/cuentas/por-cobrar'),
+  apartarCuenta: (cuentaId, { motivo, quien = null, telefono = null, version } = {}) =>
+    conFolio('POST', `/api/cuentas/${cuentaId}/apartar`, { motivo, quien, telefono, version }),
+  revivirCuenta: (cuentaId, version) =>
+    conFolio('POST', `/api/cuentas/${cuentaId}/revivir`, { version }),
 
   /* ── Dinero (sólo caja) ── */
   cortesia: (cuentaId, lineaId, esCortesia, motivo, version) =>
@@ -204,6 +230,16 @@ export const api = {
   turnos:      () => pedir('GET', '/api/turnos'),
   imprimirCorte: (turnoId) => conFolio('POST', `/api/turno/${turnoId}/imprimir`),
 
+  /**
+   * 📊 Lo vendido, producto por producto. `noche` es { turno: 12 },
+   * { fecha: 'AAAA-MM-DD' } o nada (la noche de ahora: la decide la laptop).
+   */
+  loVendido: (noche = {}) => {
+    const q = noche.turno ? `?turno=${noche.turno}` : noche.fecha ? `?fecha=${encodeURIComponent(noche.fecha)}` : '';
+    return pedir('GET', `/api/vendido${q}`);
+  },
+  imprimirVendido: (noche = {}) => conFolio('POST', '/api/vendido/imprimir', noche),
+
   /* ── Configurar la carta ── */
   familias:       () => pedir('GET', '/api/familias'),
   crearFamilia:   (nombre, emoji) => conFolio('POST', '/api/familias', { nombre, emoji }),
@@ -248,7 +284,6 @@ export const api = {
   registrarConteo: (conteos) => conFolio('POST', '/api/almacen/conteo', { conteos }),
 
   movimientosDe:      (id) => pedir('GET', `/api/almacen/productos/${id}/movimientos`),
-  vendidoHoy:         () => pedir('GET', '/api/almacen/vendido'),
 
   /* ── El sistema ── */
   actualizacion:      (forzar = false) =>

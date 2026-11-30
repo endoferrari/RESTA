@@ -11,7 +11,7 @@
 
 import { base, enTransaccion } from '../conexion.js';
 import { anotarEvento } from './eventos.js';
-import { abrirCuenta, quitarLinea, tocar } from './cuentas.js';
+import { abrirCuenta, quitarLinea, tocar, buscarCuenta } from './cuentas.js';
 import { leerConfig, minutoDelDia, hoyCanchas } from './canchas.js';
 import { nivelesPorNombre } from './ranking.js';
 import { registrarSinFallar, vincularCuenta, anotarEventoCliente } from './clientes.js';
@@ -23,7 +23,7 @@ import {
   opcionesEstructura, asignarGrupos, leerParejas, cuentasDelTorneo, premiosPorPorcentaje,
   partidosDeGrupos, armarRol, medirRol, tablaDeGrupo, horasDeTurnos,
   repartoDeCopas, clasificar, armarLlave, siguienteDeLlave, rolDeCopas, planDelDia,
-  opcionesLiga, calendarioLiga, tamLiguilla,
+  opcionesLiga, calendarioLiga, tamLiguilla, premiosPorDivision, podioDeLiga,
 } from '../../nucleo/torneos.js';
 
 export const FAMILIA_TORNEO = 'torneos';
@@ -80,7 +80,7 @@ function comoTorneo(f) {
 function parejasDe(id) {
   return base().prepare(`
     SELECT p.*, l.precio AS linea_precio, l.cant AS linea_cant, l.pagado AS linea_pagada, l.cortesia AS linea_cortesia,
-           c.estado AS cuenta_estado,
+           c.estado AS cuenta_estado, c.descuento_valor AS cuenta_descuento,
            (SELECT COUNT(*) FROM pagos g WHERE g.cuenta_id = p.cuenta_id) AS abonos,
            (SELECT t.subtotal FROM tickets t WHERE t.cuenta_id = p.cuenta_id AND t.anulado = 0 ORDER BY t.id DESC LIMIT 1) AS t_subtotal,
            (SELECT t.consumo FROM tickets t WHERE t.cuenta_id = p.cuenta_id AND t.anulado = 0 ORDER BY t.id DESC LIMIT 1) AS t_consumo
@@ -116,7 +116,16 @@ function cobradoDeInscripcion(p) {
   const bruto = (p.linea_precio ?? 0) * (p.linea_cant ?? 1);
   if (p.cuenta_estado === 'cobrada' && p.t_consumo > 0) return Math.round((bruto * p.t_subtotal) / p.t_consumo);
   if (p.cuenta_estado === 'cobrada') return 0;
-  return p.linea_pagada === 1 ? bruto : 0;
+  if (p.linea_pagada !== 1) return 0;
+  // Pagada sola con «cada quien lo suyo» y la cuenta sigue abierta: el cobro
+  // le quitó al renglón su parte del descuento (`totalDeSeleccion()`), así
+  // que entró lo mismo que dirá el ticket al cerrarse: bruto × subtotal ÷
+  // consumo. Antes contaba el renglón completo hasta que se cerraba la cuenta.
+  if (p.cuenta_estado === 'abierta' && p.cuenta_descuento > 0) {
+    const { consumo, subtotal } = buscarCuenta(p.cuenta_id).totales;
+    return consumo > 0 ? Math.round((bruto * subtotal) / consumo) : 0;
+  }
+  return bruto;
 }
 
 /**
@@ -176,9 +185,20 @@ function estructuraPara(t, n) {
   return { opciones, elegida };
 }
 
+/**
+ * Una liga que se juega sin liguilla (la pidió sin ella, o con tan pocas
+ * parejas que la liguilla no dejaría a nadie fuera): gana la tabla, y con
+ * divisiones cada una cobra su lista de premios (A Oro, B Plata, C Bronce…).
+ */
+const ligaSinLiguilla = (t, est) => t.tipo === 'liga' && Boolean(est) && !est.copas?.oro;
+
+/** Cuántas veces se paga cada lista de premios; null = como en las copas. */
+const vecesDePremios = (t, est) => (ligaSinLiguilla(t, est) ? premiosPorDivision(est.grupos) : null);
+
 function dinero(t, n, est) {
   return cuentasDelTorneo({
     parejas: n, cuota: t.cuota, incluye: t.incluye, premios: t.premios, otros: t.otros, copas: est?.copas,
+    veces: vecesDePremios(t, est),
     renta: rentaDe(t, est), consumoPersona: t.consumoPersona, margen: t.margen,
   });
 }
@@ -220,8 +240,17 @@ function armar(f) {
   // tiene (una pareja que entró tarde puede haber agregado alguna al final).
   const estH = t.tipo === 'liga' && rol?.jornadas && est ? { ...est, jornadas: rol.jornadas } : est;
   const h = horario(t, estH, (t.tipo === 'liga' ? rol?.porJornada : rol?.turnos) ?? null, copas?.turnos ?? null);
+  const final = finalDe(t, parejas, rol, copas);
   return {
     ...t,
+    // La liga se juega sin liguilla: la pidió sin ella, o con las que quedan
+    // (sin las retiradas) no dejaría a nadie fuera. Entonces se cierra con la
+    // tabla. Antes, en el segundo caso, «Armar la liguilla» decía «cierra la
+    // liga con la tabla»… y no había botón para cerrarla.
+    sinLiguilla: t.tipo === 'liga' && !tamLiguilla(t.ligaLiguilla, n - parejas.filter((p) => p.estado === 'inscrita' && p.retirada).length),
+    // Ya cerrado: quién ganó cada copa o división, y cuánto se le paga.
+    campeones: final.campeones,
+    premiosFinales: final.premios,
     fechaTexto: fechaTexto(t.fecha1),
     fecha2Texto: fechaTexto(t.fecha2),
     parejas,
@@ -420,6 +449,41 @@ function juegoDe(t, rol, copas) {
     minutos: enCopas ? t.minutos2 : t.minutos1,
     jugados: fuente.jugados, partidos: fuente.partidos.length,
   };
+}
+
+/**
+ * Ya cerrado: el campeón y el subcampeón de cada copa (o de cada división,
+ * en una liga sin liguilla) y los premios que escribió Rosendo con el nombre
+ * de quien se los lleva. Lo arma el servidor para que la pantalla, la tele y
+ * el ranking digan lo mismo. En la liga: la división A cobra la lista de Oro,
+ * la B la de Plata y la C en adelante la de Bronce (`copaDeDivision()`), cada
+ * una con SU tabla; antes sólo se miraba la tabla de la A.
+ */
+function finalDe(t, parejas, rol, copas) {
+  if (t.estado !== 'cerrado') return { campeones: null, premios: null };
+  const campeones = [], premios = [];
+  const renglon = (copa, fase, p, quien) => premios.push({
+    copa, fase, lugar: p.lugar, pareja: quien ?? null, monto: p.monto, extra: p.extra ?? '',
+  });
+  if (copas) {
+    for (const l of copas.llaves) {
+      campeones.push({ titulo: l.nombre, campeon: l.campeon, subcampeon: l.subcampeon });
+      for (const p of t.premios[l.fase] ?? []) {
+        renglon(l.nombre, l.fase, p, p.lugar.startsWith('1') ? l.campeon : p.lugar.startsWith('2') ? l.subcampeon : null);
+      }
+    }
+  } else if (t.tipo === 'liga' && rol) {
+    const retiradas = new Set(parejas.filter((p) => p.retirada).map((p) => p.id));
+    const varias = rol.tablas.length > 1;
+    for (const d of podioDeLiga(rol.tablas, retiradas)) {
+      const titulo = varias ? `División ${String.fromCharCode(64 + d.numero)}` : 'La liga';
+      campeones.push({ titulo, campeon: d.campeon?.nombre ?? null, subcampeon: d.subcampeon?.nombre ?? null });
+      (t.premios[d.copa] ?? []).forEach((p, k) => {
+        renglon(varias ? titulo : 'Liga', d.copa, p, d.filas[(parseInt(p.lugar, 10) || k + 1) - 1]?.nombre);
+      });
+    }
+  }
+  return { campeones, premios };
 }
 
 export function buscarTorneo(id) {
@@ -679,7 +743,7 @@ export function guardarTorneo({ id, usuario, ...c }) {
         SELECT p.cuenta_id, p.linea_id FROM torneos_parejas p
           JOIN lineas l ON l.id = p.linea_id
           JOIN cuentas c ON c.id = p.cuenta_id
-         WHERE p.torneo_id = ? AND l.pagado = 0 AND c.estado = 'abierta'
+         WHERE p.torneo_id = ? AND l.pagado = 0 AND c.estado = 'abierta' AND c.apartada IS NULL
            AND NOT EXISTS (SELECT 1 FROM pagos g WHERE g.cuenta_id = p.cuenta_id)
       `).all(id);
       // Una cuenta que ya tiene dinero abonado conserva su precio: cambiarlo
@@ -706,7 +770,7 @@ export function sugerirPremios({ id, pct = 50, conCupo = true, usuario }) {
   if (!(pct >= 0 && pct <= 100)) throw alto('El porcentaje va de 0 a 100.');
   const n = conCupo ? t.maxParejas : t.inscritas;
   const est = (conCupo ? t.estructuraLleno : t.estructura).elegida;
-  const premios = premiosPorPorcentaje(n * t.cuota, pct, est?.copas ?? { oro: 8, plata: 8, bronce: 4 });
+  const premios = premiosPorPorcentaje(n * t.cuota, pct, est?.copas ?? { oro: 8, plata: 8, bronce: 4 }, vecesDePremios(t, est));
   return guardarTorneo({ id, premios, usuario });
 }
 
@@ -1033,9 +1097,23 @@ function reapartarDia(id, dia, usuario) {
       UPDATE reservas_cancha SET estado = 'cancelada', motivo = 'Se ajustó el horario del torneo', version = version + 1
        WHERE torneo_id = ? AND estado = 'reservada' AND fecha = ? AND inicio = ?`).run(id, d.fecha, d.inicio);
   }
-  // Las canchas que juegan: las del torneo y cualquiera que tenga partidos (tras rehacer con menos).
-  const canchas = [...new Set([...t.canchas, ...(dia === 1 ? t.rol?.partidos ?? [] : t.copas?.partidos ?? []).map((p) => p.cancha)])].filter(Boolean);
-  apartarCanchas({ ...t, canchas }, [d], usuario);
+  apartarCanchas(t, [d], usuario);
+  // Una cancha que ya no es del torneo (se quitó al «rehacer lo que falta»
+  // porque se descompuso o se necesitó) se queda apartada sólo hasta que
+  // empieza el turno que sigue a su último partido de verdad. Antes se
+  // apartaba el día entero: en la agenda seguía ocupada y nadie la podía
+  // rentar aunque ya no se jugara ahí. Un regalado (wo) no la ocupa. El
+  // bloque empieza a la misma hora que los demás, así la próxima vez que se
+  // reaparte el día se reconoce como suyo y no se queda colgado.
+  const partidos = (dia === 1 ? t.rol?.partidos : t.copas?.partidos) ?? [];
+  const lista = (dia === 1 ? t.rol?.lista : t.copas?.lista) ?? [];
+  const minutos = dia === 1 ? t.minutos1 : t.minutos2;
+  for (const c of new Set(partidos.filter((p) => !p.wo && p.cancha && !t.canchas.includes(p.cancha)).map((p) => p.cancha))) {
+    const ultimo = Math.max(...partidos.filter((p) => !p.wo && p.cancha === c).map((p) => p.turno));
+    const sigue = lista.find((k) => k.numero === ultimo + 1)?.hora;
+    const fin = Math.min(d.fin, sigue ?? (lista.find((k) => k.numero === ultimo)?.hora ?? d.inicio) + minutos);
+    if (fin > d.inicio) apartarCanchas({ ...t, canchas: [c] }, [{ ...d, fin }], usuario);
+  }
   // En un torneo de un solo día las copas empiezan cuando acaban los grupos:
   // si el primer bloque se alargó, el de las copas se recorre con él (se
   // quedaba el viejo, encimado sobre el final de los grupos).
@@ -1166,7 +1244,12 @@ export function altaTardia({ id, nombres, grupo = null, usuario }) {
   const numeros = t0.grupos.map((g) => g.numero);
   grupo = grupo == null || grupo === '' ? [...t0.grupos].sort((x, y) => x.parejas.length - y.parejas.length)[0].numero : entero(grupo);
   if (!numeros.includes(grupo)) throw alto(liga ? 'Esa división no existe.' : 'Ese grupo no existe.');
-  const rivales = t0.grupos.find((g) => g.numero === grupo).parejas.filter((p) => !p.retirada);
+  const delGrupo = t0.grupos.find((g) => g.numero === grupo).parejas;
+  const rivales = delGrupo.filter((p) => !p.retirada);
+  // La que ya se retiró también le toca, ya ganado 11–0 como a todas las del
+  // grupo: sin ese partido la nueva jugaba uno menos que las demás, y en la
+  // tabla salía con un ganado menos que las que sí se lo llevaron.
+  const retiradas = delGrupo.filter((p) => p.retirada);
 
   return enTransaccion(() => {
     const k = claveDe(leida.jugador1, leida.jugador2);
@@ -1200,6 +1283,47 @@ export function altaTardia({ id, nombres, grupo = null, usuario }) {
       VALUES (?, 'grupos', ?, ?, ?, ?, ?, ?)`);
     let turnosNuevos = 0, jornadasNuevas = 0, desdeJornada = null;
 
+    /**
+     * Los regalados contra las retiradas no se juegan, pero ocupan su lugar en
+     * el rol (una cancha de un turno), igual que los que ya le dieron a las
+     * demás. Se buscan en este orden: un hueco de lo que falta donde ninguna
+     * de las dos tenga otro partido (si la retirada regresa, se juega ahí sin
+     * encimarse); luego uno de lo ya pasado; luego cualquier hueco; luego una
+     * cancha que no es del torneo (se enseña como columna aparte, como la que
+     * se quita al «rehacer», y no se aparta en la agenda). Sólo si no cabe en
+     * ningún lado: un turno nuevo al final (torneo).
+     */
+    const otrasCanchas = leerConfig().canchas.map((_, i) => i + 1).filter((c) => !t0.canchas.includes(c));
+    const regalar = (desde, diaDe) => {
+      for (const r of retiradas.filter((x) => x.id !== nuevaId)) {
+        const lista = todos();
+        const total = Math.max(...lista.map((x) => x.turno));
+        const turnos = [];
+        for (let k = desde; k <= total; k++) turnos.push(k);
+        for (let k = 1; k < desde; k++) turnos.push(k);
+        const hueco = (k, sinEllas, canchas) => {
+          const ahi = ocupado(lista, k);
+          if (sinEllas && ahi.some((x) => [x.pareja_a, x.pareja_b].some((q) => q === nuevaId || q === r.id))) return null;
+          return canchas.find((c) => !ahi.some((x) => x.cancha === c)) ?? null;
+        };
+        let lugar = null;
+        for (const [sinEllas, canchas] of [[true, t0.canchas], [false, t0.canchas], [true, otrasCanchas], [false, otrasCanchas]]) {
+          for (const k of turnos) {
+            const c = hueco(k, sinEllas, canchas);
+            if (c != null) { lugar = { turno: k, cancha: c }; break; }
+          }
+          if (lugar) break;
+        }
+        if (!lugar && !liga) { lugar = { turno: total + 1, cancha: t0.canchas[0] }; turnosNuevos++; }
+        // Liga con todas las canchas del bar llenas en todas las jornadas: el
+        // regalado va en una columna aparte. No se juega, así que no estorba.
+        if (!lugar) lugar = { turno: desde, cancha: Math.max(...t0.canchas, ...otrasCanchas) + 1 };
+        base().prepare(`
+          INSERT INTO torneos_partidos (torneo_id, fase, llave, dia, turno, cancha, pareja_a, pareja_b, puntos_a, puntos_b, wo)
+          VALUES (?, 'grupos', ?, ?, ?, ?, ?, ?, 0, 11, 1)`).run(id, grupo, diaDe(lugar.turno), lugar.turno, lugar.cancha, r.id, nuevaId);
+      }
+    };
+
     if (!liga) {
       const desde = Math.max(1, f.turno_actual + 1);
       for (const r of rivales) {
@@ -1210,6 +1334,7 @@ export function altaTardia({ id, nombres, grupo = null, usuario }) {
         if (cancha == null) { turno = total + 1; cancha = t0.canchas[0]; turnosNuevos++; }
         meter.run(id, grupo, 1, turno, cancha, r.id, nuevaId);
       }
+      regalar(Math.max(1, f.turno_actual + 1), () => 1);
       if (turnosNuevos) reapartarDia(id, 1, usuario);
     } else {
       const T0 = f.liga_turnos;
@@ -1258,6 +1383,7 @@ export function altaTardia({ id, nombres, grupo = null, usuario }) {
         turnosNuevos = 1;
       }
       for (const x of plan.puestos) meter.run(id, grupo, x.dia, x.turno, x.cancha, x.pareja_a, x.pareja_b);
+      regalar((desdeJornada - 1) * plan.T + 1, (k) => Math.ceil(k / plan.T));
       const ultima = Math.max(...todos().map((x) => x.dia));
       jornadasNuevas = ultima - ultima0;
       // Las canchas de lo que falta se vuelven a apartar (hay fechas nuevas y la liguilla se recorre).
@@ -1274,8 +1400,8 @@ export function altaTardia({ id, nombres, grupo = null, usuario }) {
     }
     const nombre = `${leida.jugador1} y ${leida.jugador2}`;
     anotarEvento({ tipo: 'torneo.alta-tardia', referencia: `torneo:${id}`, usuario,
-      detalle: { pareja: nombre, grupo, partidos: rivales.length, turnosNuevos, jornadasNuevas } });
-    return { torneo: buscarTorneo(id), alta: { nombre, partidos: rivales.length, turnosNuevos, jornadasNuevas, desdeJornada } };
+      detalle: { pareja: nombre, grupo, partidos: rivales.length, regalados: retiradas.length, turnosNuevos, jornadasNuevas } });
+    return { torneo: buscarTorneo(id), alta: { nombre, partidos: rivales.length, regalados: retiradas.length, turnosNuevos, jornadasNuevas, desdeJornada } };
   });
 }
 
@@ -1672,7 +1798,7 @@ export function cerrarTorneo({ id, usuario, ahora = Date.now() }) {
   const t = buscarTorneo(id);
   if (f.estado === 'grupos') {
     // Sólo una liga sin liguilla se cierra desde las jornadas: gana la tabla.
-    if (t.tipo !== 'liga' || t.ligaLiguilla) throw alto('Primero se juegan las copas.');
+    if (t.tipo !== 'liga' || !t.sinLiguilla) throw alto('Primero se juegan las copas.');
     if (t.rol.jugados < t.rol.partidos.length) throw alto('Faltan partidos de la liga por jugar.');
     if (t.rol.empates) throw alto('Hay parejas empatadas en todo: desempátalas antes de cerrar.');
   } else if (!t.copas?.terminadas) throw alto('Faltan finales por jugar.');
@@ -1680,9 +1806,10 @@ export function cerrarTorneo({ id, usuario, ahora = Date.now() }) {
   base().prepare(`
     UPDATE reservas_cancha SET estado = 'cancelada', motivo = 'El torneo terminó antes de lo apartado', version = version + 1
      WHERE torneo_id = ? AND estado = 'reservada' AND fecha > ?`).run(id, new Date(ahora).toLocaleDateString('sv-SE'));
+  const cerrado = buscarTorneo(id);
   anotarEvento({ tipo: 'torneo.cerrar', referencia: `torneo:${id}`, usuario,
-    detalle: { campeones: t.copas ? t.copas.llaves.map((l) => ({ copa: l.fase, campeon: l.campeon })) : t.rol.tablas.map((g) => g.filas[0]?.nombre) } });
-  return buscarTorneo(id);
+    detalle: { campeones: cerrado.campeones.map((c) => ({ copa: c.titulo, campeon: c.campeon })) } });
+  return cerrado;
 }
 
 /* ── La tele ───────────────────────────────────────────────────────────── */
@@ -1703,6 +1830,8 @@ export function tableroTorneo(id = null) {
   const limpio = (p) => ({
     id: p.id, etiqueta: p.etiqueta ?? `Grupo ${p.letra}`, turno: p.turno, cancha: p.cancha,
     nombreA: sinNumero(p.nombreA), nombreB: sinNumero(p.nombreB), puntosA: p.puntosA, puntosB: p.puntosB, jugado: p.jugado,
+    // Regalado porque el rival se retiró: no se juega, y la tele no lo anuncia como «sigue».
+    wo: Boolean(p.wo),
   });
   const cfg = leerConfig();
   return {
@@ -1725,6 +1854,8 @@ export function tableroTorneo(id = null) {
         rondas: l.rondas.map((r) => ({ nombre: r.nombre, partidos: r.partidos.map((p) => ({ ...limpio(p), hora: p.hora })) })),
       })) ?? [],
       horario: t.plan ? { dia1: { inicio: t.plan.dia1.inicio, fin: t.plan.dia1.fin }, dia2: { inicio: t.plan.dia2.inicio, fin: t.plan.dia2.fin } } : null,
+      // Ya cerrado, los campeones de cada copa o división (sin premios: la tele no lleva dinero).
+      campeones: t.campeones?.map((c) => ({ titulo: c.titulo, campeon: sinNumero(c.campeon), subcampeon: sinNumero(c.subcampeon) })) ?? null,
     },
   };
 }

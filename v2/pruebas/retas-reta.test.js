@@ -44,7 +44,7 @@ let reta;
 
 test('crear la reta aparta las canchas en la agenda', () => {
   reta = R.crearReta({ titulo: 'Retas domingo', fecha: FECHA, inicio: h(14), fin: h(17), canchas: [1, 2, 3],
-    max: 18, formato: 'individual', partido: 'tiempo', minutos: 15, cobro: 'fijo', precio: 15000, bebida: true,
+    max: 18, formato: 'individual', organiza: 'resta', partido: 'tiempo', minutos: 15, cobro: 'fijo', precio: 15000, bebida: true,
     usuario: CAJA, ahora: a(10) });
   const reservas = C.reservasDelDia(FECHA, a(10)).filter((x) => x.retaId === reta.id);
   assert.equal(reservas.length, 3);

@@ -16,6 +16,7 @@ import { api } from '../api.js';
 import { estado, puede } from '../estado.js';
 import { $, esc, avisar, confirmar, pedirTexto, ventana } from '../ui.js';
 import { pedirComprobante } from '../comprobante.js';
+import { apartar } from './por-cobrar.js';
 import { formatear, aCentavos } from '/nucleo/dinero.js';
 // La misma cuenta que hace el servidor al cobrar «sólo unos productos». Una
 // copia a mano aquí se quedó atrás el día que el último renglón empezó a
@@ -59,6 +60,11 @@ export function iniciarCobro(cuandoVuelva, cuandoCierre) {
   $('boton-descuento').addEventListener('click', preguntarDescuento);
   $('boton-propina').addEventListener('click', preguntarPropina);
   $('boton-anular-pago').addEventListener('click', anularPago);
+  // Tres pagaron su parte y el cuarto se fue: lo que falta se aparta y la
+  // mesa se libera. Lo abonado se queda en el corte de hoy.
+  $('boton-apartar-cobro').addEventListener('click', async () => {
+    if (await apartar(estado.cuenta)) { division = null; alCerrarCuenta?.(); }
+  });
 
   // El teclado de la laptop. En la caja se cobra con las dos manos y buscar
   // los números en pantalla con el ratón es lento; teclearlos es inmediato.
@@ -314,12 +320,17 @@ function pintarPagos() {
   $('cobro-pagos').hidden = pagos.length === 0;
   if (pagos.length === 0) return;
 
+  // Un abono de otro día (la cuenta se apartó y se revivió) lleva su fecha:
+  // ese dinero está en el cajón de aquel día, no en el de hoy.
+  const hoy = new Date().toLocaleDateString('sv-SE');
   $('lista-pagos').innerHTML = pagos.map((p) => `
     <div class="pago">
-      <span>${nombreMetodo(p.metodo)}</span>
+      <span>${nombreMetodo(p.metodo)}${p.momento && p.momento.slice(0, 10) !== hoy
+        ? ` <span class="pago-quien">· ${esc(p.momento.slice(8, 10))}/${esc(p.momento.slice(5, 7))}</span>` : ''}</span>
       <span class="dinero">${formatear(p.monto)}</span>
       <span class="pago-quien">${esc(p.cobradoPor ?? '')}</span>
     </div>`).join('');
+  $('boton-apartar-cobro').hidden = !puede('cuenta.apartar') || estado.cuenta.totales.restante <= 0;
 }
 
 const nombreMetodo = (m) => ({

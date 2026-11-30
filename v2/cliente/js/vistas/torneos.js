@@ -444,10 +444,25 @@ function htmlPremios(t) {
 
   // Oro siempre: en una liga sin liguilla no hay copas y sus premios son los
   // lugares de la tabla; sin esto la caja de premios salía vacía, sin dónde escribirlos.
-  const copasConPremio = COPAS.filter(([c]) => c === 'oro' || !est || est.copas[c] || t.premios[c].length);
+  // Con divisiones, cada una cobra su lista, como en el ranking: la A la de
+  // Oro, la B la de Plata, la C (y la D) la de Bronce. El total lo suma el servidor.
+  const conLiguilla = est ? est.copas.oro > 0 : t.ligaLiguilla > 0;
+  const divisiones = t.tipo === 'liga' && !conLiguilla ? (est?.grupos ?? 1) : 0;
+  const copasConPremio = COPAS.filter(([c], i) => {
+    if (c === 'oro' || t.premios[c].length) return true;
+    // La liguilla es una sola llave (paga como Oro); sin ella, una lista por división.
+    if (t.tipo === 'liga') return divisiones > i;
+    return !est || est.copas[c];
+  });
+  const tituloPremio = (c, nombre, i) => {
+    if (t.tipo !== 'liga') return nombre;
+    if (conLiguilla) return '🏆 Liguilla';
+    if (divisiones <= 1) return '🏆 La liga (lugar en la tabla)';
+    return `${['🥇', '🥈', '🥉'][i]} División ${i === 2 && divisiones > 3 ? 'C y D (cada una)' : 'ABC'[i]} · lugar en su tabla`;
+  };
   const cajaPremios = `<div class="caja-config"><h3>🏆 Premios en efectivo</h3>
     ${copasConPremio.map(([c, nombre]) => `
-      <span class="chip copa-${c}">${t.tipo === 'liga' ? (t.ligaLiguilla ? '🏆 Liguilla' : '🏆 La liga (lugar en la tabla)') : nombre}</span>
+      <span class="chip copa-${c}">${tituloPremio(c, nombre, COPAS.findIndex(([x]) => x === c))}</span>
       ${t.premios[c].map((p, k) => `<div class="fila-config"><span>${esc(p.lugar)} lugar</span>
         ${dinero(`premio:${c}:${k}`, p.monto, dis)}${quita(`premio:${c}`, k)}</div>`).join('')}
       ${edita && t.premios[c].length < 4 ? `<button class="btn btn-chico" data-t="otro-lugar" data-copa="${c}">＋ otro lugar</button>` : ''}`).join('')}
@@ -620,7 +635,7 @@ async function alTocar(e) {
     const r = await mandar(`/api/torneos/${t.id}/alta`, { nombres, grupo: Number($('alta-grupo').value) }, null);
     if (r?.alta) {
       const x = r.alta;
-      avisar(`${x.nombre} ya está dentro: ${x.partidos} partidos${x.turnosNuevos ? (t.tipo === 'liga' ? ', con un turno más en cada jornada (acaban más tarde)' : `, ${x.turnosNuevos} en turnos nuevos al final (el día acaba más tarde)`) : ''}${x.jornadasNuevas ? `, con ${x.jornadasNuevas} ${x.jornadasNuevas === 1 ? 'jornada nueva' : 'jornadas nuevas'} al final` : ''}. Revisa el rol y cóbrale su inscripción.`);
+      avisar(`${x.nombre} ya está dentro: ${x.partidos} partidos${x.regalados ? ` (y ${x.regalados === 1 ? 'uno ya ganado 11–0: esa pareja se retiró' : `${x.regalados} ya ganados 11–0: esas parejas se retiraron`})` : ''}${x.turnosNuevos ? (t.tipo === 'liga' ? ', con un turno más en cada jornada (acaban más tarde)' : `, ${x.turnosNuevos} en turnos nuevos al final (el día acaba más tarde)`) : ''}${x.jornadasNuevas ? `, con ${x.jornadasNuevas} ${x.jornadasNuevas === 1 ? 'jornada nueva' : 'jornadas nuevas'} al final` : ''}. Revisa el rol y cóbrale su inscripción.`);
     }
     return;
   }
@@ -1036,8 +1051,8 @@ function htmlGrupos(t) {
     ${t.estado === 'grupos' && operar() ? (() => {
       const faltan = t.rol.partidos.length - t.rol.jugados;
       return faltan || t.rol.empates
-        ? `<p class="poco">${t.tipo === 'liga' ? (t.ligaLiguilla ? 'La liguilla se arma' : 'La liga se cierra') : 'Las copas se arman'} cuando estén todos los marcadores${faltan ? ` (faltan ${faltan})` : ''} y sin empates.</p>`
-        : t.tipo === 'liga' && !t.ligaLiguilla
+        ? `<p class="poco">${t.tipo === 'liga' ? (t.sinLiguilla ? 'La liga se cierra' : 'La liguilla se arma') : 'Las copas se arman'} cuando estén todos los marcadores${faltan ? ` (faltan ${faltan})` : ''} y sin empates.</p>`
+        : t.sinLiguilla
           ? '<div class="retas-arriba"><button class="btn btn-verde" data-t="cerrar">🏁 Cerrar la liga</button></div>'
           : `<div class="retas-arriba"><button class="btn btn-ambar" data-t="armar-copas">🏆 ${t.tipo === 'liga' ? 'Armar la liguilla' : 'Armar las copas del domingo'}</button></div>`;
     })() : ''}
@@ -1081,8 +1096,8 @@ function htmlCopas(t) {
   if (!c && t.tipo === 'liga') {
     if (t.estado === 'cerrado') return htmlPremiosFinales(t);
     const L = tamLiguilla(t.ligaLiguilla, t.inscritas);
-    return `<div class="vacio"><div class="vacio-icono">🏆</div><div class="vacio-titulo">${L ? `La liguilla (los ${L} mejores) se arma al terminar las jornadas` : 'Esta liga no lleva liguilla'}</div>
-      <div class="vacio-nota">${t.ligaLiguilla ? 'Con todos los marcadores, en «6 · Tabla» toca «Armar la liguilla».' : 'Al terminar las jornadas, en «6 · Tabla» se cierra y gana el primero de la tabla.'}</div></div>`;
+    return `<div class="vacio"><div class="vacio-icono">🏆</div><div class="vacio-titulo">${t.sinLiguilla ? 'Esta liga no lleva liguilla' : `La liguilla (los ${L} mejores) se arma al terminar las jornadas`}</div>
+      <div class="vacio-nota">${t.sinLiguilla ? `Al terminar las jornadas, en «6 · Tabla» se cierra y gana el primero de la tabla${t.grupos.length > 1 ? ' de cada división' : ''}.` : 'Con todos los marcadores, en «6 · Tabla» toca «Armar la liguilla».'}</div></div>`;
   }
   if (!c) {
     return `<div class="vacio"><div class="vacio-icono">🏆</div><div class="vacio-titulo">Las copas se arman al terminar los grupos</div>
@@ -1127,24 +1142,16 @@ function htmlCopas(t) {
     </div>`;
 }
 
-/** Quién se lleva qué: los premios que escribió Rosendo, con el nombre de quien ganó. */
+/**
+ * Quién se lleva qué: los premios que escribió Rosendo, con el nombre de
+ * quien ganó. Lo arma el servidor (`premiosFinales`): en una liga sin
+ * liguilla, cada división con SU tabla (la A con los de Oro, la B con los de
+ * Plata…); antes aquí sólo se miraba la tabla de la A.
+ */
 function htmlPremiosFinales(t) {
-  const filas = [];
-  // Una liga sin liguilla: los premios «de Oro» van a los lugares de la tabla.
-  if (!t.copas) {
-    const tabla = t.rol.tablas[0]?.filas ?? [];
-    for (const p of t.premios.oro ?? []) {
-      const quien = tabla[(parseInt(p.lugar, 10) || 1) - 1]?.nombre;
-      filas.push(`<tr><td>Liga</td><td>${esc(p.lugar)}</td><td>${quien ? esc(quien) : '—'}</td><td>${formatear(p.monto)}${p.extra ? ` <small>${esc(p.extra)}</small>` : ''}</td></tr>`);
-    }
-  }
-  for (const l of t.copas?.llaves ?? []) {
-    for (const p of t.premios[l.fase] ?? []) {
-      const quien = p.lugar.startsWith('1') ? l.campeon : p.lugar.startsWith('2') ? l.subcampeon : null;
-      filas.push(`<tr><td>${esc(l.nombre)}</td><td>${esc(p.lugar)}</td><td>${quien ? esc(quien) : '<span class="poco">—</span>'}</td>
-        <td>${formatear(p.monto)}${p.extra ? ` <small>${esc(p.extra)}</small>` : ''}</td></tr>`);
-    }
-  }
+  const filas = (t.premiosFinales ?? []).map((p) => `<tr><td>${esc(p.copa)}</td><td>${esc(p.lugar)}</td>
+    <td>${p.pareja ? esc(p.pareja) : '<span class="poco">—</span>'}</td>
+    <td>${formatear(p.monto)}${p.extra ? ` <small>${esc(p.extra)}</small>` : ''}</td></tr>`);
   return `<div class="caja-config"><h3>🏁 Terminó · los premios</h3>
     ${filas.length ? `<table class="tabla-torneo"><thead><tr><th>Copa</th><th>Lugar</th><th>Pareja</th><th>Premio</th></tr></thead><tbody>${filas.join('')}</tbody></table>`
       : '<p class="poco">No hay premios en efectivo escritos (paso 3).</p>'}

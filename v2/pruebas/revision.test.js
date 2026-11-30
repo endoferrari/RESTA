@@ -57,7 +57,7 @@ test('con 6 o 7 parejas nadie se queda sin jugar el domingo', () => {
 /* ── Retas ───────────────────────────────────────────────────────────── */
 
 test('parejas fijas: llegan juntas, juegan juntas y pagan las dos personas', () => {
-  const r = R.crearReta({ titulo: 'Parejas', fecha: '2026-12-13', inicio: h(10), fin: h(12), canchas: [1], formato: 'parejas', cobro: 'fijo', precio: 10000, usuario: CAJA });
+  const r = R.crearReta({ titulo: 'Parejas', fecha: '2026-12-13', inicio: h(10), fin: h(12), canchas: [1], formato: 'parejas', cobro: 'fijo', precio: 10000, organiza: 'resta', usuario: CAJA });
   R.guardarLista({ id: r.id, texto: chat(['Juan: yo + Ana', 'Pedro: yo y Luisa', 'Mario: yo con Sofía']), usuario: CAJA });
   let x = R.buscarReta(r.id);
   for (const j of x.jugadores) R.llego({ id: r.id, jugadorId: j.id, usuario: CAJA });
@@ -112,7 +112,7 @@ test('pegar el chat otra vez respeta lo que caja hizo a mano', () => {
 });
 
 test('marcador de reta con letras no guarda medio resultado', () => {
-  const r = R.crearReta({ titulo: 'Letras', fecha: '2026-12-16', inicio: h(10), fin: h(12), canchas: [1], usuario: CAJA });
+  const r = R.crearReta({ titulo: 'Letras', fecha: '2026-12-16', inicio: h(10), fin: h(12), canchas: [1], organiza: 'resta', usuario: CAJA });
   R.guardarLista({ id: r.id, texto: chat(['A1: yo', 'B1: yo', 'C1: yo', 'D1: yo']), usuario: CAJA });
   for (const j of R.buscarReta(r.id).jugadores) R.llego({ id: r.id, jugadorId: j.id, usuario: CAJA });
   const p = R.armarRondas({ id: r.id, usuario: CAJA }).rondas[0].partidos[0];

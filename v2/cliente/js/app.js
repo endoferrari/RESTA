@@ -35,6 +35,7 @@ import {
   ponerAvanceDeActualizacion,
 } from './vistas/configuracion.js';
 import { iniciarAlmacen, cargarAlmacen, pintarAlmacen } from './vistas/almacen.js';
+import { iniciarVendido, abrirVendido, pintarVendido, refrescarVendido } from './vistas/vendido.js';
 import { iniciarClientes, cargarClientes, pintarClientes } from './vistas/clientes.js';
 import {
   iniciarCanchas, cargarEstadoCanchas, refrescarCanchas, pintarCanchas, alEntrarACanchas,
@@ -43,7 +44,7 @@ import {
 
 /* ── Cambiar de pantalla ────────────────────────────────────────────────── */
 
-const PANTALLAS = ['pin', 'mesas', 'cuenta', 'cobro', 'carta', 'impresora', 'corte', 'config', 'almacen', 'canchas', 'clientes'];
+const PANTALLAS = ['pin', 'mesas', 'cuenta', 'cobro', 'carta', 'impresora', 'corte', 'vendido', 'config', 'almacen', 'canchas', 'clientes'];
 
 // A dónde regresa el botón de arranque cuando se le toca estando en Canchas.
 let antesDeCanchas = 'mesas';
@@ -70,10 +71,10 @@ function ir(vista) {
   // pierde: todas las pantallas se parecen desde lejos.
   const DONDE_ESTOY = {
     mesas: 'boton-ir-mesas', cuenta: 'boton-ir-mesas', cobro: 'boton-ir-mesas',
-    corte: 'boton-ir-corte', carta: 'boton-ir-carta', config: 'boton-ir-config',
+    corte: 'boton-ir-corte', vendido: 'boton-ir-vendido', carta: 'boton-ir-carta', config: 'boton-ir-config',
     almacen: 'boton-ir-almacen', clientes: 'boton-ir-clientes',
   };
-  for (const id of ['boton-ir-mesas', 'boton-ir-corte', 'boton-ir-almacen', 'boton-ir-clientes',
+  for (const id of ['boton-ir-mesas', 'boton-ir-corte', 'boton-ir-vendido', 'boton-ir-almacen', 'boton-ir-clientes',
                     'boton-ir-carta', 'boton-ir-config']) {
     $(id).classList.toggle('activo', DONDE_ESTOY[vista] === id);
   }
@@ -85,6 +86,7 @@ function ir(vista) {
   if (vista === 'carta')  pintarCarta();
   if (vista === 'impresora') pintarImpresora();
   if (vista === 'corte') pintarCorte();
+  if (vista === 'vendido') pintarVendido();
   if (vista === 'config') pintarConfiguracion();
   if (vista === 'almacen') pintarAlmacen();
   if (vista === 'clientes') pintarClientes();
@@ -95,7 +97,7 @@ function ir(vista) {
 // El botón de arranque dice a dónde regresa DE VERDAD. Decía siempre «a
 // Mesas», aunque uno hubiera llegado desde el corte o desde una cuenta.
 const NOMBRE_DE_PANTALLA = {
-  mesas: 'A MESAS', cuenta: 'A LA CUENTA', cobro: 'AL COBRO', corte: 'AL CORTE', carta: 'A LA CARTA',
+  mesas: 'A MESAS', cuenta: 'A LA CUENTA', cobro: 'AL COBRO', corte: 'AL CORTE', vendido: 'A LO VENDIDO', carta: 'A LA CARTA',
   config: 'A CONFIGURAR', almacen: 'AL ALMACÉN', clientes: 'A CLIENTES', impresora: 'A IMPRESORA',
 };
 
@@ -160,6 +162,8 @@ function ponerUsuario(r) {
   if (!puedeVerImpresora()) $('foquito').hidden = true;
   // El corte es de caja y administración: el mesero no lo ve.
   $('boton-ir-corte').hidden = !estado.permisos.includes('corte.ver');
+  // Lo vendido es parte del corte: lo ven los mismos (caja y administración).
+  $('boton-ir-vendido').hidden = !estado.permisos.includes('corte.ver');
   $('boton-ir-clientes').hidden = !estado.permisos.includes('clientes.ver');
   // Configurar la carta y dar de alta gente es sólo del administrador.
   $('boton-ir-config').hidden = !estado.permisos.includes('ajustes.cambiar');
@@ -236,6 +240,21 @@ conectar({
   alRecibir(mensaje) {
     if (!estado.usuario) return;
 
+    // El servidor cerró sesiones: venció el «pedir el PIN otra vez», le
+    // cambiaron el PIN a alguien o lo dieron de baja. Cada tablet pregunta si
+    // la suya fue una de ésas; si sí, se va al PIN ya, sin esperar a que
+    // alguien toque y le salga el aviso a media comanda.
+    if (mensaje.tipo === 'sesiones.cerradas') {
+      api.quienSoy()
+        .then((r) => {
+          if (r.usuario) return;
+          guardarPase(null);
+          globalThis.dispatchEvent(new CustomEvent('resta:sesion-caida'));
+        })
+        .catch(() => { /* sin red: ya lo dirá la barra roja */ });
+      return;
+    }
+
     // Otra pantalla cambió la carta (o se importó un respaldo).
     if (mensaje.tipo === 'menu.cambio') cargarCarta();
 
@@ -291,6 +310,12 @@ conectar({
         ['cuenta.cambio', 'cuentas.cambio'].includes(mensaje.tipo)) {
       cargarCorte();
     }
+    // Lo mismo con lo vendido: si en la barra anotan otra cerveza mientras se
+    // está haciendo el pedido, la lista tiene que decirlo.
+    if (estado.vista === 'vendido' &&
+        ['cuenta.cambio', 'cuentas.cambio', 'turno.cambio'].includes(mensaje.tipo)) {
+      refrescarVendido();
+    }
   },
 });
 
@@ -302,10 +327,12 @@ async function refrescarCuenta() {
 
     // Otra pantalla pudo cobrarla o cancelarla mientras esta la tenía
     // abierta. En ese caso no tiene sentido quedarse ahí.
-    if (cuenta.estado !== 'abierta' && ['cuenta', 'cobro'].includes(estado.vista)) {
-      avisar(cuenta.estado === 'cobrada'
-        ? `${cuenta.nombre} ya se cobró desde otra pantalla.`
-        : `${cuenta.nombre} se canceló desde otra pantalla.`);
+    if ((cuenta.estado !== 'abierta' || cuenta.apartada) && ['cuenta', 'cobro'].includes(estado.vista)) {
+      avisar(cuenta.apartada
+        ? `${cuenta.nombre} está apartada en 📌 Por cobrar (abajo de las mesas).`
+        : cuenta.estado === 'cobrada'
+          ? `${cuenta.nombre} ya se cobró desde otra pantalla.`
+          : `${cuenta.nombre} se canceló desde otra pantalla.`);
       volverDeCuenta();
       return;
     }
@@ -390,7 +417,15 @@ iniciarCobro(() => ir('cuenta'), volverDeCuenta);
 iniciarImpresora(volverAMesas);
 iniciarAncho();
 alTocarFoquito(() => { cargarImpresora(); ir('impresora'); });
-iniciarCorte(volverAMesas, volverAMesas);
+iniciarCorte(volverAMesas, volverAMesas, async (noche) => {
+  await abrirVendido({ ...noche, vieneDe: 'corte' });
+  ir('vendido');
+});
+iniciarVendido(async (vieneDe) => {
+  if (vieneDe !== 'corte') return volverAMesas();
+  await cargarCorte();
+  ir('corte');
+});
 iniciarConfiguracion(volverAMesas, async () => {
   await cargarAlmacen();
   ir('almacen');
@@ -444,6 +479,11 @@ $('boton-ir-config').addEventListener('click', async () => {
 $('boton-ir-corte').addEventListener('click', async () => {
   await cargarCorte();
   ir('corte');
+});
+
+$('boton-ir-vendido').addEventListener('click', async () => {
+  await abrirVendido();
+  ir('vendido');
 });
 
 $('boton-ir-cobrar').addEventListener('click', async () => {

@@ -25,7 +25,7 @@ let alVolver = null;
 let alAlmacen = null;               // para mandar al arqueo recién encendido
 let revision = null;                // lo último que contestó GitHub
 let seccion = 'productos';          // 'productos' · 'familias' · 'personas'
-let datos = { familias: [], productos: [], usuarios: [] };
+let datos = { familias: [], productos: [], usuarios: [], pedirPin: 0, opcionesPedirPin: [4, 8, 12, 24] };
 let editando = null;                 // id del producto que se está cambiando
 let familiaFiltro = null;
 let submenuSinGuardar = false;       // se tocó el submenú y todavía no se guarda
@@ -54,6 +54,7 @@ export function iniciarConfiguracion(cuandoVuelva, cuandoVayaAlAlmacen = null) {
   $('boton-nueva-familia').addEventListener('click', nuevaFamilia);
   $('lista-personas').addEventListener('click', alTocarPersona);
   $('boton-nueva-persona').addEventListener('click', nuevaPersona);
+  $('pedir-pin').addEventListener('click', alTocarPedirPin);
   $('filtro-familia').addEventListener('click', alTocarFiltro);
   $('boton-buscar-actualizacion').addEventListener('click', () => buscarActualizacion(true));
 }
@@ -67,7 +68,10 @@ export async function cargarConfiguracion() {
     datos.productos = r.productos;
 
     try {
-      datos.usuarios = (await api.usuarios()).usuarios;
+      const u = await api.usuarios();
+      datos.usuarios = u.usuarios;
+      datos.pedirPin = u.pedirPin ?? 0;
+      if (Array.isArray(u.opcionesPedirPin)) datos.opcionesPedirPin = u.opcionesPedirPin;
     } catch { datos.usuarios = []; }
 
     pintarConfiguracion();
@@ -120,7 +124,11 @@ async function pintarSistema() {
       <div class="fila-total"><span>Los datos y respaldos viven en</span>
         <span class="sutil">${esc(d.carpeta ?? d.raiz ?? '—')}</span></div>
       <div class="fila-total"><span>Para las tablets</span>
-        <span class="sutil">${esc(d.red?.principal?.url ?? 'sin red')}</span></div>`;
+        <span class="sutil">${esc(d.red?.principal?.url ?? 'sin red')}</span></div>
+      <div class="fila-total"><span>Respaldos</span>
+        <span class="sutil" id="sistema-respaldos">…</span></div>`;
+
+    pintarRespaldos();
 
     $('sistema-version').innerHTML =
       `Estás en la versión <b>${esc(d.version ?? '—')}</b>.`;
@@ -130,6 +138,28 @@ async function pintarSistema() {
 
   pintarInterruptorDeAlmacen();
   buscarActualizacion(false);
+}
+
+/**
+ * Cada cuánto se respalda y hace cuánto fue el último. Sirve para comprobar
+ * de un vistazo que la copia sí se está haciendo: si dice «hace 3 horas»
+ * con RESTA prendido, algo anda mal (casi siempre, disco lleno).
+ */
+async function pintarRespaldos() {
+  const caja = $('sistema-respaldos');
+  if (!caja) return;
+  try {
+    const r = await api.respaldos();
+    const hace = (m) => m < 1 ? 'hace un momento'
+      : m < 60 ? `hace ${m} min`
+      : m < 48 * 60 ? `hace ${Math.round(m / 60)} h`
+      : `hace ${Math.round(m / 1440)} días`;
+    caja.innerHTML =
+      `cada ${esc(r.cadaMinutos)} min · se guardan ${esc(r.diasMaximos)} días` +
+      (r.ultimo ? ` · el último, <b>${hace(r.ultimo.haceMinutos)}</b>` : ' · todavía no hay ninguno');
+  } catch {
+    caja.textContent = 'no pude leerlos';
+  }
 }
 
 /* ── Llevar inventario, o no ───────────────────────────────────────────── */
@@ -859,8 +889,11 @@ function pintarPersonas() {
   if (datos.usuarios.length === 0) {
     $('lista-personas').innerHTML =
       '<div class="caja-aviso">No pude leer la lista. ¿Entraste como administrador?</div>';
+    $('tarjeta-pedir-pin').hidden = true;
     return;
   }
+
+  pintarPedirPin();
 
   $('lista-personas').innerHTML = datos.usuarios.map((u) => `
     <div class="fila-config" data-persona="${u.id}">
@@ -1020,8 +1053,12 @@ async function alTocarPersona(e) {
     if (!/^\d{4}$/.test(nuevo)) return avisar('El PIN son 4 números.', true);
 
     try {
-      await api.cambiarPin(u.id, nuevo);
-      avisar(`PIN de ${u.nombre} cambiado`);
+      const r = await api.cambiarPin(u.id, nuevo);
+      // Se dice cuántas tablets se cerraron: así se ve que el PIN viejo ya
+      // no deja a nadie adentro.
+      const n = r?.sesionesCerradas ?? 0;
+      avisar(`PIN de ${u.nombre} cambiado` +
+        (n ? ` · se le cerró la sesión en ${n === 1 ? 'otra tablet' : `${n} tablets`}` : ''));
     } catch (err) { avisar(err.message, true); }
     return;
   }
@@ -1043,6 +1080,58 @@ async function alTocarPersona(e) {
       avisar(`${u.nombre} dado de baja`);
     } catch (err) { avisar(err.message, true); }
   }
+}
+
+/* ── Pedir el PIN otra vez ─────────────────────────────────────────────── */
+
+/**
+ * De fábrica, quien entra con su PIN se queda adentro hasta que toca «Salir»:
+ * así lo quiere Rosendo. Encendido, la tablet que nadie toca en N horas
+ * vuelve a pedir el PIN — la que se quedó prendida en la barra toda la noche
+ * deja de anotar a nombre del mesero que ya se fue. Que la pantalla se
+ * refresque sola no cuenta como usarla; tocarla, sí.
+ */
+function pintarPedirPin() {
+  $('tarjeta-pedir-pin').hidden = false;
+  const actual = datos.pedirPin ?? 0;
+  const opciones = [0, ...datos.opcionesPedirPin];
+
+  $('pedir-pin').innerHTML = `
+    <p class="sutil">
+      Después de cuántas horas <b>sin usar la tablet</b> se le vuelve a pedir
+      el PIN a quien estaba adentro.
+    </p>
+    <div class="grupo-botones">
+      ${opciones.map((h) => `
+        <button type="button" class="op ${h === actual ? 'activo' : ''}" data-pedir-pin="${h}">
+          ${h ? `${h} horas` : 'Nunca (como siempre)'}
+        </button>`).join('')}
+    </div>
+    <p class="sutil" style="margin-top:10px">
+      ${actual
+        ? `Ahora: si nadie toca una tablet en <b>${actual} horas</b>, al volver a
+           usarla pide el PIN. Lo anotado no se pierde: las cuentas son de la
+           mesa, no de la tablet.`
+        : `Ahora: quien entra con su PIN se queda adentro hasta que toca
+           <b>Salir</b>, aunque la tablet pase la noche prendida.`}
+      Al cambiarle el PIN a alguien, se le cierra la sesión en las demás tablets.
+    </p>`;
+}
+
+async function alTocarPedirPin(e) {
+  const b = e.target.closest('[data-pedir-pin]');
+  if (!b) return;
+  const horas = Number(b.dataset.pedirPin);
+  if (horas === (datos.pedirPin ?? 0)) return;
+
+  try {
+    const r = await api.pedirPinCada(horas);
+    datos.pedirPin = r.horas;
+    pintarPedirPin();
+    avisar(r.horas
+      ? `Listo: tras ${r.horas} horas sin usar la tablet, se pide el PIN otra vez`
+      : 'Listo: el PIN ya no se vuelve a pedir solo');
+  } catch (err) { avisar(err.message, true); }
 }
 
 /* ── Cambiar de sección ────────────────────────────────────────────────── */

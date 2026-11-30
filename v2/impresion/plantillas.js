@@ -1,12 +1,14 @@
 /**
  * IMPRESIÓN · PLANTILLAS
  * ─────────────────────────────────────────────────────────────────────────────
- * Los cuatro papeles que salen de la miniprinter:
+ * Los papeles que salen de la miniprinter:
  *
  *   · comanda → a barra o cocina. SIN precios: al cantinero no le importa
  *               cuánto cuesta, le importa qué preparar y para qué mesa.
  *   · cuenta  → la que pide el cliente antes de pagar. No es comprobante.
  *   · ticket  → el comprobante de que ya pagó, con su folio.
+ *   · corte   → el del cierre de caja.
+ *   · vendido → lo que salió en la noche, producto por producto.
  *   · prueba  → una tira con todos los formatos, para calibrar la impresora
  *               sin tener que cobrarle a nadie.
  *
@@ -241,6 +243,16 @@ function totales(t) {
  * Por eso la diferencia va en letras grandes al final, y si falta dinero lo
  * dice con todas sus letras en vez de con un número negativo.
  */
+/** En qué quedó la cuenta de un abono, en pocas letras (el rollo cuesta). */
+function estadoDeAbono(cuenta) {
+  if (!cuenta) return 'sigue abierta';
+  if (cuenta.estado === 'apartada') return 'apartada, por cobrar';
+  if (cuenta.estado === 'cobrada') {
+    return `se cobró después${cuenta.folio ? ` (ticket ${cuenta.folio})` : ''}`;
+  }
+  return 'sigue abierta';
+}
+
 export function corte({ negocio, corte: c, logoRaster = null }) {
   const t = c.turno;
   const doc = [...encabezado(negocio, 'CORTE DE CAJA', logoRaster)];
@@ -277,6 +289,25 @@ export function corte({ negocio, corte: c, logoRaster = null }) {
   // que gasta papel todos los días.
   if ((c.porMetodo.transferencia ?? 0) > 0) {
     doc.push(dosColumnas('Transferencia', formatear(c.porMetodo.transferencia)));
+  }
+
+  // Con cuentas por cobrar, «Total vendido» y lo que entró ya no son lo
+  // mismo. El papel dice de dónde sale la diferencia, renglón por renglón,
+  // para que quien cuadra a mano no crea que falta o sobra dinero.
+  const abonos = c.abonos?.monto ?? 0;
+  const antes = c.cobradoAntes?.monto ?? 0;
+  if (abonos || antes) {
+    doc.push(salto());
+    doc.push(dosColumnas('Total vendido', formatear(c.total)));
+    for (const x of c.cobradoAntes?.lista ?? []) {
+      doc.push(dosColumnas(`- Ya pagado otro turno`, `-${formatear(x.monto)}`));
+      doc.push(texto(`${soloImprimible(x.nombre)} · ticket ${x.folio}`, { sangria: 3 }));
+    }
+    for (const x of c.abonos?.lista ?? []) {
+      doc.push(dosColumnas('+ Abono, cuenta sin cerrar', formatear(x.monto)));
+      doc.push(texto(`${soloImprimible(x.nombre)} · ${estadoDeAbono(x.cuenta)}`, { sangria: 3 }));
+    }
+    doc.push(dosColumnas('ENTRÓ EN ESTE TURNO', formatear(c.entro), { negrita: true }));
   }
 
   doc.push(separador());
@@ -318,6 +349,14 @@ export function corte({ negocio, corte: c, logoRaster = null }) {
     doc.push(texto(`${c.anulados} ticket(s) anulado(s) en este turno.`));
   }
 
+  // Las apartadas no detienen el cierre, pero el papel las recuerda: es
+  // dinero que el bar espera cobrar otro día.
+  if (c.porCobrar?.cuantas && !t.cerrado) {
+    doc.push(separador());
+    doc.push(dosColumnas(`POR COBRAR (${c.porCobrar.cuantas})`, formatear(c.porCobrar.debe), { negrita: true }));
+    doc.push(texto('Cuentas apartadas: se cobran el día que regresen.', { sangria: 3 }));
+  }
+
   if (c.masVendido?.length) {
     doc.push(separador());
     doc.push(texto('LO MÁS VENDIDO', { negrita: true }));
@@ -339,6 +378,68 @@ export function corte({ negocio, corte: c, logoRaster = null }) {
 
   doc.push(separador());
   doc.push(texto('Firma: ______________________', { alinear: 'centro' }));
+  doc.push(cortar());
+  return doc;
+}
+
+/* ── LO VENDIDO (producto por producto) ────────────────────────────────── */
+
+/** «10 cobradas · 2 en mesas · 1 de cortesía», sin los montones en cero. */
+function partesVendidas(x) {
+  return [
+    x.cobrado ? `${x.cobrado} cobrada${x.cobrado === 1 ? '' : 's'}` : '',
+    x.abierto ? `${x.abierto} en mesas` : '',
+    x.cortesia ? `${x.cortesia} de cortesía` : '',
+  ].filter(Boolean).join(' · ');
+}
+
+/**
+ * La lista de 📊 Lo vendido hoy, para el pedido del proveedor o para dejarla
+ * en la barra.
+ *
+ * La cantidad va pegada a la derecha, como el importe en un ticket: es lo
+ * que se busca con el dedo al leerla. Debajo de cada producto, sus variantes
+ * («Heineken 5 · Sol 7»); y sólo si no todo está cobrado, cuánto sigue en
+ * mesas y cuánto fue de cortesía. Si todo está cobrado, ese renglón sobra:
+ * el papel cuesta.
+ */
+export function vendido({ negocio, vendido: v, logoRaster = null }) {
+  const doc = [...encabezado(negocio, 'LO VENDIDO', logoRaster)];
+  const t = v.totales;
+
+  doc.push(texto(soloImprimible(v.periodo.titulo), { negrita: true }));
+  if (v.periodo.nota) doc.push(texto(soloImprimible(v.periodo.nota)));
+  doc.push(separador());
+
+  doc.push(dosColumnas('Cobrado', String(t.cobrado)));
+  if (v.periodo.conMesasAbiertas || t.abierto) doc.push(dosColumnas('En mesas abiertas', String(t.abierto)));
+  doc.push(dosColumnas('De cortesía', String(t.cortesia)));
+  doc.push(dosColumnas('SALIÓ EN TOTAL', String(t.total), { negrita: true }));
+  const cuentas = [
+    `${v.cuentas.cobradas} cuenta(s) cobrada(s)`,
+    v.periodo.conMesasAbiertas ? `${v.cuentas.abiertas} mesa(s) abierta(s)` : '',
+  ].filter(Boolean).join(' · ');
+  doc.push(texto(cuentas));
+
+  if (!v.familias.length) {
+    doc.push(separador());
+    doc.push(texto('Todavía no sale nada.', { alinear: 'centro' }));
+  }
+
+  for (const f of v.familias) {
+    doc.push(separador('='));
+    doc.push(dosColumnas(soloImprimible(f.nombre).toUpperCase(), String(f.total), { negrita: true }));
+    for (const p of f.productos) {
+      doc.push(dosColumnas(soloImprimible(p.nombre), String(p.total)));
+      if (p.variantes.length) {
+        doc.push(texto(p.variantes.map((x) => `${soloImprimible(x.etiqueta)} ${x.total}`).join(' · '), { sangria: 3 }));
+      }
+      if (p.cobrado !== p.total) doc.push(texto(partesVendidas(p), { sangria: 3 }));
+    }
+  }
+
+  doc.push(separador());
+  doc.push(texto('Lo cancelado no cuenta.', { alinear: 'centro' }));
   doc.push(cortar());
   return doc;
 }

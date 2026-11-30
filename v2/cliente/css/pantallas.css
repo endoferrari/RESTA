@@ -265,6 +265,43 @@
 }
 .marca-pendiente { background: var(--aviso-fondo); color: var(--aviso); }
 .marca-cuenta    { background: var(--verde-claro); color: var(--verde-medio); }
+.marca-incobrable { background: var(--peligro-fondo); color: var(--peligro); }
+
+/* ── 📌 Por cobrar (abajo de las mesas) ────────────────────────────────────
+   Lo que quedó a deber. Va en una tarjeta aparte, debajo del tablero: lo de
+   esta noche se ve primero, y la lista se puede guardar con un toque. */
+.por-cobrar { margin-top: 22px; overflow: hidden; }
+.por-cobrar-cabeza {
+  width: 100%; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 14px 18px; min-height: 52px;
+  background: var(--aviso-fondo); color: var(--aviso);
+  border: 0; border-bottom: 1px solid var(--aviso-linea);
+  text-align: left; font-size: .92rem;
+}
+.por-cobrar-titulo { font-weight: 800; font-size: 1.02rem; }
+.por-cobrar-resumen { flex: 1; min-width: 0; }
+.por-cobrar-lista[hidden] { display: none; }
+
+.deuda {
+  display: grid; grid-template-columns: 1fr auto; gap: 6px 16px;
+  padding: 14px 18px; border-bottom: 1px dashed var(--linea);
+}
+.deuda:last-child { border-bottom: 0; }
+.deuda-incobrable { background: var(--fondo); }
+.deuda-nombre { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 1.02rem; }
+.deuda-nota { font-size: .82rem; color: var(--tinta-suave); margin-top: 2px; }
+.deuda-dinero { text-align: right; }
+.deuda-debe { font-size: 1.35rem; font-weight: 800; color: var(--verde-oscuro); }
+.deuda-incobrable .deuda-debe { color: var(--peligro); }
+.deuda-botones { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
+
+@media (max-width: 600px) {
+  .deuda { grid-template-columns: 1fr; }
+  .deuda-dinero { text-align: left; }
+}
+
+/* El detalle de «del vendido a lo que entró», un poco metido. */
+.corte-detalle { padding-left: 14px; font-size: .84rem; }
 
 .vacio { text-align: center; padding: 60px 20px; color: var(--tinta-suave); }
 .vacio-icono { font-size: 3rem; opacity: .5; }

@@ -10,12 +10,14 @@
  * cuesta una cerveza.
  */
 
-import { clienteDeCuentaNueva } from '../../datos/repos/clientes.js';
+import { clienteDeCuentaNueva, registrarSinFallar, vincularCuenta } from '../../datos/repos/clientes.js';
 import {
   cuentasAbiertas, buscarCuenta, abrirCuenta, anotarLinea, quitarLinea,
   marcarComandado, cancelarCuenta, marcarCuentaImpresa,
+  apartarCuenta, revivirCuenta, cuentasPorCobrar,
 } from '../../datos/repos/cuentas.js';
-import { antesDeCancelarCuenta, despuesDeCancelarCuenta } from '../../datos/repos/canchas.js';
+import { antesDeCancelarCuenta, despuesDeCancelarCuenta, antesDeCobrar } from '../../datos/repos/canchas.js';
+import { despuesDeCancelarCuentaDeReta } from '../../datos/repos/retas.js';
 import { cerrarSiYaQuedoPagada, avisarSiSeCerro } from './cobro.js';
 import { exigir } from '../auth.js';
 import { conFolio } from '../idempotencia.js';
@@ -59,6 +61,77 @@ export function registrarRutasCuentas(app) {
   app.get('/api/cuentas', async (peticion) => {
     exigir(peticion, 'cuenta.ver');
     return { ok: true, cuentas: cuentasAbiertas() };
+  });
+
+  /**
+   * «📌 Por cobrar»: las que quedaron a deber (apartadas) y las que se dieron
+   * por perdidas (incobrables). Sólo caja: lleva el teléfono de quien debe.
+   */
+  app.get('/api/cuentas/por-cobrar', async (peticion) => {
+    exigir(peticion, 'cuenta.apartar');
+    return { ok: true, ...cuentasPorCobrar() };
+  });
+
+  /**
+   * APARTAR: quedó a deber. La cuenta sale de Mesas y deja de estorbar para
+   * cerrar la caja; lo que ya abonaron se queda en el corte de hoy.
+   */
+  app.post('/api/cuentas/:id/apartar', async (peticion) => {
+    const usuario = exigir(peticion, 'cuenta.apartar');
+    const cuentaId = Number(peticion.params.id);
+    const { motivo, quien = null, telefono = null, version } = peticion.body ?? {};
+
+    // Una cancha en juego no se aparta: el reloj seguiría sumando renta a una
+    // deuda que ya nadie mira. Primero «Terminaron de jugar». Va antes del
+    // folio, igual que al cobrar: deja la renta con su precio final.
+    const actual = buscarCuenta(cuentaId);
+    if (!actual) throw alto('Esa cuenta no existe.', 404);
+    if (actual.estado === 'abierta' && !actual.apartada) {
+      try { antesDeCobrar(cuentaId); } catch (e) { throw alto(e.message); }
+    }
+
+    const cuenta = conFolio(peticion, '/api/cuentas/:id/apartar', () => {
+      const c = buscarCuenta(cuentaId);
+      revisarVersion(c, version);
+      const hecha = apartarCuenta({ cuentaId, motivo, quien, telefono, usuario });
+      // Si la caja escribió quién debe, se liga a su ficha de cliente (o se
+      // da de alta): así, cuando vuelva, su ficha dice que debe. Un cliente
+      // que ya estaba ligado se respeta; éste se agrega.
+      if (String(quien ?? '').trim() || String(telefono ?? '').trim()) {
+        const cliente = registrarSinFallar({ nombre: quien, telefono, origen: 'debe' });
+        vincularCuenta(cliente, cuentaId);
+      }
+      return hecha;
+    });
+
+    avisarCambio(cuenta);
+    avisarATodos('cuentas.cambio', { aparto: cuentaId });
+    avisarATodos('canchas.cambio', {});
+    return { ok: true, cuenta };
+  });
+
+  /**
+   * REVIVIR: regresó a pagar. La apartada (o la incobrable) vuelve a Mesas
+   * como cuenta abierta, para cobrarla como cualquier otra.
+   */
+  app.post('/api/cuentas/:id/revivir', async (peticion) => {
+    const usuario = exigir(peticion, 'cuenta.apartar');
+    const cuentaId = Number(peticion.params.id);
+    const { version } = peticion.body ?? {};
+
+    const r = conFolio(peticion, '/api/cuentas/:id/revivir', () => {
+      const c = buscarCuenta(cuentaId);
+      if (!c) throw alto('Esa cuenta no existe.', 404);
+      revisarVersion(c, version);
+      return revivirCuenta({ cuentaId, usuario });
+    });
+
+    avisarCambio(r.cuenta);
+    avisarATodos('cuentas.cambio', { revivio: cuentaId });
+    avisarATodos('canchas.cambio', {});
+    avisarATodos('retas.cambio', {});
+    avisarATodos('torneos.cambio', {});
+    return { ok: true, ...r };
   });
 
   /** Una cuenta en particular. */
@@ -205,6 +278,9 @@ export function registrarRutasCuentas(app) {
 
       const hecha = cancelarCuenta({ cuentaId, motivo, seConsumio: !!seConsumio, usuario });
       despuesDeCancelarCuenta(cuentaId, motivo);
+      // Si era de una reta con la renta repartida, los demás absorben su parte
+      // ya, no hasta la siguiente llegada (si pagaban antes, la ponía el bar).
+      despuesDeCancelarCuentaDeReta(cuentaId);
       return hecha;
     });
     avisarATodos('canchas.cambio', {});

@@ -37,12 +37,24 @@ before(async () => {
 
 after(() => { con.cerrarBase(); rmSync(CARPETA, { recursive: true, force: true }); });
 
+/**
+ * «Llegó». Estas pruebas usan los mismos nombres («A», «Ana») en retas
+ * distintas y sus cuentas siguen abiertas: antes se juntaban en silencio en
+ * una sola cuenta. Ahora RESTA pregunta «¿Es la misma persona?» (30-nov-2026);
+ * aquí se contesta «Sí, es él», que es lo que pasaba antes y no cambia lo que
+ * prueban (ver `pruebas/retas-mismo-nombre.test.js`).
+ */
+function llegar(datos) {
+  const x = R.llego(datos);
+  return x.mismoNombre ? R.llego({ ...datos, juntarCon: x.mismoNombre.cuentaId }) : x;
+}
+
 /** Una reta de canchas en vivo (como todas las nuevas) con gente que ya llegó. */
 function retaLibre({ fecha = '2026-12-06', canchas = [1], lista, llegan = lista, ...mas }) {
   const r = R.crearReta({ fecha, inicio: h(14), fin: h(17), canchas, max: 18, cobro: 'fijo', precio: 10000,
     organiza: 'libre', usuario: CAJA, ahora: a(1, 10), ...mas });
   let x = R.guardarLista({ id: r.id, texto: chat(lista.map((n) => `${n}: yo`)), usuario: CAJA, ahora: a(1, 10) }).reta;
-  for (const n of llegan) x = R.llego({ id: r.id, jugadorId: x.jugadores.find((j) => j.nombre === n).id, usuario: CAJA, ahora: a(6, 14) });
+  for (const n of llegan) x = llegar({ id: r.id, jugadorId: x.jugadores.find((j) => j.nombre === n).id, usuario: CAJA, ahora: a(6, 14) });
   return x;
 }
 const vivo = (id, accion, d = {}) => R.moverVivo({ id, accion, usuario: CAJA, ahora: a(6, 14, 30), ...d }).reta;
@@ -97,7 +109,7 @@ test('parejas: «Ana: ya no voy» después de anotarla con Carlos: Carlos paga U
   let x = R.guardarLista({ id: r.id, texto: chat([...antes, 'Ana: ya no voy']), usuario: CAJA, ahora: a(1, 11) }).reta;
   assert.equal(x.personas, 3);
   assert.equal(x.jugadores.find((j) => j.nombre === 'Carlos').pareja, null);
-  x = R.llego({ id: r.id, jugadorId: x.jugadores.find((j) => j.nombre === 'Carlos').id, usuario: CAJA, ahora: a(8, 14) });
+  x = llegar({ id: r.id, jugadorId: x.jugadores.find((j) => j.nombre === 'Carlos').id, usuario: CAJA, ahora: a(8, 14) });
   const c = cuentas.buscarCuenta(x.jugadores.find((j) => j.nombre === 'Carlos').cuentaId);
   assert.equal(c.nombre, 'Reta · Carlos');
   assert.equal(c.totales.total, 10000, 'antes: $200, la entrada de Ana que no vino');
@@ -130,7 +142,7 @@ test('renta repartida en una reta de canchas en vivo: al acomodar, la pagan los 
   const r = R.crearReta({ fecha: '2026-12-06', inicio: h(14), fin: h(16), canchas: [1], max: 12, cobro: 'repartir',
     organiza: 'libre', usuario: CAJA, ahora: a(1, 10) });
   let x = R.guardarLista({ id: r.id, texto: chat(['Ra: yo', 'Rb: yo', 'Rc: yo', 'Rd: yo', 'Re: yo', 'Rf: yo', 'Rg: yo', 'Rh: yo']), usuario: CAJA, ahora: a(1, 10) }).reta;
-  for (const n of ['Ra', 'Rb', 'Rc']) x = R.llego({ id: r.id, jugadorId: x.jugadores.find((j) => j.nombre === n).id, usuario: CAJA, ahora: a(6, 14) });
+  for (const n of ['Ra', 'Rb', 'Rc']) x = llegar({ id: r.id, jugadorId: x.jugadores.find((j) => j.nombre === n).id, usuario: CAJA, ahora: a(6, 14) });
   // Sin rondas no hay «▶ Empezar»: la reta empieza al acomodar al primero.
   x = vivo(r.id, 'acomodar');
   assert.equal(x.estado, 'jugando');
@@ -143,7 +155,7 @@ test('renta repartida: agregar una cancha en ⚙️ Ajustes pone al día las cue
   const r = R.crearReta({ fecha: '2026-12-11', inicio: h(10), fin: h(12), canchas: [1], max: 12, cobro: 'repartir',
     organiza: 'libre', usuario: CAJA, ahora: a(1, 10) });
   let x = R.guardarLista({ id: r.id, texto: chat(['Ximena: yo', 'Yahir: yo']), usuario: CAJA, ahora: a(1, 10) }).reta;
-  for (const j of x.jugadores) x = R.llego({ id: r.id, jugadorId: j.id, usuario: CAJA, ahora: a(11, 10) });
+  for (const j of x.jugadores) x = llegar({ id: r.id, jugadorId: j.id, usuario: CAJA, ahora: a(11, 10) });
   const antes = x.renta;
   x = R.ajustarReta({ id: r.id, canchas: [1, 2], usuario: CAJA, ahora: a(11, 10, 5) }).reta;
   assert.equal(x.renta, antes * 2);
@@ -227,7 +239,7 @@ test('anotar a mano un partido sólo con gente que llegó (no con uno en espera)
   const r = R.crearReta({ fecha: '2026-12-18', inicio: h(14), fin: h(16), canchas: [1], max: 4, cobro: 'fijo', precio: 10000,
     organiza: 'libre', usuario: CAJA, ahora: a(1, 10) });
   let x = R.guardarLista({ id: r.id, texto: chat(['A: yo', 'B: yo', 'C: yo', 'D: yo', 'E: yo']), usuario: CAJA, ahora: a(1, 10) }).reta;
-  for (const n of ['A', 'B']) x = R.llego({ id: r.id, jugadorId: x.jugadores.find((j) => j.nombre === n).id, usuario: CAJA, ahora: a(18, 14) });
+  for (const n of ['A', 'B']) x = llegar({ id: r.id, jugadorId: x.jugadores.find((j) => j.nombre === n).id, usuario: CAJA, ahora: a(18, 14) });
   vivo(r.id, 'acomodar');
   assert.throws(() => R.anotarPartido({ id: r.id, equipo1: ['A'], equipo2: ['E'], puntos1: 11, puntos2: 3, usuario: CAJA }), /no está en la lista/);
   assert.equal(R.anotarPartido({ id: r.id, equipo1: ['A'], equipo2: ['B'], puntos1: 11, puntos2: 3, usuario: CAJA }).tabla.length, 2);
@@ -242,7 +254,7 @@ test('la tele no enseña el teléfono de quien se anotó sin estar guardado', ()
     '29/11/26, 10:05 p. m. - Beto: yo', '29/11/26, 10:06 p. m. - +52 1 33 4444 5555: yo'].join('\n');
   let x = R.guardarLista({ id: r.id, texto, usuario: CAJA, ahora: a(1, 10) }).reta;
   assert.ok(x.jugadores.some((j) => j.nombre === '+52 55 1111 2222'), 'en caja sí llega con su número');
-  for (const j of x.jugadores) x = R.llego({ id: r.id, jugadorId: j.id, usuario: CAJA, ahora: a(19, 14) });
+  for (const j of x.jugadores) x = llegar({ id: r.id, jugadorId: j.id, usuario: CAJA, ahora: a(19, 14) });
   x = vivo(r.id, 'poner', { nombre: '+52 55 1111 2222', cancha: 1, lugar: 0 });
   x = vivo(r.id, 'poner', { nombre: 'Ana', cancha: 1, lugar: 2 });
   x = vivo(r.id, 'punto', { cancha: 1, lado: 1, delta: 1 });

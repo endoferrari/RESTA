@@ -464,6 +464,50 @@ export function tablaDePosiciones(partidos, formato = 'individual') {
       || a.nombre.localeCompare(b.nombre, 'es'));
 }
 
+/* ── La renta repartida ──────────────────────────────────────────────────── */
+
+/**
+ * La renta que falta, repartida renglón por renglón, en centavos enteros.
+ *
+ * `pesos` dice cuántas personas paga cada renglón, en el orden en que
+ * llegaron: 1, o 2 si es una pareja fija (su renglón lleva cant 2 y el precio
+ * es POR PERSONA). `sinRenglon` son los que cuentan en el reparto pero todavía
+ * no tienen cuenta (anotados que no han llegado). Devuelve el precio por
+ * persona de cada renglón.
+ *
+ * Por qué no basta con `repartir()`: ése da un centavo de más a cada una de
+ * las primeras personas, y a una pareja le tocaba el precio de su PRIMERA
+ * persona por dos. Si el centavo sobrante caía justo en ella (−1 de su
+ * compañero), la pareja pagaba un centavo de más y la suma de las cuentas se
+ * pasaba de la renta. Aquí a una pareja sólo se le sube de dos en dos (un
+ * centavo a cada uno), y el centavo suelto se lo lleva alguien que paga solo.
+ * Nadie paga más de un centavo arriba de otro.
+ *
+ * Si sobra un centavo suelto y TODOS los que faltan son parejas, no hay forma
+ * de cobrarlo con un precio por persona (dos veces algo siempre es par): se
+ * queda sin cobrar, nunca se cobra de más. Sólo pasa con una renta de
+ * centavos nones.
+ */
+export function repartirPorRenglon(total, pesos, sinRenglon = 0) {
+  const t = Math.max(0, Math.trunc(total));
+  const personas = pesos.reduce((s, w) => s + w, 0) + Math.max(0, Math.trunc(sinRenglon));
+  if (personas < 1) return pesos.map(() => 0);
+  const base = Math.floor(t / personas);
+  const sobra = t - base * personas;
+  // Cuántas parejas y cuántos solos se llevan un centavo más: primero las
+  // parejas (de dos en dos), y el centavo non, a alguien solo. Lo que no
+  // quepa es de los que todavía no llegan (o, sin ellos, el centavo imposible).
+  const parejas = pesos.filter((w) => w === 2).length;
+  const solos = pesos.length - parejas;
+  let paraParejas = Math.min(parejas, Math.floor(sobra / 2));
+  let paraSolos = Math.min(solos, sobra - 2 * paraParejas);
+  return pesos.map((w) => {
+    if (w === 2 && paraParejas > 0) { paraParejas--; return base + 1; }
+    if (w !== 2 && paraSolos > 0) { paraSolos--; return base + 1; }
+    return base;
+  });
+}
+
 /* ── Los mensajes para el grupo ──────────────────────────────────────────── */
 
 const hora = (m) => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
