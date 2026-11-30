@@ -17,7 +17,7 @@ import { revisarCobro, calcularCambio, totalDeSeleccion } from '../../nucleo/cue
 import { buscarCuenta, exigirAbierta, tocar } from './cuentas.js';
 import { anotarEvento } from './eventos.js';
 import { leerAjuste, escribirAjuste } from './ajustes.js';
-import { descontarVenta } from './almacen.js';
+import { descontarVenta, devolverVenta } from './almacen.js';
 
 export const METODOS = ['efectivo', 'tarjeta', 'transferencia'];
 
@@ -388,6 +388,11 @@ export function anularUltimoPago({ cuentaId, motivo, usuario }) {
                  anulado_momento = datetime('now','localtime')
            WHERE folio = ?
         `).run(motivo.trim(), usuario?.nombre ?? null, ticket.folio);
+
+        // Al cerrar, ese ticket bajó el almacén; la cuenta se reabre y al
+        // volverla a cobrar lo bajará otra vez. Lo que descontó tiene que
+        // regresar aquí, o las mismas cervezas salen dos veces.
+        devolverVenta({ folio: ticket.folio, motivo: motivo.trim(), usuario });
       }
 
       base().prepare(`

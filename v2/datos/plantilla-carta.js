@@ -32,7 +32,7 @@ import {
 } from './repos/productos.js';
 import {
   configuracionDeAlmacen, existenciaDe, configurarProducto, almacenActivo,
-  fijarExistencia,
+  fijarExistencia, ultimoMovimiento,
 } from './repos/almacen.js';
 import { enTransaccion } from './conexion.js';
 import { anotarEvento } from './repos/eventos.js';
@@ -67,7 +67,7 @@ export const COLUMNAS = [
  * sola en el momento en que hace falta: cuando está abierta en Excel y no
  * hay nadie al lado a quien preguntarle.
  */
-export function ayudaDeLaPlantilla({ conInventario }) {
+export function ayudaDeLaPlantilla({ conInventario, marca = null }) {
   const lineas = [
     ['RESTA · La carta de tu negocio'],
     ['Corrige lo que quieras en esta hoja y vuelve a subirla en «La carta → Subir plantilla llena».'],
@@ -82,6 +82,14 @@ export function ayudaDeLaPlantilla({ conInventario }) {
       ['Existencia: cuántos hay AHORA, contados en la Unidad (copas, cervezas). Déjala vacía para no tocar ese producto.'],
       ['Unidad = como lo vendes (copa). Envase = como lo compras (botella). Porciones = cuántas trae un envase (15).'],
     );
+
+    // La marca dice hasta qué movimiento del almacén está contada la columna
+    // Existencia de ESTA hoja. Ver `aplicarInventario`: sin ella, subir en la
+    // noche la hoja que se bajó en la tarde regresaba al almacén todo lo
+    // vendido entre medio. Va sin comas, para no confundir al lector del CSV.
+    if (marca !== null) {
+      lineas.push([`Marca de la hoja: ${marca} (no borres este renglón: así RESTA distingue lo que tú contaste de lo que ya decía la hoja)`]);
+    }
   } else {
     lineas.push(
       ['El inventario está apagado, así que sus columnas no se van a aplicar aunque las llenes.'],
@@ -133,7 +141,21 @@ export function filasDeLaPlantilla() {
     });
 }
 
+/**
+ * Hasta qué movimiento del almacén está contada la hoja que se baja AHORA.
+ * Se pide en la misma petición que `filasDeLaPlantilla()`: el servidor
+ * atiende una a la vez, así que entre las dos no se cuela ninguna venta.
+ */
+export function marcaDeLaHoja() {
+  return ultimoMovimiento();
+}
+
 /* ── Subir ─────────────────────────────────────────────────────────────── */
+
+/** Para comparar nombres sin que estorben acentos, mayúsculas ni espacios. */
+const enLlano = (s) =>
+  String(s ?? '').trim().replace(/\s+/g, ' ').toLowerCase()
+    .normalize('NFD').replace(/[̀-ͯ]/g, '');
 
 /** «Sí», «si», «x», «1» → true. «No», vacío → false. null si no dice nada. */
 function siONo(valor) {
@@ -145,12 +167,37 @@ function siONo(valor) {
   return null;
 }
 
-/** Un entero de 0 en adelante, o null si el renglón no trae nada. */
+/**
+ * Un entero de 0 en adelante, o null si el renglón no trae nada que se
+ * pueda leer como tal.
+ *
+ * Antes se quitaba TODO lo que no fuera dígito, punto incluido: «30.0» —como
+ * lo escribe Excel con formato de un decimal— se leía 300, y «12.5» se leía
+ * 125. Ahora la unidad escrita se ignora («30 copas»), las comas de miles se
+ * entienden («1,250») y los ceros después del punto también («30.0»); un
+ * decimal de verdad («12.5») no se adivina: media copa no existe.
+ */
 function enteroOptativo(valor) {
-  const t = String(valor ?? '').trim();
+  const t = String(valor ?? '').trim().replace(/[^\d.,-]/g, '');
   if (t === '') return null;
-  const n = Number(t.replace(/[^\d-]/g, ''));
-  return Number.isInteger(n) && n >= 0 ? n : null;
+
+  let n = null;
+  if (/^\d+$/.test(t)) n = Number(t);
+  else if (/^\d{1,3}(,\d{3})+$/.test(t)) n = Number(t.replace(/,/g, ''));
+  else if (/^\d+[.,]0+$/.test(t)) n = Number(t.split(/[.,]/)[0]);
+
+  return Number.isSafeInteger(n) && n >= 0 ? n : null;
+}
+
+/**
+ * El precio que mandó la pantalla, en centavos enteros.
+ * `Number(null)` y `Number('')` dan 0, que pasa por un precio válido: un
+ * renglón sin precio dejaba el producto regalado. Aquí un precio que no
+ * viene es un precio que no se entiende.
+ */
+function precioDelRenglon(valor) {
+  if (valor === null || valor === undefined || String(valor).trim() === '') return NaN;
+  return Number(valor);
 }
 
 /**
@@ -164,8 +211,9 @@ function enteroOptativo(valor) {
  *                      submenu?, inventario?, existencia?, unidad?,
  *                      envase?, porciones? }]
  * @param darDeBaja  ids de productos que la pantalla ya confirmó dar de baja
+ * @param marca      la «Marca de la hoja» que traía el archivo (null si no)
  */
-export function aplicarPlantilla({ renglones, darDeBaja = [], usuario }) {
+export function aplicarPlantilla({ renglones, darDeBaja = [], usuario, marca = null }) {
   if (!Array.isArray(renglones) || renglones.length === 0) {
     throw new Error('Esa hoja no trae ningún producto.');
   }
@@ -185,6 +233,8 @@ export function aplicarPlantilla({ renglones, darDeBaja = [], usuario }) {
       dadosDeBaja: [],
       inventario: { ajustados: 0, dadosDeAlta: 0, seAplico: conInventario },
       omitidos: [],
+      // Renglones que SÍ entraron, pero con algo que no se pudo usar.
+      avisos: [],
     };
 
     // Las familias que ya hay, por nombre en minúsculas: así «BEBIDAS» del
@@ -198,13 +248,32 @@ export function aplicarPlantilla({ renglones, darDeBaja = [], usuario }) {
     const todos = listarProductos({ soloActivos: false });
     const almacenAntes = new Map(configuracionDeAlmacen().map((p) => [p.id, p]));
 
-    for (const r of renglones) {
+    // ── Claves repetidas ──
+    // Para dar de alta «Whisky Chivas 18», lo natural en Excel es copiar el
+    // renglón del Chivas y cambiarle el nombre: la copia se lleva la Clave
+    // del original. Antes el segundo renglón RENOMBRABA el Chivas y la carta
+    // se quedaba sin él. Ahora, si una Clave viene más de una vez, se la
+    // queda el renglón que conserva el nombre del producto (o el primero, si
+    // ninguno lo conserva); los demás se tratan como renglones sin Clave.
+    const nombrePorId = new Map(todos.map((p) => [p.id, enLlano(p.nombre)]));
+    const duenoDeLaClave = new Map();          // id → índice del renglón
+    renglones.forEach((r, i) => {
+      const id = enteroOptativo(r?.id);
+      if (!id) return;
+      const yaTiene = duenoDeLaClave.get(id);
+      const conservaElNombre = nombrePorId.get(id) === enLlano(r?.nombre);
+      if (yaTiene === undefined || (conservaElNombre && !yaTiene.conservaElNombre)) {
+        duenoDeLaClave.set(id, { i, conservaElNombre });
+      }
+    });
+
+    for (const [indice, r] of renglones.entries()) {
       const nombre = String(r?.nombre ?? '').trim().replace(/\s+/g, ' ');
 
       try {
         if (!nombre) throw new Error('no trae nombre');
 
-        const precio = Number(r?.precio);
+        const precio = precioDelRenglon(r?.precio);
         if (!Number.isInteger(precio) || precio < 0) {
           throw new Error('el precio no se entiende');
         }
@@ -214,7 +283,8 @@ export function aplicarPlantilla({ renglones, darDeBaja = [], usuario }) {
         // ── ¿Cuál producto es? ──
         // Primero por su Clave, que aguanta que lo hayan renombrado. Si no
         // trae clave (renglón nuevo, o archivo ajeno), por nombre y familia.
-        const id = enteroOptativo(r?.id);
+        const clave = enteroOptativo(r?.id);
+        const id = clave && duenoDeLaClave.get(clave)?.i === indice ? clave : null;
         let actual = id ? buscarProducto(id) : null;
 
         if (!actual) {
@@ -224,6 +294,24 @@ export function aplicarPlantilla({ renglones, darDeBaja = [], usuario }) {
         }
 
         let producto;
+
+        // El submenú de la celda. Si trae texto pero no se entiende —se
+        // borró unos dos puntos al corregir en Excel—, `parseOpciones` da
+        // null, y null BORRABA el submenú entero: el mesero dejaba de
+        // preguntar «¿derecho o puesto?» sin que nadie supiera por qué. Un
+        // submenú ilegible se trata como una celda vacía, y se avisa.
+        const textoSubmenu = String(r?.submenu ?? '').trim();
+        const opcionesDeLaHoja = textoSubmenu
+          ? parseOpciones(textoSubmenu.replace(/ · /g, '\n'))
+          : null;
+        if (textoSubmenu && !opcionesDeLaHoja) {
+          informe.avisos.push({
+            nombre,
+            motivo: actual?.opciones
+              ? 'el submenú de la hoja no se entiende; se quedó el que tenía'
+              : 'el submenú de la hoja no se entiende; entró sin submenú',
+          });
+        }
 
         if (actual) {
           const cambioPrecio = actual.precio !== precio;
@@ -235,9 +323,7 @@ export function aplicarPlantilla({ renglones, darDeBaja = [], usuario }) {
             // Una celda de submenú vacía NO borra el submenú que ya tenía:
             // los submenús se escriben en la pantalla de configuración, y
             // perderlos por subir una hoja de precios sería un desastre.
-            opciones: String(r?.submenu ?? '').trim()
-              ? parseOpciones(String(r.submenu).replace(/ · /g, '\n'))
-              : undefined,
+            opciones: opcionesDeLaHoja ?? undefined,
             activo: true,
           });
 
@@ -258,15 +344,13 @@ export function aplicarPlantilla({ renglones, darDeBaja = [], usuario }) {
           producto = crearProducto({
             nombre, precio, familia,
             icono: r?.icono?.trim() || '🍽️',
-            opciones: String(r?.submenu ?? '').trim()
-              ? parseOpciones(String(r.submenu).replace(/ · /g, '\n'))
-              : null,
+            opciones: opcionesDeLaHoja,
           });
           informe.nuevos++;
         }
 
         if (conInventario) {
-          aplicarInventario(r, producto, almacenAntes.get(producto.id), informe, usuario);
+          aplicarInventario(r, producto, almacenAntes.get(producto.id), informe, usuario, marca);
         }
       } catch (e) {
         informe.omitidos.push({ nombre: nombre || '(sin nombre)', motivo: e.message });
@@ -324,7 +408,7 @@ function resolverFamilia(pedida, porNombre, informe) {
  * siempre, para que la diferencia quede registrada con su motivo y se pueda
  * contestar después «¿y por qué hay 38?».
  */
-function aplicarInventario(r, producto, antes, informe, usuario) {
+function aplicarInventario(r, producto, antes, informe, usuario, marca = null) {
   const lleva = siONo(r?.inventario);
   const existencia = enteroOptativo(r?.existencia);
   const porciones = enteroOptativo(r?.porciones);
@@ -354,6 +438,15 @@ function aplicarInventario(r, producto, antes, informe, usuario) {
   if (controla && antes?.controla !== true) informe.inventario.dadosDeAlta++;
 
   if (controla && existencia !== null) {
+    // ── ¿La contaron, o es el número que ya traía la hoja? ──
+    // La hoja se baja LLENA, con la existencia de ese momento. Si se sube
+    // horas después sin tocar esa celda, fijarla regresaba al almacén todo
+    // lo vendido entre medio (y borraba el pedido que llegó). Con la marca
+    // se sabe qué decía RESTA al bajarla: si la celda dice eso mismo, nadie
+    // contó y no se toca. Si alguien contó justo lo mismo que había al
+    // bajarla, se queda lo del sistema: es el lado seguro.
+    if (marca !== null && existencia === existenciaDe(producto.id, { hasta: marca })) return;
+
     const { cambio } = fijarExistencia({
       productoId: producto.id, contado: existencia,
       motivo: 'Ajuste desde la plantilla', usuario,

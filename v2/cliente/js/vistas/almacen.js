@@ -321,15 +321,32 @@ function pintarExistencias() {
   // Recién cargado el inventario no hay ni una venta con qué proyectar. Antes
   // la pantalla se pintaba entera de verde, que se lee como «todo bien»
   // cuando en realidad es «todavía no sé nada».
-  const sinDatos = datos.existencias.filter((p) => p.semaforo.color === 'gris').length;
+  //
+  // Lo que nunca se ha contado también sale gris, pero por otro motivo: no
+  // se sabe cuánto hay. Se dice aparte, porque lo que hay que hacer es otra
+  // cosa (contarlo), y decirle «no se ha vendido» a un vino que sí se vendió
+  // confunde.
+  const sinContar = datos.existencias.filter((p) => p.sinContar).length;
+  const sinDatos = datos.existencias
+    .filter((p) => p.semaforo.color === 'gris' && !p.sinContar).length;
 
-  $('nota-sin-ventas').hidden = sinDatos === 0;
-  $('nota-sin-ventas').innerHTML = sinDatos === datos.existencias.length
-    ? `⏳ Todavía no hay ventas registradas, así que no se puede decir para
-       cuántos días alcanza. En cuanto cobres unas cuantas cuentas, cada
-       renglón se pinta de verde, ámbar o rojo solo.`
-    : `⏳ ${sinDatos} producto(s) no se han vendido todavía: de ésos no se
-       puede calcular cuántos días alcanzan.`;
+  const notas = [];
+  if (sinDatos) {
+    notas.push(sinDatos === datos.existencias.length
+      ? `⏳ Todavía no hay ventas registradas, así que no se puede decir para
+         cuántos días alcanza. En cuanto cobres unas cuantas cuentas, cada
+         renglón se pinta de verde, ámbar o rojo solo.`
+      : `⏳ ${sinDatos} producto(s) no se han vendido todavía: de ésos no se
+         puede calcular cuántos días alcanzan.`);
+  }
+  if (sinContar) {
+    notas.push(`🔢 ${sinContar} producto(s) se llevan pero <b>nadie los ha contado</b>:
+       no se sabe cuánto hay, así que tampoco salen en «Qué comprar». Cuéntalos
+       en 🧮 Arqueo o 🔢 Conteo.`);
+  }
+
+  $('nota-sin-ventas').hidden = notas.length === 0;
+  $('nota-sin-ventas').innerHTML = notas.join('<br>');
 
   $('almacen-existencias').innerHTML = datos.existencias.map((p) => `
     <div class="fila-almacen sem-${p.semaforo.color}" data-producto="${p.id}">
@@ -378,7 +395,9 @@ function pintarCaptura() {
         <span class="alm-texto">
           <span class="alm-nombre">${esc(p.nombre)}</span>
           <span class="alm-cuanto">
-            ${esPedido ? 'hay' : 'el sistema dice'} ${esc(p.texto)}
+            ${p.sinContar
+              ? 'todavía nadie lo ha contado'
+              : `${esPedido ? 'hay' : 'el sistema dice'} ${esc(p.texto)}`}
           </span>
         </span>
         <span class="alm-captura">
@@ -487,10 +506,25 @@ function pintarComprar() {
     // Una lista vacía por falta de ventas NO es lo mismo que una lista vacía
     // porque alcanza. Decir «no hace falta comprar nada» sin una sola venta
     // detrás es exactamente el consejo que deja al bar sin cerveza.
-    const nuncaSeVendio = datos.existencias.length > 0 &&
-      datos.existencias.every((p) => p.semaforo.color === 'gris');
+    // (Lo que nunca se ha contado no cuenta aquí: no sale en la lista por
+    // otro motivo, y «Qué hay» ya lo dice.)
+    const contados = datos.existencias.filter((p) => !p.sinContar);
+    const nuncaSeVendio = contados.length > 0 &&
+      contados.every((p) => p.semaforo.color === 'gris');
 
-    $('almacen-compras').innerHTML = nuncaSeVendio
+    // Si NADA se ha contado, «no hace falta comprar nada» sería mentir.
+    const nadaContado = datos.existencias.length > 0 && contados.length === 0;
+
+    $('almacen-compras').innerHTML = nadaContado
+      ? `<div class="vacio">
+           <div class="vacio-icono">🔢</div>
+           <div class="vacio-titulo">Todavía no puedo decirte qué comprar</div>
+           <div class="vacio-nota">
+             Nadie ha contado lo que hay en la bodega. Cuéntalo en 🧮 Arqueo
+             y esta lista aparece sola.
+           </div>
+         </div>`
+      : nuncaSeVendio
       ? `<div class="vacio">
            <div class="vacio-icono">⏳</div>
            <div class="vacio-titulo">Todavía no puedo decirte qué comprar</div>

@@ -223,7 +223,13 @@ const TITULOS = {
   // La clave es la que permite renombrar un producto sin que RESTA crea que
   // es otro distinto, y la que distingue «esta es mi carta completa» de «esta
   // es la lista de precios que me pasó el proveedor».
-  clave:      ['clave', 'id', 'codigo', 'clave resta'],
+  //
+  // Sólo «Clave», que es como la escribe RESTA. «Código» e «ID» NO: es justo
+  // como titula su columna la lista de un proveedor o la de otro sistema, y
+  // tomarla por la Clave hacía que el código 1, 2, 3 del proveedor renombrara
+  // y le cambiara el precio a los productos 1, 2, 3 de la carta, y además
+  // ofrecía dar de baja todo lo que no viniera en su lista.
+  clave:      ['clave', 'clave resta'],
   inventario: ['inventario', 'almacen', 'controla', 'se controla', 'lleva inventario'],
   existencia: ['existencia', 'cuantos hay', 'hay', 'stock', 'existencias'],
   unidad:     ['unidad', 'lo que vendes', 'se vende en'],
@@ -255,6 +261,77 @@ export function entenderColumnas(filas) {
   }
 
   return null;
+}
+
+/* ── El precio de una celda ────────────────────────────────────────────── */
+
+/** Lee lo que teclea la gente como precio: «45», «45.50», «$1,250», «45,50». */
+export function precioDeTexto(valor) {
+  let limpio = String(valor ?? '').replace(/[^\d.,]/g, '');
+  if (!limpio) return null;
+
+  // La coma puede ser dos cosas distintas y confundirlas cuesta dinero:
+  // en «1,250» separa los miles, pero en «45,50» —como lo escribe media
+  // Europa y como lo guarda un Excel configurado así— es el decimal. Se
+  // distingue por lo que viene después: dos dígitos y ya, es decimal.
+  if (!limpio.includes('.') && /^\d+,\d{1,2}$/.test(limpio)) {
+    limpio = limpio.replace(',', '.');
+  } else {
+    limpio = limpio.replace(/,/g, '');
+  }
+
+  const n = Number(limpio);
+  if (!Number.isFinite(n) || n < 0) return null;
+  // A centavos partiendo el texto, sin multiplicar por 100: multiplicar
+  // pierde un centavo en precios como 1.005.
+  //
+  // Y con la misma regla que `aCentavos()` (nucleo/dinero.js): el TERCER
+  // decimal decide si sube. Antes se cortaba en dos, y un precio calculado
+  // con fórmula en Excel —«=D5*1.16» guarda 57.99999999999999 aunque enseñe
+  // $58.00— entraba como $57.99.
+  const [enteros, decimales = ''] = limpio.split('.');
+  const dec = (decimales + '000').slice(0, 3);
+  let centavos = Number(enteros || 0) * 100 + Number(dec.slice(0, 2));
+  if (Number(dec[2]) >= 5) centavos += 1;
+  return centavos;
+}
+
+/**
+ * Los renglones de la plantilla llena como los recibe el servidor, y los que
+ * no traen un precio que se entienda (para enseñarlos por nombre).
+ *
+ * Los de precio ilegible TAMBIÉN viajan, con `precio: null`. Antes se
+ * quedaban aquí, y el servidor —que calcula qué productos «ya no vienen en
+ * la hoja» con lo que le llega— los daba por faltantes: con la casilla de
+ * bajas marcada por otro producto, la Coca a la que se le borró el precio se
+ * daba de baja. El servidor los omite con su motivo y no les inventa precio.
+ */
+export function renglonesDeLaPlantilla(productos) {
+  const renglones = [];
+  const malos = [];
+
+  for (const p of productos) {
+    const precio = precioDeTexto(p.precioTexto);
+    if (precio === null) {
+      malos.push({ nombre: p.nombre, motivo: `sin precio («${p.precioTexto}»)` });
+    }
+
+    renglones.push({
+      id: p.clave || null,
+      nombre: p.nombre,
+      precio,
+      familia: p.familia,
+      icono: p.icono,
+      submenu: p.submenu,
+      inventario: p.inventario,
+      existencia: p.existencia,
+      unidad: p.unidad,
+      envase: p.envase,
+      porciones: p.porciones,
+    });
+  }
+
+  return { renglones, malos };
 }
 
 /* ── Leer una lista con forma de cartel ────────────────────────────────── */
@@ -354,7 +431,10 @@ export function interpretar(filas) {
     // Que el archivo traiga columna de clave es lo que dice si salió de aquí.
     // Sólo entonces se puede saber qué productos FALTAN, y por tanto sólo
     // entonces se ofrece dar de baja nada.
-    return { productos, modo: 'tabla', esPlantilla: columnas.clave !== undefined };
+    return {
+      productos, modo: 'tabla', esPlantilla: columnas.clave !== undefined,
+      marca: marcaDeLaHoja(filas.slice(0, desdeLaFila - 1)),
+    };
   }
 
   // ── Cartel ──
@@ -376,5 +456,24 @@ export function interpretar(filas) {
     }
   }
 
-  return { productos, modo: 'cartel', esPlantilla: false };
+  return { productos, modo: 'cartel', esPlantilla: false, marca: null };
+}
+
+/**
+ * La «Marca de la hoja» que RESTA escribe en la ayuda, arriba de los títulos.
+ *
+ * Dice hasta qué movimiento del almacén está contada la columna Existencia.
+ * Con ella, el servidor distingue el número que la hoja traía al bajarse del
+ * que alguien contó después: sin ella, subir en la noche la hoja de la tarde
+ * regresaba al almacén todo lo vendido entre medio. Si no está (una hoja
+ * vieja, o alguien borró el renglón), se aplica como siempre.
+ */
+function marcaDeLaHoja(filasDeArriba) {
+  for (const fila of filasDeArriba) {
+    for (const celda of fila ?? []) {
+      const m = String(celda ?? '').match(/marca de la hoja:\s*(\d+)/i);
+      if (m) return Number(m[1]);
+    }
+  }
+  return null;
 }

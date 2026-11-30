@@ -233,8 +233,10 @@ export const api = {
   /* ── La plantilla de la carta ── */
   bajarPlantilla:   () => pedir('GET', '/api/carta/plantilla'),
   revisarPlantilla: (renglones) => pedir('POST', '/api/carta/plantilla/revisar', { renglones }),
-  aplicarPlantilla: (renglones, darDeBaja = []) =>
-    conFolio('POST', '/api/carta/plantilla', { renglones, darDeBaja }),
+  // `marca`: la «Marca de la hoja» que traía el archivo; sin ella el servidor
+  // no puede distinguir una existencia contada de una que ya venía en la hoja.
+  aplicarPlantilla: (renglones, darDeBaja = [], marca = null) =>
+    conFolio('POST', '/api/carta/plantilla', { renglones, darDeBaja, marca }),
 
   almacen:      (dias = null) => pedir('GET', '/api/almacen' + (dias ? `?dias=${dias}` : '')),
   queComprar:   (dias = null) => pedir('GET', '/api/almacen/compras' + (dias ? `?dias=${dias}` : '')),

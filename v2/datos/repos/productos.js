@@ -27,6 +27,16 @@ function aProducto(fila) {
   };
 }
 
+/**
+ * ¿Es el mismo nombre, sin importar mayúsculas?
+ *
+ * Se compara aquí y no con `lower()` de SQLite porque ése sólo sabe bajar la
+ * A–Z sin acentos: «PIÑA COLADA» quedaba «piÑa colada», no chocaba con
+ * «Piña colada» y la carta terminaba con dos, una de cada una.
+ */
+const mismoNombre = (a, b) =>
+  String(a).toLocaleLowerCase('es') === String(b).toLocaleLowerCase('es');
+
 /* ── Familias ──────────────────────────────────────────────────────────── */
 
 export function listarFamilias({ soloActivas = true } = {}) {
@@ -66,8 +76,8 @@ export function crearFamilia({ nombre, emoji = '🍽️' }) {
   if (limpio.length > 30) throw new Error('El nombre es muy largo; usa menos de 30 letras.');
 
   const yaEsta = base()
-    .prepare('SELECT clave FROM familias WHERE lower(nombre) = lower(?)')
-    .get(limpio);
+    .prepare('SELECT clave, nombre FROM familias').all()
+    .find((f) => mismoNombre(f.nombre, limpio));
   if (yaEsta) throw new Error(`Ya existe una familia llamada «${limpio}».`);
 
   // Si la clave se repite, se le agrega un número.
@@ -101,8 +111,8 @@ export function editarFamilia({ clave, nombre, emoji, activa }) {
     if (!limpio) throw new Error('Escribe el nombre de la familia.');
 
     const otra = base()
-      .prepare('SELECT clave FROM familias WHERE lower(nombre) = lower(?) AND clave <> ?')
-      .get(limpio, clave);
+      .prepare('SELECT clave, nombre FROM familias WHERE clave <> ?').all(clave)
+      .find((x) => mismoNombre(x.nombre, limpio));
     if (otra) throw new Error(`Ya existe otra familia llamada «${limpio}».`);
 
     base().prepare('UPDATE familias SET nombre = ? WHERE clave = ?').run(limpio, clave);
@@ -237,8 +247,8 @@ export function crearProducto({ nombre, precio, familia, icono = '🍽️', opci
   const limpio = revisarProducto({ nombre, precio, familia });
 
   const repetido = base()
-    .prepare('SELECT id, activo FROM productos WHERE familia = ? AND lower(nombre) = lower(?)')
-    .get(familia, limpio);
+    .prepare('SELECT id, nombre, activo FROM productos WHERE familia = ?').all(familia)
+    .find((p) => mismoNombre(p.nombre, limpio));
 
   if (repetido) {
     throw new Error(repetido.activo
@@ -277,8 +287,8 @@ export function editarProducto({ id, nombre, precio, familia, icono, opciones, a
   const limpio = revisarProducto({ nombre: nuevoNombre, precio: nuevoPrecio, familia: nuevaFamilia });
 
   const choca = base()
-    .prepare('SELECT id FROM productos WHERE familia = ? AND lower(nombre) = lower(?) AND id <> ?')
-    .get(nuevaFamilia, limpio, id);
+    .prepare('SELECT id, nombre FROM productos WHERE familia = ? AND id <> ?').all(nuevaFamilia, id)
+    .find((p) => mismoNombre(p.nombre, limpio));
   if (choca) throw new Error(`Ya hay otro «${limpio}» en esa familia.`);
 
   base().prepare(`
@@ -325,7 +335,13 @@ export function encenderProducto(id) {
  * no se duplica: se devuelve la que ya había.
  */
 export function agregarOpcion({ productoId, grupo, opcion }) {
-  const limpia = String(opcion ?? '').trim().replace(/\s+/g, ' ');
+  // La coma y los corchetes no pueden ir dentro de una respuesta: el submenú
+  // se guarda y se edita como TEXTO («Hielo: Con hielo, Sin hielo»), y al
+  // volverlo a leer —al guardar el producto en Configuración o al subir la
+  // hoja de Excel— «Poco hielo, sin popote» se partía en dos botones y un
+  // «[…]» se tomaba por marcador. Se quitan aquí, igual que en el armador
+  // del submenú (`limpiarRespuesta` en submenu-editor.js).
+  const limpia = String(opcion ?? '').replace(/[,[\]\n]/g, ' ').trim().replace(/\s+/g, ' ');
   if (!limpia) throw new Error('Escribe qué pidió el cliente.');
   if (limpia.length > 60) throw new Error('La petición es muy larga; resúmela en pocas palabras.');
 
@@ -426,7 +442,17 @@ export function menuCompleto() {
   // familia no la veía por ningún lado y no podía saber si se había guardado.
   // Si una familia molesta, se esconde a propósito desde la configuración —
   // que el sistema haga lo que uno configuró, sin filtros escondidos.
-  const productos = listarProductos();
+  //
+  // Y lo que se esconde, se esconde entero: los productos de una familia
+  // apagada tampoco van. Antes se mandaban igual, y aunque su pestaña ya no
+  // salía, el buscador de la cuenta los encontraba y se podían anotar —justo
+  // lo que «dejarán de aparecer en la venta» promete que no pasa—. Sólo se
+  // quitan los de una familia que existe y está apagada: un producto cuya
+  // familia no está en la tabla se queda como estaba.
+  const apagadas = new Set(
+    listarFamilias({ soloActivas: false }).filter((f) => !f.activa).map((f) => f.clave)
+  );
+  const productos = listarProductos().filter((p) => !apagadas.has(p.familia));
 
   return {
     familias: listarFamilias(),
