@@ -230,6 +230,8 @@ function armar(f, ahora = Date.now()) {
   return {
     ...r,
     jugadores, rondas, tabla, cronometro,
+    // Reta libre: el tablero de las canchas en vivo (quién está dónde, cuánto van, quién espera).
+    vivo: r.organiza === 'libre' ? tableroVivo(r, f, jugadores, ahora) : null,
     // Reta libre: los partidos que caja fue anotando, el más reciente arriba.
     partidosLibres: r.organiza === 'libre' ? [...partidos].sort((x, y) => y.id - x.id) : [],
     totalRondas: rondas.length,
@@ -250,6 +252,183 @@ function armar(f, ahora = Date.now()) {
       resultados: textoResultados(r, tabla, { fechaTexto: ft, jugaron: llegaronPersonas }),
     },
   };
+}
+
+/* ── Las canchas en vivo ───────────────────────────────────────────────── */
+
+/** Los que pueden estar en una cancha: llegaron, no se fueron y su cuenta sigue viva. */
+function nombresPresentes(jugadores) {
+  return jugadores.filter((j) => j.llego && !j.cuentaCancelada && !j.seFue && j.estado !== 'baja')
+    .flatMap((j) => [j.nombre, j.pareja].filter(Boolean));
+}
+
+function leerVivo(f) {
+  let v = null;
+  try { v = JSON.parse(f.vivo || 'null'); } catch { v = null; }
+  return { canchas: v?.canchas ?? {}, fila: v?.fila ?? {}, turno: v?.turno ?? 0 };
+}
+
+/**
+ * El tablero listo para pintar. Se limpia al leer: quien ya se fue o perdió
+ * su cuenta deja su lugar solo, sin que nadie tenga que acordarse de quitarlo.
+ */
+function tableroVivo(r, f, jugadores, ahora = Date.now()) {
+  const v = leerVivo(f);
+  const presentes = nombresPresentes(jugadores);
+  const vivos = new Map(presentes.map((n) => [plano(n), n]));
+  const enCancha = new Set();
+  const canchas = r.canchas.map((n) => {
+    const c = v.canchas[n] ?? {};
+    const lugares = [0, 1, 2, 3].map((i) => {
+      const quien = c.lugares?.[i] ? vivos.get(plano(c.lugares[i])) : null;
+      if (!quien || enCancha.has(plano(quien))) return null;
+      enCancha.add(plano(quien));
+      return quien;
+    });
+    const p = [Math.trunc(c.p?.[0] ?? 0), Math.trunc(c.p?.[1] ?? 0)];
+    const llena = lugares.some((x, i) => x && i < 2) && lugares.some((x, i) => x && i >= 2);
+    return { cancha: n, lugares, p, minutos: llena && c.desde ? Math.max(0, Math.floor((ahora - c.desde) / 60000)) : null };
+  });
+  // Los que esperan, primero el que más lleva; quien nunca ha esperado va por orden de llegada.
+  const fila = presentes.filter((n) => !enCancha.has(plano(n)))
+    .map((n, i) => ({ n, o: v.fila[plano(n)] ?? i - 1000 }))
+    .sort((x, y) => x.o - y.o).map((x) => x.n);
+  return { canchas, fila };
+}
+
+/**
+ * Todo lo que se toca en las canchas en vivo de una reta.
+ *
+ * RETA LIBRE (`organiza = 'libre'`): poner a alguien en un lugar, intercambiar
+ * a dos, sacarlo, decir quién sigue, sumar o quitar un punto, terminar el
+ * partido (y decidir quién se queda), vaciar una cancha o que RESTA acomode
+ * a los que esperan.
+ *
+ * RETA CON RONDAS: los partidos los armó RESTA, pero caja puede intercambiar
+ * a dos jugadores de la ronda (o meter a uno que descansa) y llevar el
+ * marcador con − y ＋ en vez de teclearlo.
+ */
+export function moverVivo({ id, accion, usuario, ahora = Date.now(), ...d }) {
+  const f = exigirReta(id, ['abierta', 'jugando']);
+  const r = comoReta(f);
+  return enTransaccion(() => (r.organiza === 'libre' ? vivoLibre(r, f, accion, d, usuario, ahora) : vivoRondas(r, accion, d, usuario, ahora)));
+}
+
+function vivoLibre(r, f, accion, d, usuario, ahora) {
+  const jugadores = jugadoresDe(r.id);
+  const t = tableroVivo(r, f, jugadores, ahora);
+  const v = leerVivo(f);
+  const conocidos = new Map(nombresPresentes(jugadores).map((n) => [plano(n), n]));
+  const quien = (x) => {
+    const n = conocidos.get(plano(x));
+    if (!n) throw alto(`${String(x ?? '').trim() || 'Ese jugador'} no está en la reta (o todavía no llega).`);
+    return n;
+  };
+  const canchaDe = (n) => {
+    const c = t.canchas.find((x) => x.cancha === Number(n));
+    if (!c) throw alto('Esa cancha no es de esta reta.');
+    return c;
+  };
+  const donde = (n) => { for (const c of t.canchas) { const i = c.lugares.findIndex((x) => x && plano(x) === plano(n)); if (i >= 0) return { c, i }; } return null; };
+  const alFinal = (n) => { v.fila[plano(n)] = ++v.turno; };
+  const desde = { ...Object.fromEntries(r.canchas.map((n) => [n, v.canchas[n]?.desde ?? null])) };
+  const tocada = (c) => { desde[c.cancha] = ahora; };
+  let extra = {};
+
+  if (accion === 'poner') {
+    const n = quien(d.nombre), c = canchaDe(d.cancha), i = Math.trunc(Number(d.lugar));
+    if (!(i >= 0 && i <= 3)) throw alto('Ese lugar no existe.');
+    const antes = donde(n), otro = c.lugares[i];
+    if (antes) antes.c.lugares[antes.i] = otro && plano(otro) !== plano(n) ? otro : null;
+    else if (otro) alFinal(otro);
+    c.lugares[i] = n;
+    tocada(c);
+  } else if (accion === 'cambiar') {
+    const a = quien(d.a), b = quien(d.b);
+    if (plano(a) === plano(b)) throw alto('Es el mismo jugador.');
+    const da = donde(a), db = donde(b);
+    if (da) da.c.lugares[da.i] = b;
+    if (db) db.c.lugares[db.i] = a;
+    if (!da && !db) { const x = v.fila[plano(a)] ?? 0; v.fila[plano(a)] = v.fila[plano(b)] ?? 0; v.fila[plano(b)] = x; }
+    else { if (da && !db) alFinal(a); if (db && !da) alFinal(b); }
+    for (const x of [da, db]) if (x) tocada(x.c);
+  } else if (accion === 'sacar') {
+    const n = quien(d.nombre), x = donde(n);
+    if (x) { x.c.lugares[x.i] = null; alFinal(n); }
+  } else if (accion === 'sigue') {
+    // «Le toca a él»: pasa al frente de los que esperan.
+    const n = quien(d.nombre);
+    v.fila[plano(n)] = Math.min(0, ...Object.values(v.fila), -1000) - 1;
+  } else if (accion === 'punto') {
+    if (!r.marcadores) throw alto('Esta reta se juega sin marcadores.');
+    const c = canchaDe(d.cancha), lado = Number(d.lado) === 1 ? 1 : 0;
+    c.p[lado] = Math.max(0, Math.min(99, c.p[lado] + (Number(d.delta) < 0 ? -1 : 1)));
+  } else if (accion === 'terminar') {
+    const c = canchaDe(d.cancha);
+    const arriba = c.lugares.slice(0, 2).filter(Boolean), abajo = c.lugares.slice(2).filter(Boolean);
+    if (!arriba.length || arriba.length !== abajo.length) throw alto('Para terminar un partido tiene que haber los mismos jugadores de cada lado de la red.');
+    if (r.marcadores) {
+      const ronda = base().prepare('SELECT COALESCE(MAX(ronda), 0) + 1 AS n FROM retas_partidos WHERE reta_id = ?').get(r.id).n;
+      base().prepare('INSERT INTO retas_partidos (reta_id, ronda, cancha, equipo1, equipo2, puntos1, puntos2) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(r.id, ronda, c.cancha, JSON.stringify(arriba), JSON.stringify(abajo), c.p[0], c.p[1]);
+      anotarEvento({ tipo: 'reta.partido', referencia: `reta:${r.id}`, usuario, detalle: { equipo1: arriba, equipo2: abajo, puntos1: c.p[0], puntos2: c.p[1] } });
+    }
+    // Quién se queda lo deciden ellos: nadie, los que ganaron, o los cuatro (revancha).
+    const quedan = ['ganadores', 'todos'].includes(d.quedan) ? d.quedan : 'nadie';
+    const ganoArriba = c.p[0] >= c.p[1];
+    c.lugares = c.lugares.map((n, i) => {
+      if (!n) return null;
+      const seQueda = quedan === 'todos' || (quedan === 'ganadores' && r.marcadores && c.p[0] !== c.p[1] && (i < 2) === ganoArriba);
+      if (!seQueda) alFinal(n);
+      return seQueda ? n : null;
+    });
+    c.p = [0, 0];
+    tocada(c);
+  } else if (accion === 'vaciar') {
+    const c = canchaDe(d.cancha);
+    for (const n of c.lugares.filter(Boolean)) alFinal(n);
+    c.lugares = [null, null, null, null]; c.p = [0, 0];
+  } else if (accion === 'acomodar') {
+    // RESTA llena los lugares libres con los que más llevan esperando.
+    const fila = [...t.fila];
+    for (const c of t.canchas) for (let i = 0; i < 4; i++) if (!c.lugares[i] && fila.length) { c.lugares[i] = fila.shift(); tocada(c); }
+    if (!fila.length && !t.fila.length) extra = { aviso: 'No hay nadie esperando.' };
+  } else throw alto('Eso no se puede hacer en las canchas en vivo.');
+
+  const guardar = { turno: v.turno, fila: v.fila, canchas: Object.fromEntries(t.canchas.map((c) => [c.cancha, { lugares: c.lugares, p: c.p, desde: desde[c.cancha] }])) };
+  base().prepare('UPDATE retas SET vivo = ? WHERE id = ?').run(JSON.stringify(guardar), r.id);
+  return { reta: buscarReta(r.id, ahora), ...extra };
+}
+
+function vivoRondas(r, accion, d, usuario, ahora) {
+  const ronda = Math.trunc(Number(d.ronda)) || (r.estado === 'jugando' ? r.rondaActual : 1);
+  const partidos = base().prepare('SELECT * FROM retas_partidos WHERE reta_id = ? AND ronda = ?').all(r.id, ronda)
+    .map((p) => ({ ...p, e1: JSON.parse(p.equipo1), e2: JSON.parse(p.equipo2) }));
+  if (!partidos.length) throw alto('Esa ronda no existe.');
+  if (accion === 'punto') {
+    const p = partidos.find((x) => x.id === Number(d.partidoId));
+    if (!p) throw alto('Ese partido ya no existe; quizá se rehicieron las rondas.');
+    const pts = [p.puntos1 ?? 0, p.puntos2 ?? 0], lado = Number(d.lado) === 1 ? 1 : 0;
+    pts[lado] = Math.max(0, Math.min(99, pts[lado] + (Number(d.delta) < 0 ? -1 : 1)));
+    base().prepare('UPDATE retas_partidos SET puntos1 = ?, puntos2 = ? WHERE id = ?').run(pts[0], pts[1], p.id);
+  } else if (accion === 'cambiar') {
+    // Intercambiar a dos de la ronda, o meter a uno que descansa en lugar de otro.
+    const presentes = new Map(nombresPresentes(jugadoresDe(r.id)).map((n) => [plano(n), n]));
+    const a = presentes.get(plano(d.a)), b = presentes.get(plano(d.b));
+    if (!a || !b || plano(a) === plano(b)) throw alto('Escoge a dos jugadores distintos que estén en la reta.');
+    const cambiar = (n) => (plano(n) === plano(a) ? b : plano(n) === plano(b) ? a : n);
+    let tocados = 0;
+    for (const p of partidos) {
+      const n1 = p.e1.map(cambiar), n2 = p.e2.map(cambiar);
+      if (JSON.stringify(n1) === JSON.stringify(p.e1) && JSON.stringify(n2) === JSON.stringify(p.e2)) continue;
+      if (p.puntos1 != null && (p.puntos1 || p.puntos2)) throw alto('Ese partido ya lleva marcador: primero ponlo en ceros si quieres cambiar quién juega.');
+      base().prepare('UPDATE retas_partidos SET equipo1 = ?, equipo2 = ? WHERE id = ?').run(JSON.stringify(n1), JSON.stringify(n2), p.id);
+      tocados++;
+    }
+    if (!tocados) throw alto('Ninguno de los dos juega en esta ronda.');
+    anotarEvento({ tipo: 'reta.cambio', referencia: `reta:${r.id}`, usuario, detalle: { ronda, a, b } });
+  } else throw alto('En una reta con rondas se puede intercambiar jugadores y llevar el marcador; lo demás lo arma RESTA.');
+  return { reta: buscarReta(r.id, ahora) };
 }
 
 export function buscarReta(id, ahora = Date.now()) {
@@ -799,6 +978,8 @@ export function tablero(ahora = Date.now()) {
       titulo: r.titulo, estado: r.estado, inicio: r.inicio, fin: r.fin, formato: r.formato,
       partido: r.partido, minutos: r.minutos, puntos: r.puntos,
       organiza: r.organiza, marcadores: r.marcadores,
+      // Las canchas en vivo y quién sigue (sólo nombres y puntos).
+      vivo: r.vivo ? { canchas: r.vivo.canchas, fila: r.vivo.fila.slice(0, 8), esperan: r.vivo.fila.length } : null,
       rondaActual: r.rondaActual, totalRondas: r.totalRondas, cronometro: r.cronometro,
       // En una reta libre no hay «ronda»: se enseñan los últimos partidos anotados.
       ronda: r.organiza === 'libre'

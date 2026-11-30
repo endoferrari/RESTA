@@ -588,3 +588,51 @@ input[type="date"].campo.corto { min-width: 160px; }
   border: 1px solid var(--linea); border-radius: 10px; background: var(--tarjeta); color: var(--tinta); }
 .partido-reta .pcab { display: flex; justify-content: space-between; align-items: center; }
 @media (max-width: 560px) { .lado-libre { grid-template-columns: 1fr 72px; } .lado-libre select:nth-child(2) { grid-column: 1; } }
+
+/* ── Retas: las canchas en vivo ─────────────────────────────────────────── */
+/* La cancha se dibuja con cajas (pasto, pista, cocina y red) para que las
+   fichas de los jugadores queden ENCIMA de su lado, y se puedan tocar. */
+.tablero-vivo { display: grid; gap: 12px; }
+.canchas-vivo { display: grid; grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr)); gap: 12px; }
+.cancha-vivo { display: grid; gap: 8px; min-width: 0; border: 1px solid var(--linea); border-radius: var(--radio); padding: 10px; background: var(--tarjeta); }
+.cancha-vivo header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.pista-vivo { background: var(--pista-afuera); border-radius: 12px; padding: 9px; }
+.lado-vivo { position: relative; background: var(--pista); border: 2px solid var(--pista-raya); padding: 10px 8px;
+  display: grid; grid-template-columns: 1fr 1fr; gap: 8px; min-height: 96px; align-content: center; }
+.lado-vivo.arriba { border-bottom: 0; border-radius: 8px 8px 0 0; }
+.lado-vivo.abajo { border-top: 0; border-radius: 0 0 8px 8px; }
+.lado-vivo::before { content: ""; position: absolute; left: 0; right: 0; height: 26%; background: var(--pista-cocina); }
+.lado-vivo.arriba::before { bottom: 0; } .lado-vivo.abajo::before { top: 0; }
+.red-vivo { height: 7px; background: var(--cromo-3); border-left: 2px solid var(--pista-raya); border-right: 2px solid var(--pista-raya); }
+.ficha-vivo, .hueco-vivo { position: relative; z-index: 1; border-radius: 10px; min-height: 48px; padding: 6px 8px; font-weight: 800;
+  font-size: .9rem; line-height: 1.15; text-align: center; overflow-wrap: anywhere; display: grid; align-content: center; }
+.ficha-vivo { background: var(--tarjeta); color: var(--tinta); border: 2px solid transparent; box-shadow: var(--sombra-alta); }
+.ficha-vivo small { display: block; font-weight: 700; font-size: .68rem; color: var(--tinta-suave); }
+.ficha-vivo.debe small { color: var(--aviso); }
+.ficha-vivo.sel { border-color: var(--ambar); outline: 3px solid var(--ambar); outline-offset: 1px; }
+.ficha-vivo.destino, .hueco-vivo.destino { border-color: var(--ambar); }
+.hueco-vivo { background: transparent; border: 2px dashed var(--pista-raya); color: var(--pista-raya); font-weight: 700; }
+.ficha-vivo.en-fila, .fichas-banca .ficha-vivo { background: var(--verde-claro); border-color: var(--linea); box-shadow: none; min-width: 112px; }
+.ficha-vivo.sigue { border-color: var(--verde-medio); }
+.fichas-banca .ficha-vivo.sel { border-color: var(--ambar); }
+/* Con el tablero, la tabla baja: las tres canchas necesitan todo el ancho
+   (en media pantalla los ＋ de una cancha quedaban encima de la de al lado). */
+.rondas-reta.con-tablero { grid-template-columns: minmax(0, 1fr); }
+.marcador-vivo { display: grid; grid-template-columns: 1fr; gap: 6px; }
+.marcador-vivo .puntos-vivo::before { content: "arriba"; font-size: .72rem; color: var(--tinta-suave); width: 3.4em; }
+.marcador-vivo .puntos-vivo + .puntos-vivo::before { content: "abajo"; }
+.puntos-vivo { display: flex; align-items: center; justify-content: center; gap: 6px; }
+.puntos-vivo b { font-size: 2rem; min-width: 1.7ch; text-align: center; font-variant-numeric: tabular-nums; }
+.puntos-vivo.gana b { color: var(--exito); }
+.paso-vivo { width: 46px; height: 46px; border-radius: 12px; border: 0; font-size: 1.4rem; font-weight: 800; color: var(--sobre-oscuro); }
+.paso-vivo.menos { background: var(--peligro); } .paso-vivo.mas { background: var(--exito); }
+.paso-vivo:disabled, .ficha-vivo:disabled { opacity: .75; }
+.aviso-vivo { background: var(--verde-oscuro); color: var(--sobre-oscuro); border-radius: var(--radio); padding: 10px 14px;
+  display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; position: sticky; top: 8px; z-index: 5; }
+.aviso-vivo span { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.aviso-vivo button { background: transparent; border: 1px solid var(--sobre-oscuro); color: inherit; border-radius: 999px; padding: 8px 12px; font-weight: 700; min-height: 40px; }
+.banca-vivo { display: grid; gap: 8px; }
+.fichas-banca { display: flex; flex-wrap: wrap; gap: 8px; }
+.ficha-vivo-panel { border: 1px solid var(--linea); border-radius: var(--radio); padding: 12px; display: grid; gap: 8px; background: var(--verde-claro); }
+.ficha-vivo-panel .dato { display: flex; justify-content: space-between; gap: 10px; border-top: 1px solid var(--linea); padding-top: 6px; }
+@media (max-width: 900px) { .canchas-vivo { grid-template-columns: 1fr; } }

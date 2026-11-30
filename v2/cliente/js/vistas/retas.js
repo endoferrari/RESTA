@@ -373,7 +373,7 @@ function htmlRondas(r) {
   const ronda = r.rondas.find((x) => x.numero === viendo) ?? r.rondas[0];
   const otra = r.estado === 'jugando' && viendo !== actual;
   const nombre = (c) => esc(config().canchas[c - 1]?.nombre ?? `Cancha ${c}`);
-  return `<div class="rondas-reta">
+  return `<div class="rondas-reta con-tablero">
     <div class="caja-config">
       <div class="ronda-cabeza"><h3>Ronda ${ronda.numero} de ${r.totalRondas}</h3>
         ${r.estado === 'jugando' && !otra ? `<span class="crono" id="reta-crono">--:--</span>` : ''}
@@ -385,19 +385,95 @@ function htmlRondas(r) {
         ${operar() ? `<button class="btn btn-chico" data-r="ronda" data-v="${viendo - actual}">Poner la ${viendo} en la cancha</button>` : ''}</p>` : ''}
       ${r.estado === 'abierta' && operar() ? `<div class="fila-config"><button class="btn btn-ambar" data-r="empezar">▶ Empezar la reta (arranca el cronómetro)</button>
         <button class="btn" data-r="armar">Rehacer las rondas</button></div>` : ''}
-      <div class="partidos-reta">${ronda.partidos.map((p) => {
-        const g1 = p.puntos1 != null && p.puntos1 > p.puntos2, g2 = p.puntos2 != null && p.puntos2 > p.puntos1;
-        return `<div class="partido-reta"><div class="pcab">${nombre(p.cancha)} 🏓</div>
-          <div class="equipo-reta${g1 ? ' gana' : ''}"><span>${p.equipo1.map(esc).join('<br>')}</span>
-            <input inputmode="numeric" class="pts" data-partido="${p.id}" data-lado="1" value="${p.puntos1 ?? ''}" ${operar() ? '' : 'disabled'} aria-label="Puntos"></div>
-          <div class="equipo-reta${g2 ? ' gana' : ''}"><span>${p.equipo2.map(esc).join('<br>')}</span>
-            <input inputmode="numeric" class="pts" data-partido="${p.id}" data-lado="2" value="${p.puntos2 ?? ''}" ${operar() ? '' : 'disabled'} aria-label="Puntos"></div></div>`;
-      }).join('')}</div>
-      ${ronda.descansan.length ? `<p class="poco">🪑 Descansan: ${ronda.descansan.map(esc).join(', ')}</p>` : ''}
+      ${htmlTablero(r, tableroDeRonda(r, ronda), { ronda: ronda.numero })}
       ${r.estado === 'jugando' && operar() ? `<div class="fila-config"><button class="btn" data-r="armar">Llegó alguien: rehacer las rondas que faltan</button>
         <button class="btn btn-oscuro" data-r="paso" data-v="cierre">Terminar la reta →</button></div>` : ''}
     </div>
     <div class="caja-config"><h3>📊 Tabla</h3>${htmlTabla(r)}</div></div>`;
+}
+
+/* ── Las canchas en vivo ───────────────────────────────────────────────── */
+/* Rosendo lo pidió con un boceto que probó tocando (30-nov-2026): la reta
+   se lleva MIRANDO las canchas. Cada jugador es una ficha; se toca una y
+   luego se toca a dónde va (un lugar libre, u otro jugador para cambiarlos).
+   El marcador va con − y ＋ en la misma cancha. Lo que se toca viaja al
+   servidor: la caja, las tablets y la tele ven siempre lo mismo. */
+
+/** El tablero de una ronda armada por RESTA, con la misma forma que el de una reta libre. */
+function tableroDeRonda(r, ronda) {
+  const enCancha = new Set();
+  const canchas = ronda.partidos.map((p) => {
+    for (const n of [...p.equipo1, ...p.equipo2]) enCancha.add(n);
+    return { cancha: p.cancha, partidoId: p.id, minutos: null, sinMarcador: p.puntos1 == null,
+      lugares: [p.equipo1[0] ?? null, p.equipo1[1] ?? null, p.equipo2[0] ?? null, p.equipo2[1] ?? null],
+      p: [p.puntos1 ?? 0, p.puntos2 ?? 0] };
+  });
+  const presentes = r.jugadores.filter((j) => j.llego && !j.cuentaCancelada && !j.seFue).flatMap((j) => [j.nombre, j.pareja].filter(Boolean));
+  return { canchas, fila: presentes.filter((n) => !enCancha.has(n)) };
+}
+
+/** De quién es esta ficha: su renglón en la lista (para la cuenta) y lo que lleva hoy. */
+function datosDeJugador(r, nombre) {
+  const j = r.jugadores.find((x) => x.nombre === nombre || x.pareja === nombre);
+  const t = r.tabla.find((x) => x.nombre === nombre) ?? r.tabla.find((x) => x.nombre.split(' / ').includes(nombre));
+  return { j, pj: t?.jugados ?? 0, g: t?.ganados ?? 0, dif: t?.diferencia ?? 0 };
+}
+
+function htmlTablero(r, t, { ronda = null }) {
+  const libre = r.organiza === 'libre';
+  const puedo = operar() && r.estado !== 'cerrada';
+  const nombreC = (c) => esc(config().canchas[c - 1]?.nombre ?? `Cancha ${c}`);
+  const sel = R.sel;
+  const ficha = (n, enFila, k) => {
+    const d = datosDeJugador(r, n);
+    const debe = d.j && !d.j.pago;
+    return `<button type="button" class="ficha-vivo${enFila ? ' en-fila' : ''}${sel === n ? ' sel' : ''}${sel && sel !== n ? ' destino' : ''}${debe ? ' debe' : ''}${enFila && k < 4 ? ' sigue' : ''}"
+      data-r="vivo-ficha" data-n="${esc(n)}" ${puedo ? '' : 'disabled'}>${esc(n)}<small>${enFila && k < 4 ? 'sigue · ' : ''}${debe ? 'debe' : 'pagó'}${r.marcadores ? ` · ${d.pj} PJ` : ''}</small></button>`;
+  };
+  const canchas = t.canchas.map((c) => {
+    const lugar = (i) => (c.lugares[i] ? ficha(c.lugares[i], false, 9)
+      : libre ? `<button type="button" class="hueco-vivo${sel ? ' destino' : ''}" data-r="vivo-hueco" data-c="${c.cancha}" data-i="${i}" ${puedo ? '' : 'disabled'}>${sel ? 'Poner aquí' : 'Libre'}</button>`
+      : '<span class="hueco-vivo">—</span>');
+    const lista = c.lugares.slice(0, 2).some(Boolean) && c.lugares.slice(2).some(Boolean);
+    const pt = (lado) => `<div class="puntos-vivo${c.p[lado] > c.p[1 - lado] ? ' gana' : ''}">
+        <button type="button" class="paso-vivo menos" data-r="vivo-punto" data-c="${c.cancha}" data-pid="${c.partidoId ?? ''}" data-lado="${lado}" data-d="-1" ${puedo ? '' : 'disabled'} aria-label="Quitar un punto ${lado ? 'abajo' : 'arriba'}">−</button>
+        <b>${c.sinMarcador && !c.p[0] && !c.p[1] ? '–' : c.p[lado]}</b>
+        <button type="button" class="paso-vivo mas" data-r="vivo-punto" data-c="${c.cancha}" data-pid="${c.partidoId ?? ''}" data-lado="${lado}" data-d="1" ${puedo ? '' : 'disabled'} aria-label="Punto ${lado ? 'abajo' : 'arriba'}">＋</button></div>`;
+    return `<section class="cancha-vivo" aria-label="${nombreC(c.cancha)}">
+      <header><b>${nombreC(c.cancha)}</b>${c.minutos != null ? `<span class="poco">⏱ ${c.minutos} min</span>` : libre && !lista ? '<span class="chip chip-libre">faltan jugadores</span>' : ''}</header>
+      <div class="pista-vivo"><div class="lado-vivo arriba">${lugar(0)}${lugar(1)}</div><div class="red-vivo"></div><div class="lado-vivo abajo">${lugar(2)}${lugar(3)}</div></div>
+      ${r.marcadores ? `<div class="marcador-vivo">${pt(0)}${pt(1)}</div>` : '<p class="poco" style="text-align:center">Sin marcador: sólo juegan</p>'}
+      ${libre && puedo ? `<div class="fila-config"><button class="btn btn-oscuro" data-r="vivo-terminar" data-c="${c.cancha}" ${lista ? '' : 'disabled'}>✔ Terminó el partido</button>
+        <button class="btn btn-chico" data-r="vivo-vaciar" data-c="${c.cancha}" ${c.lugares.some(Boolean) ? '' : 'disabled'}>Vaciar</button></div>` : ''}
+    </section>`;
+  }).join('');
+  const dsel = sel ? datosDeJugador(r, sel) : null;
+  const enFilaSel = sel && t.fila.includes(sel);
+  return `<div class="tablero-vivo" data-ronda="${ronda ?? ''}">
+    ${sel ? `<div class="aviso-vivo"><span><b>${esc(sel)}</b>: toca ${libre ? 'un lugar de una cancha para ponerlo ahí, o ' : ''}a otro jugador para intercambiarlos.</span>
+      <span>${libre && enFilaSel ? '<button type="button" data-r="vivo-sigue">⏫ Le toca primero</button>' : ''}
+        ${libre && !enFilaSel ? '<button type="button" data-r="vivo-sacar">A la banca</button>' : ''}
+        <button type="button" data-r="vivo-ver">👤 Su ficha</button>
+        ${dsel?.j?.cuentaId && !dsel.j.pago ? `<button type="button" data-r="cuenta" data-id="${dsel.j.cuentaId}">Abrir su cuenta</button>` : ''}
+        <button type="button" data-r="vivo-soltar">Cancelar</button></span></div>` : ''}
+    ${R.fichaDe ? htmlFichaVivo(r) : ''}
+    <div class="canchas-vivo" style="--n:${t.canchas.length}">${canchas}</div>
+    <div class="banca-vivo"><div class="fila-config"><b>🪑 ${libre ? 'Esperan su turno' : 'Descansan esta ronda'}${t.fila.length ? ` · ${t.fila.length}` : ''}</b>
+        ${libre && puedo ? `<button class="btn btn-chico" data-r="vivo-acomodar" ${t.fila.length ? '' : 'disabled'}>🎲 Que RESTA los acomode</button>` : ''}</div>
+      ${t.fila.length ? `<div class="fichas-banca">${t.fila.map((n, k) => ficha(n, libre, k)).join('')}</div>`
+        : `<p class="poco">${libre ? 'Todos los que llegaron están en una cancha.' : 'Nadie descansa en esta ronda.'}</p>`}
+      ${libre ? '<p class="poco">El que más lleva esperando va primero. Toca a alguien y «⏫ Le toca primero» si ellos deciden otro orden.</p>' : ''}</div>
+  </div>`;
+}
+
+/** La ficha del jugador escogido: su cuenta, lo de hoy y su ranking. */
+function htmlFichaVivo(r) {
+  const n = R.fichaDe.nombre, d = datosDeJugador(r, n), k = R.fichaDe.ranking;
+  return `<div class="ficha-vivo-panel"><div class="fila-config"><b>👤 ${esc(n)}</b><button class="btn btn-chico" data-r="vivo-cerrar-ficha">Cerrar</button></div>
+    <div class="dato"><span>Su cuenta</span><span class="chip ${d.j?.pago ? 'chip-juego' : 'chip-termino'}">${!d.j ? 'sin cuenta' : d.j.pago ? 'pagada' : `debe ${d.j.precio != null ? formatear(d.j.precio) : ''}`}</span></div>
+    <div class="dato"><span>Hoy</span><b>${d.pj} jugados · ${d.g} ganados · ${d.dif > 0 ? '+' : ''}${d.dif}</b></div>
+    <div class="dato"><span>Ranking</span><b>${k === undefined ? 'buscando…' : k ? `${'★'.repeat(k.estrellas ?? 3)} · ${k.puntos ?? 0} pts · ${k.partidos ?? 0} partidos` : 'todavía no aparece'}</b></div>
+    ${d.j?.cuentaId && !d.j.pago ? `<button class="btn btn-ambar" data-r="cuenta" data-id="${d.j.cuentaId}">Abrir su cuenta</button>` : ''}</div>`;
 }
 
 /** Reta libre: se organizan ellos. Sólo arrancar, y anotar partidos si se llevan marcadores. */
@@ -413,7 +489,7 @@ function htmlJuegoLibre(r) {
          ${r.llegaron ? '' : '<span class="poco">Primero marca quién llegó (paso 3).</span>'}</div>` : ''}`
     : `<p class="poco">${cerrada ? 'La reta terminó.' : `Se están organizando entre ellos. ${r.llegaron} llegaron.`} ${r.marcadores ? '' : 'Esta reta se juega sin marcadores.'}</p>
        ${r.estado === 'jugando' && operar() ? '<div class="fila-config"><button class="btn btn-oscuro" data-r="paso" data-v="cierre">Terminar la reta →</button></div>' : ''}`;
-  const anotar = r.marcadores && operar() && r.estado !== 'abierta' ? `<div class="caja-config"><h3>Anotar un partido</h3>
+  const anotar = r.marcadores && operar() && r.estado !== 'abierta' ? `<details class="caja-config"><summary><b>Anotar a mano un partido que no pasó por el tablero</b></summary>
       <p class="poco">Cuando te digan cómo quedaron. Uno contra uno, o dos contra dos (deja vacío el segundo de cada lado si fue uno contra uno).</p>
       <div class="partido-libre">
         <div class="lado-libre">${elegir('pl-a1')}${elegir('pl-a2')}<input class="pts" id="pl-p1" inputmode="numeric" placeholder="pts" aria-label="Puntos del primer equipo"></div>
@@ -422,8 +498,8 @@ function htmlJuegoLibre(r) {
       </div>
       <div class="fila-config"><span>Cancha</span><select class="campo" id="pl-cancha" style="max-width:220px">${r.canchas.map((c) => `<option value="${c}">${nombre(c)}</option>`).join('')}</select>
         <button class="btn btn-ambar" data-r="anotar-partido">Anotar</button></div>
-    </div>` : '';
-  const lista = r.marcadores && r.partidosLibres.length ? `<div class="caja-config"><h3>Partidos anotados (${r.partidosLibres.length})</h3>
+    </details>` : '';
+  const lista = r.marcadores && r.partidosLibres.length ? `<div class="caja-config"><h3>Partidos de hoy (${r.partidosLibres.length})</h3>
       <div class="partidos-reta">${r.partidosLibres.map((p) => {
         const g1 = p.puntos1 > p.puntos2, g2 = p.puntos2 > p.puntos1;
         return `<div class="partido-reta"><div class="pcab">${nombre(p.cancha)} 🏓 ${operar() ? `<button class="quitar" data-r="quitar-partido" data-id="${p.id}" aria-label="Quitar este partido">✕</button>` : ''}</div>
@@ -432,9 +508,10 @@ function htmlJuegoLibre(r) {
           <div class="equipo-reta${g2 ? ' gana' : ''}"><span>${p.equipo2.map(esc).join('<br>')}</span>
             <input inputmode="numeric" class="pts" data-partido="${p.id}" data-lado="2" value="${p.puntos2 ?? ''}" ${operar() ? '' : 'disabled'} aria-label="Puntos"></div></div>`;
       }).join('')}</div></div>` : '';
-  return `<div class="rondas-reta">
+  return `<div class="rondas-reta con-tablero">
     <div><div class="caja-config"><div class="ronda-cabeza"><h3>Juego libre</h3>
         ${r.estado === 'jugando' ? '<span class="crono" id="reta-crono">--:--</span>' : ''}</div>${arriba}</div>
+      ${r.vivo && (r.llegaron || r.estado !== 'abierta') && r.estado !== 'cerrada' ? `<div class="caja-config">${htmlTablero(r, r.vivo, {})}</div>` : ''}
       ${anotar}${lista}</div>
     ${r.marcadores ? `<div class="caja-config"><h3>📊 Tabla</h3>${htmlTabla(r)}</div>` : ''}</div>`;
 }
@@ -482,6 +559,51 @@ async function mandar(ruta, cuerpo, ok) {
     repintar();
     return r;
   } catch (e) { avisar(e.message, true); return null; }
+}
+
+/** Un toque en las canchas en vivo. */
+async function tocarVivo(que, b, r) {
+  const ronda = Number(b.closest('.tablero-vivo')?.dataset.ronda) || null;
+  const mover = async (cuerpo) => { R.sel = null; return mandar(`/api/retas/${r.id}/vivo`, { ...cuerpo, ronda }, null); };
+  if (que === 'vivo-soltar') { R.sel = null; return repintar(); }
+  if (que === 'vivo-cerrar-ficha') { R.fichaDe = null; return repintar(); }
+  if (que === 'vivo-ficha') {
+    const n = b.dataset.n;
+    if (!R.sel) { R.sel = n; return repintar(); }
+    if (R.sel === n) { R.sel = null; return repintar(); }
+    return mover({ accion: 'cambiar', a: R.sel, b: n });
+  }
+  if (que === 'vivo-hueco') {
+    if (!R.sel) return avisar('Primero toca al jugador que va en ese lugar.');
+    return mover({ accion: 'poner', nombre: R.sel, cancha: Number(b.dataset.c), lugar: Number(b.dataset.i) });
+  }
+  if (que === 'vivo-sigue') { const n = R.sel; const h = await mover({ accion: 'sigue', nombre: n }); if (h) avisar(`${n} es el siguiente`); return h; }
+  if (que === 'vivo-sacar') return mover({ accion: 'sacar', nombre: R.sel });
+  if (que === 'vivo-ver') {
+    const n = R.sel; R.sel = null; R.fichaDe = { nombre: n, ranking: undefined }; repintar();
+    try { R.fichaDe.ranking = (await api.obtener(`/api/ranking/${encodeURIComponent(n)}`)).jugador; } catch { if (R.fichaDe?.nombre === n) R.fichaDe.ranking = null; }
+    return repintar();
+  }
+  if (que === 'vivo-punto') {
+    return mandar(`/api/retas/${r.id}/vivo`, { accion: 'punto', cancha: Number(b.dataset.c), partidoId: Number(b.dataset.pid) || null,
+      lado: Number(b.dataset.lado), delta: Number(b.dataset.d), ronda }, null);
+  }
+  if (que === 'vivo-acomodar') return mover({ accion: 'acomodar' });
+  if (que === 'vivo-vaciar') return mover({ accion: 'vaciar', cancha: Number(b.dataset.c) });
+  if (que === 'vivo-terminar') {
+    const c = r.vivo.canchas.find((x) => x.cancha === Number(b.dataset.c));
+    const hayGanador = r.marcadores && c.p[0] !== c.p[1];
+    // No es torneo: quién se queda en la cancha lo deciden ellos (o caja) cada vez.
+    const quedan = await ventana({
+      titulo: 'Terminó el partido',
+      cuerpo: `<p class="texto-ventana">${r.marcadores ? `Quedaron <b>${c.p[0]} – ${c.p[1]}</b>: se anota en la tabla y cuenta para el ranking.` : 'Sin marcador: no se anota resultado.'}<br>¿Quién se queda en la cancha?</p>`,
+      botones: [{ texto: 'Cancelar', valor: null }, { texto: 'Se quedan los cuatro', valor: 'todos' },
+        ...(hayGanador ? [{ texto: 'Se quedan los que ganaron', valor: 'ganadores' }] : []),
+        { texto: 'Salen todos', valor: 'nadie', clase: 'btn-ambar' }],
+    });
+    if (!quedan) return;
+    return mover({ accion: 'terminar', cancha: c.cancha, quedan });
+  }
 }
 
 async function copiar(texto) {
@@ -564,6 +686,7 @@ async function alTocar(e) {
     return repintar();
   }
   if (que === 'empezar') return mandar(`/api/retas/${r.id}/empezar`, {}, r.organiza === 'libre' ? '▶ ¡A jugar! Se organizan entre ellos' : '▶ ¡A jugar! Corre el cronómetro de la primera ronda');
+  if (que.startsWith('vivo-')) return tocarVivo(que, b, r);
   if (que === 'anotar-partido') {
     const v = (x) => $(x).value.trim();
     const hecho = await mandar(`/api/retas/${r.id}/partido`, {
