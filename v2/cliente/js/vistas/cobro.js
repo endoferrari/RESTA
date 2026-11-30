@@ -28,6 +28,14 @@ let seleccion = new Set();      // ids de renglones, cuando modo = 'renglones'
 let metodo = 'efectivo';
 let recibido = '';              // lo que teclea la caja, como texto
 let ultimaFueBillete = false;   // para que $500 + $100 sumen $600
+// La división en curso: { cuentaId, personas, cobradas }. Se recuerda para
+// que «Dividir» con la 2.ª persona ofrezca su parte de una vez. Antes volvía
+// a preguntar «¿entre cuántas?», la caja tocaba 3 otra vez (lo natural) y a
+// la 2.ª persona le tocaba un tercio de lo que FALTABA: $64.45 en vez de
+// $96.67 de una cuenta de $290. Nadie perdía dinero, pero las partes salían
+// disparejas y el último pagaba de menos.
+let division = null;
+let parteDeDivision = false;    // el pago que se va a hacer es una de esas partes
 
 const MOTIVOS_CORTESIA = [
   'Se tardó mucho', 'Cumpleaños', 'Vino mal preparado',
@@ -367,6 +375,7 @@ async function alTocarModo(e) {
   if (b.dataset.modo === 'dividir') return preguntarDivision();
 
   modo = b.dataset.modo;
+  parteDeDivision = false;
   seleccion = new Set();
   recibido = '';
 
@@ -538,6 +547,15 @@ function preguntarPorcentajeOMonto({ titulo, explica, porcentajes, alElegir }) {
 /* ── Dividir entre N ───────────────────────────────────────────────────── */
 
 async function preguntarDivision() {
+  const c = estado.cuenta;
+  const enCurso = division && division.cuentaId === c.id
+    && division.cobradas > 0 && division.cobradas < division.personas
+    && c.totales.restante > 0;
+  if (enCurso) {
+    const r = await elegirParte(division.personas, division.cobradas);
+    if (r !== 'otra') return;
+  }
+
   const personas = await ventana({
     titulo: 'Dividir la cuenta',
     cuerpo: `
@@ -556,26 +574,45 @@ async function preguntarDivision() {
   });
 
   if (!personas) return;
+  division = { cuentaId: c.id, personas, cobradas: 0 };
+  await elegirParte(personas, 0);
+}
 
+/**
+ * Enseña las partes que faltan de una división y deja lista la que se toque.
+ * Lo que falta se reparte entre los que faltan: con 3 personas y una ya
+ * pagada, lo que queda entre 2 da las mismas partes que al principio.
+ * Devuelve 'otra' si la caja quiere dividir de otra forma.
+ */
+async function elegirParte(personas, cobradas) {
   try {
     // El reparto lo hace el servidor: los centavos sobrantes se reparten
     // siempre igual y la suma da exacto.
-    const r = await api.dividir(estado.cuenta.id, personas);
+    const faltan = personas - cobradas;
+    // A la última persona le toca justo lo que falta: no hay nada que
+    // repartir (y el servidor sólo divide entre 2 o más).
+    const r = faltan > 1
+      ? await api.dividir(estado.cuenta.id, faltan)
+      : { partes: [estado.cuenta.totales.restante] };
 
     const elegida = await ventana({
-      titulo: `Entre ${personas}`,
+      titulo: cobradas ? `Entre ${personas} · ya pagaron ${cobradas}` : `Entre ${personas}`,
       cuerpo: `
         <p class="texto-ventana">
-          A cada quien le toca esto. Toca la parte que vas a cobrar ahora;
-          las demás se cobran una por una.
+          ${cobradas
+            ? `Lo que falta, entre ${faltan === 1 ? 'la última persona' : `las ${faltan} que faltan`}.`
+            : 'A cada quien le toca esto. Toca la parte que vas a cobrar ahora; las demás se cobran una por una.'}
         </p>
         <div class="grupo-botones" id="partes">
           ${r.partes.map((p, i) =>
             `<button type="button" class="op" data-parte="${p}">
-               ${i + 1}ª · ${formatear(p)}
+               ${cobradas + i + 1}ª · ${formatear(p)}
              </button>`).join('')}
         </div>`,
-      botones: [{ texto: 'Cancelar', valor: null }],
+      botones: [
+        ...(cobradas ? [{ texto: 'Dividir distinto', valor: 'otra' }] : []),
+        { texto: 'Cancelar', valor: null },
+      ],
       alAbrir(fondo, terminar) {
         fondo.querySelector('#partes').addEventListener('click', (e) => {
           const b = e.target.closest('[data-parte]');
@@ -584,14 +621,18 @@ async function preguntarDivision() {
       },
     });
 
-    if (!elegida) return;
+    if (elegida === 'otra') return 'otra';
+    if (!elegida) return null;
 
     modo = 'parte';
     montoParte = elegida;
+    parteDeDivision = true;
     recibido = '';
     pintarCobro();
+    return elegida;
   } catch (e) {
     avisar(e.message, true);
+    return null;
   }
 }
 
@@ -682,9 +723,16 @@ async function cobrar() {
     }
 
     if (r.ticket) {
+      division = null;
+      parteDeDivision = false;
       alCerrarCuenta?.();
       return;
     }
+
+    // Una parte de la división quedó pagada: la próxima vez que toquen
+    // «Dividir» sale directo la parte de la siguiente persona.
+    if (parteDeDivision && division?.cuentaId === r.cuenta.id) division.cobradas += 1;
+    parteDeDivision = false;
 
     // Pago parcial: se sigue cobrando lo que falta.
     modo = 'todo';
@@ -712,6 +760,9 @@ async function anularPago() {
     const c = estado.cuenta;
     const r = await api.anularPago(c.id, motivo, c.version);
     estado.cuenta = r.cuenta;
+    // Con un pago deshecho ya no se sabe quién de la división falta:
+    // la próxima vez «Dividir» vuelve a preguntar entre cuántos.
+    division = null;
     pintarCobro();
     avisar('Pago deshecho. Queda registrado.');
   } catch (err) {
