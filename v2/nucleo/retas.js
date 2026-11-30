@@ -134,7 +134,14 @@ export function leerChat(texto, { formato = 'individual', max = 18, ignorar = []
     lista.splice(i, 1);
   };
 
-  for (const cruda of String(texto ?? '').split(/\r?\n/)) {
+  // Una lista copiada a veces pierde el salto de renglón y pega dos
+  // anotados: «18.- Mariana y Arturo Cordera19.- Begoña y Mariano». Cada
+  // «19.-» (o «19.» pegado a una letra) empieza un renglón nuevo; si no, los
+  // cuatro quedaban como una sola pareja con un nombre de dos renglones.
+  const separado = String(texto ?? '')
+    .replace(/(?<=\S)\s*(?=\d{1,2}\s*[.)]\s*[-–—]\s*\p{L})/gu, '\n')
+    .replace(/(?<=\p{L})(?=\d{1,2}[.)]\s*\p{L})/gu, '\n');
+  for (const cruda of separado.split(/\r?\n/)) {
     const linea = cruda.replace(/[‎‏‪-‮]/g, '').trim();
     if (!linea) continue;
 
@@ -142,7 +149,14 @@ export function leerChat(texto, { formato = 'individual', max = 18, ignorar = []
     if (!m) {
       const n = linea.match(NUMERADA);
       if (n) {
-        const [nom, par] = n[1].split(/\s*🤝\s*/);
+        let [nom, par] = n[1].split(/\s*🤝\s*/);
+        // «1.- Erika Toral y Omar López»: en una lista numerada, «y» (o «e»,
+        // «&», «/») junta a DOS personas. Antes entraban como un solo nombre:
+        // la pareja ocupaba un lugar en vez de dos y pagaba una entrada.
+        if (!par) {
+          const dos = nom.match(/^(.*?\p{L}.*?)\s+(?:y|e|&|\/|con|\+)\s+(\p{L}.*)$/iu);
+          if (dos) [nom, par] = [dos[1], dos[2]];
+        }
         if (limpiarMensaje(nom)) alta(nom.trim(), par?.trim() ?? null, linea);
       }
       continue;

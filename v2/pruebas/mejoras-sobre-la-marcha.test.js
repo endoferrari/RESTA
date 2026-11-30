@@ -500,3 +500,21 @@ test('la tele: enseña la reta de su botón, y si hoy no hay reta, la que está 
   assert.equal(R.tablero(hoy, r.id).reta.titulo, 'Reta del 6');
   R.cerrarReta({ id: r.id, usuario: CAJA });
 });
+
+test('la lista numerada de parejas: «A y B» son dos personas, y dos anotados pegados en un renglón se separan', async () => {
+  const { leerChat } = await import('../nucleo/retas.js');
+  const t = ['1.- Erika Toral y Omar López', '2.- Majo Vega e Isaac Luz',
+    '18.- Mariana Ruiz y Arturo Cordera19.- Begoña Garcia y Mariano Martinez'].join('\n');
+  const r = leerChat(t, { formato: 'parejas', max: 36 });
+  assert.deepEqual(r.dentro.map((j) => [j.nombre, j.pareja]), [
+    ['Erika Toral', 'Omar López'], ['Majo Vega', 'Isaac Luz'],
+    ['Mariana Ruiz', 'Arturo Cordera'], ['Begoña Garcia', 'Mariano Martinez'],
+  ]);
+  // Cada pareja ocupa dos lugares: con cupo de 6 personas entran 3 parejas.
+  assert.equal(r.personas, 8);
+  const corto = leerChat(t, { formato: 'parejas', max: 6 });
+  assert.equal(corto.dentro.length, 3);
+  assert.equal(corto.espera[0].nombre, 'Begoña Garcia');
+  // En individual, cada quien es un jugador.
+  assert.equal(leerChat(t, { formato: 'individual', max: 36 }).dentro.length, 8);
+});
