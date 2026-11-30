@@ -488,6 +488,7 @@ function htmlFicha() {
   } else if (r.estado === 'reservada') {
     acciones = `<button class="btn btn-ambar ancho doble" data-accion="empezar" data-id="${r.id}">▶ Empezar a jugar</button>
       <button class="btn" data-accion="mover" data-id="${r.id}">⇄ Otra cancha</button>
+      <button class="btn" data-accion="reprogramar" data-id="${r.id}">🕑 Otro día u hora</button>
       <button class="btn" data-accion="whatsapp" data-id="${r.id}">💬 WhatsApp</button>
       <button class="btn" data-accion="no-llego" data-id="${r.id}">No llegó</button>
       <button class="btn" data-accion="cancelar" data-id="${r.id}">Cancelar</button>`;
@@ -537,7 +538,7 @@ function htmlConfig() {
   // «03:00» para las 15:00, y «12:00» para la medianoche.
   const listaHoras = (campo, desde, hasta) => `<select class="campo corto" data-campo="${campo}">${
     Array.from({ length: (hasta - desde) / 30 + 1 }, (_, k) => desde + k * 30).map((m) =>
-      `<option value="${m}" ${b[campo] === m ? 'selected' : ''}>${m === 1440 ? '24:00' : hora(m)}</option>`).join('')}</select>`;
+      `<option value="${m}" ${b[campo] === m ? 'selected' : ''}>${m === 1440 ? '24:00' : m > 1440 ? `${hora(m - 1440)} de la madrugada` : hora(m)}</option>`).join('')}</select>`;
   const seg = (campo, opciones, txt) => `<span class="seg">${opciones.map((o) =>
     `<button type="button" class="${b[campo] === o ? 'on' : ''}" data-seg="${campo}" data-valor="${o}">${txt(o)}</button>`).join('')}</span>`;
 
@@ -559,7 +560,8 @@ function htmlConfig() {
       <label class="interruptor-config"><span>Si se acaba su tiempo y nadie sigue, la cancha sigue contando
         <small>Apagado: el reloj se detiene en su hora y caja decide.</small></span>
         <input type="checkbox" data-campo="seguirContando" ${b.seguirContando ? 'checked' : ''}></label>
-      <div class="fila-config"><span>Abren</span>${listaHoras('abre', 0, 1380)}<span>Cierran</span>${listaHoras('cierra', 60, 1440)}</div>
+      <div class="fila-config"><span>Abren</span>${listaHoras('abre', 0, 1380)}<span>Cierran</span>${listaHoras('cierra', 60, 1800)}</div>
+      <p class="poco">Si cierran después de la medianoche, lo que se juegue de madrugada cuenta como parte de la noche anterior (su agenda, su tarifa de tarde y su día de la semana).</p>
       <div class="fila-config"><span>La tarifa de tarde empieza a las</span>${listaHoras('cambioTarde', 0, 1440)}</div>
     </div>
     <div class="caja-config ancha"><h3>2 · Precios por día y horario · precio de la ${u === 60 ? 'HORA' : 'MEDIA HORA'}</h3>
@@ -591,6 +593,12 @@ function htmlConfig() {
         <label class="interruptor-config chico">En servicio <input type="checkbox" data-activa-cancha="${k}" ${c.activa ? 'checked' : ''}></label></div>`).join('')}
       <p class="poco">Apaga una cancha si está en reparación o mojada: deja de ofrecerse para reservar y para mover gente.</p>
     </div>
+    <div class="caja-config ancha"><h3>7 · Bebida de cortesía de las retas</h3>
+      <p class="poco">Marca las que se pueden regalar al llegar a una reta que «incluye bebida». Sin marcar ninguna, se ofrece cualquier bebida que cueste hasta lo que vale la reta.</p>
+      <div class="chips-bebidas">${estado.menu.productos.filter((p) => ['Bebidas', 'Refrescos'].includes(p.familia) || b.bebidasReta.includes(p.id)).map((p) =>
+        `<label class="check-cancha"><input type="checkbox" data-bebida-reta="${p.id}" ${b.bebidasReta.includes(p.id) ? 'checked' : ''}> ${esc(p.icono ?? '')} ${esc(p.nombre)} <small>${formatear(p.precio)}</small></label>`).join('')}</div>
+      <p class="poco">${b.bebidasReta.length ? `${b.bebidasReta.length} escogidas.` : 'Ninguna escogida: entran todas las que no pasen del precio de la reta.'}</p>
+    </div>
     <div class="barra-guardar"><button class="btn" data-deshacer-config>Deshacer cambios</button>
       <button class="btn btn-ambar" data-guardar-config>Guardar</button></div>
   </div>`;
@@ -614,6 +622,10 @@ function alCambiarConfig(e) {
     b[d.dinero] = c;
   } else if (d.nombreCancha != null) b.canchas[Number(d.nombreCancha)].nombre = t.value.trim();
   else if (d.activaCancha != null) b.canchas[Number(d.activaCancha)].activa = t.checked;
+  else if (d.bebidaReta) {
+    const id = Number(d.bebidaReta);
+    b.bebidasReta = t.checked ? [...new Set([...(b.bebidasReta ?? []), id])] : (b.bebidasReta ?? []).filter((x) => x !== id);
+  }
   else return;
   pintarCanchas();
 }
@@ -708,6 +720,7 @@ async function accion(cual, id) {
   if (cual === 'devolver') return devolverVentana(r);
   if (cual === 'terminar') return terminarVentana(r);
   if (cual === 'mover') return moverVentana(r);
+  if (cual === 'reprogramar') return reprogramarVentana(r);
   if (cual === 'promo') return promoVentana(r);
   if (cual === 'whatsapp') return whatsappVentana(r.id);
   if (cual === 'alargar') return mandar(`/api/canchas/${id}/alargar`, { minutos: 30 }, (x) => `${x.nombre}: media hora más, hasta las ${textoHora(x.fin)}`);
@@ -962,6 +975,31 @@ async function moverVentana(r) {
       b.addEventListener('click', () => terminar(Number(b.dataset.a)))),
   });
   if (a) return mandar(`/api/canchas/${r.id}/mover`, { cancha: a }, (x) => `${x.nombre} pasó a ${nombreCancha(x.cancha)}`);
+}
+
+/** Cambiar de día o de hora una reserva que todavía no empieza. */
+async function reprogramarVentana(r) {
+  const cfg = C.config;
+  const horas = [];
+  for (let t = cfg.abre; t < cfg.cierra; t += 30) horas.push(t);
+  const datos = await ventana({
+    titulo: `🕑 Cambiar la reserva de ${r.nombre}`,
+    cuerpo: `<p class="poco">Hoy está el ${esc(r.fecha.split('-').reverse().join('/'))} a las ${textoHora(r.inicio)} en ${esc(nombreCancha(r.cancha))}${r.fin != null ? `, ${textoDuracion(r.fin - r.inicio)}` : ', tiempo libre'}. Dura lo mismo; sólo cambia cuándo.</p>
+      <label class="etiqueta-campo">Día</label><input class="campo" id="rp-fecha" type="date" min="${C.hoy}" value="${r.fecha}">
+      <label class="etiqueta-campo">Hora de entrada</label>
+      <select class="campo" id="rp-hora">${horas.map((t) => `<option value="${t}" ${t === r.inicio ? 'selected' : ''}>${textoHora(t)}</option>`).join('')}</select>
+      <label class="etiqueta-campo">Cancha</label>
+      <select class="campo" id="rp-cancha">${cfg.canchas.map((c, i) => `<option value="${i + 1}" ${i + 1 === r.cancha ? 'selected' : ''} ${c.activa ? '' : 'disabled'}>${esc(c.nombre)}</option>`).join('')}</select>`,
+    botones: [{ texto: 'Cancelar', valor: null },
+      { texto: 'Cambiar', clase: 'btn-ambar', valor: (fondo) => ({
+        fecha: fondo.querySelector('#rp-fecha').value,
+        inicio: Number(fondo.querySelector('#rp-hora').value),
+        cancha: Number(fondo.querySelector('#rp-cancha').value),
+      }) }],
+  });
+  if (!datos) return;
+  return mandar(`/api/canchas/${r.id}/reprogramar`, datos,
+    (x) => `${x.nombre}: ahora el ${x.fecha.split('-').reverse().join('/')} a las ${textoHora(x.inicio)} en ${nombreCancha(x.cancha)}`);
 }
 
 async function promoVentana(r) {

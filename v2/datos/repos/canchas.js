@@ -32,8 +32,26 @@ import { formatear } from '../../nucleo/dinero.js';
 export const FAMILIA_CANCHA = 'canchas';
 export const FAMILIA_RENTA = 'canchas-renta';
 
-const hoy = (ms = Date.now()) => new Date(ms).toLocaleDateString('sv-SE');
-const minutoDelDia = (ms) => { const d = new Date(ms); return d.getHours() * 60 + d.getMinutes(); };
+/*
+ * EL DÍA DE LAS CANCHAS NO ACABA A MEDIANOCHE SI EL BAR CIERRA DESPUÉS.
+ *
+ * Con «Cierran: 2:00 de la madrugada» (cierra = 1560 minutos), lo que pasa a
+ * las 0:40 del domingo sigue siendo LA NOCHE DEL SÁBADO: su fecha es la del
+ * sábado y su minuto es 1480, no 40. Así la agenda del sábado llega hasta las
+ * 2:00, la tarifa es la de sábado en la tarde, y «Jugar ahora» a las 0:40 no
+ * inventa una reserva de las 8 de la mañana del domingo (que era lo que
+ * pasaba). Es la misma idea del «día del negocio» de los turnos de caja.
+ *
+ * Con cierre a las 24:00 o antes, nada cambia.
+ */
+const minutoNatural = (ms) => { const d = new Date(ms); return d.getHours() * 60 + d.getMinutes(); };
+const esMadrugada = (ms) => minutoNatural(ms) < leerConfig().cierra - 24 * 60;
+const hoy = (ms = Date.now()) => {
+  if (!esMadrugada(ms)) return new Date(ms).toLocaleDateString('sv-SE');
+  const d = new Date(ms);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1).toLocaleDateString('sv-SE');
+};
+const minutoDelDia = (ms) => minutoNatural(ms) + (esMadrugada(ms) ? 24 * 60 : 0);
 const soloDigitos = (t) => String(t ?? '').replace(/\D/g, '');
 
 function alto(mensaje) {
@@ -463,6 +481,39 @@ export function mover({ id, cancha, usuario, ahora = Date.now() }) {
     }
     anotarEvento({ tipo: 'cancha.mover', referencia: `reserva:${id}`, usuario, detalle: { de: f.cancha, a: cancha } });
     sincronizar(id, ahora);
+    return buscarReserva(id, ahora);
+  });
+}
+
+/**
+ * Cambiar de día o de hora una reserva que todavía no empieza. Dura lo mismo
+ * que duraba. Antes había que cancelarla y hacerla otra vez, y la cancelada
+ * le quedaba al cliente en su historial como si hubiera faltado.
+ */
+export function reprogramar({ id, fecha, inicio, cancha = null, usuario, ahora = Date.now() }) {
+  const cfg = leerConfig();
+  return enTransaccion(() => {
+    const f = exigirReserva(id, ['reservada']);
+    if (f.reta_id || f.torneo_id) throw alto('Esa hora es de una reta o un torneo: se cambia desde ahí.');
+    fecha = fecha ?? f.fecha;
+    const d = new Date(`${fecha}T12:00:00`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(fecha)) || Number.isNaN(d.getTime()) || d.toLocaleDateString('sv-SE') !== fecha) {
+      throw alto('Esa fecha no existe.');
+    }
+    if (fecha < hoy(ahora)) throw alto('Ese día ya pasó.');
+    inicio = Math.trunc(Number(inicio));
+    cancha = cancha == null ? f.cancha : Math.trunc(Number(cancha));
+    exigirCancha(cfg, cancha);
+    const fin = f.fin == null ? null : inicio + (f.fin - f.inicio);
+    if (!Number.isFinite(inicio) || inicio < cfg.abre || inicio >= cfg.cierra || (fin != null && fin > cfg.cierra)) {
+      throw alto(`Las canchas abren de ${textoHora(cfg.abre)} a ${textoHora(cfg.cierra)}, y esa reserva dura ${f.fin == null ? 'tiempo libre' : `${f.fin - f.inicio} min`}.`);
+    }
+    if (fecha === f.fecha && inicio === f.inicio && cancha === f.cancha) throw alto('Ya está a esa hora y en esa cancha.');
+    exigirLibre({ id, fecha, cancha, inicio, fin }, ahora);
+    base().prepare('UPDATE reservas_cancha SET fecha = ?, inicio = ?, fin = ?, cancha = ?, version = version + 1 WHERE id = ?')
+      .run(fecha, inicio, fin, cancha, id);
+    anotarEvento({ tipo: 'cancha.reprogramar', referencia: `reserva:${id}`, usuario,
+      detalle: { de: { fecha: f.fecha, inicio: f.inicio, cancha: f.cancha }, a: { fecha, inicio, cancha } } });
     return buscarReserva(id, ahora);
   });
 }

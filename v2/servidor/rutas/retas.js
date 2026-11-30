@@ -12,7 +12,7 @@
 
 import {
   listarRetas, buscarReta, crearReta, cancelarReta, guardarLista, agregarJugador, darDeBaja,
-  llego, armarRondas, empezarReta, cambiarRonda, marcador, cerrarReta, tablero,
+  llego, seFue, armarRondas, empezarReta, cambiarRonda, marcador, cerrarReta, tablero,
 } from '../../datos/repos/retas.js';
 import { exigir } from '../auth.js';
 import { conFolio } from '../idempotencia.js';
@@ -59,6 +59,7 @@ export function registrarRutasRetas(app) {
   accion('/api/retas/:id/agregar', (c) => agregarJugador(c));
   accion('/api/retas/:id/baja', (c) => darDeBaja(c));
   accion('/api/retas/:id/llego', (c) => llego(c));
+  accion('/api/retas/:id/se-fue', (c) => seFue(c));
   accion('/api/retas/:id/rondas', (c) => armarRondas(c));
   accion('/api/retas/:id/empezar', (c) => empezarReta(c));
   accion('/api/retas/:id/ronda', (c) => cambiarRonda(c));

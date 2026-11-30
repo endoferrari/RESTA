@@ -6,6 +6,8 @@
  * prueba entero sin levantar nada.
  *
  * LAS HORAS VAN EN MINUTOS DEL DÍA (0 = medianoche, 1080 = 18:00, 1440 = 24:00).
+ * Pasada la medianoche siguen contando: 1500 = la 1:00 de la madrugada de esa
+ * misma noche (ver «el día de las canchas» en datos/repos/canchas.js).
  * Con enteros no hay «18.5» que redondear mal, y comparar dos horarios es
  * comparar dos números.
  *
@@ -93,7 +95,9 @@ export function normalizarConfig(entrada = {}) {
     unidad: UNIDADES.includes(Number(e.unidad)) ? Number(e.unidad) : f.unidad,
     gracia: entero(e.gracia, 0, 30, f.gracia),
     abre: entero(e.abre, 0, 23 * 60, f.abre),
-    cierra: entero(e.cierra, 60, 24 * 60, f.cierra),
+    // Hasta las 6:00 de la madrugada (30 h): el bar que cierra a las 2 am
+    // sigue rentando canchas después de la medianoche.
+    cierra: entero(e.cierra, 60, 30 * 60, f.cierra),
     cambioTarde: entero(e.cambioTarde, 0, 24 * 60, f.cambioTarde),
     primerAviso: entero(e.primerAviso, 15, 240, f.primerAviso),
     cadaAviso: entero(e.cadaAviso, 10, 120, f.cadaAviso),
@@ -104,6 +108,9 @@ export function normalizarConfig(entrada = {}) {
     palas: entero(e.palas, 0, 500, f.palas),
     palasDanadas: entero(e.palasDanadas, 0, 500, f.palasDanadas),
     pelotas: entero(e.pelotas, 0, 2000, f.pelotas),
+    // Las bebidas que se pueden dar de cortesía al llegar a una reta (ids de
+    // producto). Vacía = cualquiera que cueste hasta lo que vale la reta.
+    bebidasReta: [...new Set((Array.isArray(e.bebidasReta) ? e.bebidasReta : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 200),
     tarifas: {},
     promos: [],
     canchas: [],
