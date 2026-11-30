@@ -16,7 +16,11 @@ import { api } from '../api.js';
 import { estado, puede } from '../estado.js';
 import { $, esc, avisar, confirmar, pedirTexto, ventana } from '../ui.js';
 import { pedirComprobante } from '../comprobante.js';
-import { formatear } from '/nucleo/dinero.js';
+import { formatear, aCentavos } from '/nucleo/dinero.js';
+// La misma cuenta que hace el servidor al cobrar «sólo unos productos». Una
+// copia a mano aquí se quedó atrás el día que el último renglón empezó a
+// cobrar lo que falta al centavo: la pantalla habría dicho un centavo menos.
+import { totalDeSeleccion } from '/nucleo/cuenta.js';
 
 let alVolver = null;
 let alCerrarCuenta = null;
@@ -113,16 +117,7 @@ function aCobrar() {
 
   if (modo === 'parte') return Math.min(montoParte, c.totales.restante);
 
-  if (modo === 'renglones') {
-    const t = c.totales;
-    if (t.consumo === 0) return 0;
-    const parte = c.items
-      .filter((i) => seleccion.has(i.id) && !i.cortesia)
-      .reduce((n, i) => n + i.precio * i.cant, 0);
-    if (parte === 0) return 0;
-    if (parte === t.consumo) return t.total;
-    return Math.round(parte - t.descuento * (parte / t.consumo) + t.propina * (parte / t.consumo));
-  }
+  if (modo === 'renglones') return totalDeSeleccion(c, seleccion);
 
   return c.totales.restante;
 }
@@ -415,6 +410,17 @@ async function alTocarRenglon(e) {
   pintarCobro();
 }
 
+/**
+ * Si con la cortesía, el descuento o la propina lo ya pagado cubrió todo, el
+ * servidor cerró la cuenta con su ticket: aquí ya no queda nada que cobrar.
+ */
+function seCerroSola(r) {
+  if (!r.ticket) return false;
+  avisar(`${r.cuenta.nombre} quedó pagada · ticket ${r.ticket.folio}`);
+  alCerrarCuenta?.();
+  return true;
+}
+
 /* ── Cortesía ──────────────────────────────────────────────────────────── */
 
 async function alternarCortesia(lineaId) {
@@ -443,6 +449,7 @@ async function alternarCortesia(lineaId) {
   try {
     const r = await api.cortesia(c.id, lineaId, !linea.cortesia, motivo, c.version);
     estado.cuenta = r.cuenta;
+    if (seCerroSola(r)) return;
     pintarCobro();
     avisar(linea.cortesia ? 'Cortesía quitada' : 'Renglón regalado');
   } catch (err) {
@@ -470,6 +477,7 @@ function preguntarDescuento() {
         const c = estado.cuenta;
         const r = await api.descuento(c.id, tipo, valor, motivo, c.version);
         estado.cuenta = r.cuenta;
+        if (seCerroSola(r)) return;
         pintarCobro();
         avisar(valor > 0 ? 'Descuento aplicado' : 'Descuento quitado');
       } catch (err) {
@@ -490,6 +498,7 @@ function preguntarPropina() {
         const c = estado.cuenta;
         const r = await api.propina(c.id, tipo, valor, c.version);
         estado.cuenta = r.cuenta;
+        if (seCerroSola(r)) return;
         pintarCobro();
         avisar(valor > 0 ? 'Propina agregada' : 'Propina quitada');
       } catch (err) {
@@ -522,9 +531,12 @@ function preguntarPorcentajeOMonto({ titulo, explica, porcentajes, alElegir }) {
         texto: 'Aplicar cantidad',
         clase: 'btn-ambar',
         valor: (fondo) => {
-          const pesos = Number(String(fondo.querySelector('#campo-monto').value).replace(/[^\d]/g, ''));
-          if (!pesos) return undefined;
-          alElegir('monto', pesos * 100);
+          // aCentavos y no «quitar todo lo que no sea número»: así «50.50»
+          // eran 5050 PESOS, y un descuento de $50.50 regalaba la cuenta entera
+          // (o una propina de $20.50 le sumaba $2,050 al cliente).
+          const centavos = aCentavos(fondo.querySelector('#campo-monto').value);
+          if (!centavos) return undefined;
+          alElegir('monto', centavos);
           return true;
         },
       },
@@ -639,8 +651,11 @@ async function elegirParte(personas, cobradas) {
 async function preguntarCantidad() {
   const texto = await pedirTexto('¿Cuánto se cobra?', 'La cantidad en pesos');
   if (!texto) return null;
-  const pesos = Number(String(texto).replace(/[^\d]/g, ''));
-  return pesos ? pesos * 100 : null;
+  // Con «150.50» salían $15,050: el servidor lo ajustaba a todo lo que faltaba
+  // y la mesa entera quedaba cobrada con UNA forma de pago, aunque el resto
+  // fuera a pagarse en efectivo. El corte ya no cuadraba por método.
+  const centavos = aCentavos(texto);
+  return centavos ? centavos : null;
 }
 
 /* ── Cobrar ────────────────────────────────────────────────────────────── */

@@ -671,6 +671,13 @@ async function mandarQuitar(linea, cuantas, motivo) {
       cant: cuantas, motivo, version: estado.cuenta.version,
     });
     estado.cuenta = r.cuenta;
+    // Si lo demás ya estaba pagado, quitar esto dejó la cuenta liquidada y el
+    // servidor la cerró con su ticket: la mesa ya no está abierta.
+    if (r.ticket) {
+      avisar(`${r.cuenta.nombre} quedó pagada · ticket ${r.ticket.folio}`);
+      alVolver?.();
+      return false;
+    }
     pintarCuenta();
     return true;
   } catch (err) {

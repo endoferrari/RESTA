@@ -16,6 +16,7 @@ import {
   marcarComandado, cancelarCuenta, marcarCuentaImpresa,
 } from '../../datos/repos/cuentas.js';
 import { antesDeCancelarCuenta, despuesDeCancelarCuenta } from '../../datos/repos/canchas.js';
+import { cerrarSiYaQuedoPagada, avisarSiSeCerro } from './cobro.js';
 import { exigir } from '../auth.js';
 import { conFolio } from '../idempotencia.js';
 import { avisarATodos } from '../tiempo-real.js';
@@ -107,27 +108,37 @@ export function registrarRutasCuentas(app) {
     const lineaId  = Number(peticion.params.lineaId);
     const { cant = null, motivo = null, version } = peticion.body ?? {};
 
-    const actual = buscarCuenta(cuentaId);
-    if (!actual) throw alto('Esa cuenta no existe.', 404);
-    revisarVersion(actual, version);
+    // Se revisa DENTRO del folio: si este mismo «quitar» llega repetido, el
+    // renglón ya no existe (y la versión ya cambió), y la repetición contestaba
+    // «ese renglón ya no está» en vez de lo que se hizo la primera vez.
+    const revisar = () => {
+      const actual = buscarCuenta(cuentaId);
+      if (!actual) throw alto('Esa cuenta no existe.', 404);
+      revisarVersion(actual, version);
 
-    const linea = actual.items.find((l) => l.id === lineaId);
-    if (!linea) throw alto('Ese renglón ya no está en la cuenta.', 404);
+      const linea = actual.items.find((l) => l.id === lineaId);
+      if (!linea) throw alto('Ese renglón ya no está en la cuenta.', 404);
 
-    // Lo que ya salió a barra/cocina se está preparando. Si el mesero lo
-    // pudiera borrar solo, la barra haría una bebida que nadie va a pagar y
-    // nadie se enteraría. Que lo quite la caja.
-    if (usuario.rol === 'mesero' && linea.comandadaCant > 0) {
-      throw alto(
-        `«${linea.nombre}» ya salió a barra o cocina. Pídele a la caja que lo quite.`,
-        403
-      );
-    }
+      // Lo que ya salió a barra/cocina se está preparando. Si el mesero lo
+      // pudiera borrar solo, la barra haría una bebida que nadie va a pagar y
+      // nadie se enteraría. Que lo quite la caja.
+      if (usuario.rol === 'mesero' && linea.comandadaCant > 0) {
+        throw alto(
+          `«${linea.nombre}» ya salió a barra o cocina. Pídele a la caja que lo quite.`,
+          403
+        );
+      }
+    };
 
-    let cuenta;
+    let r;
     try {
-      cuenta = conFolio(peticion, '/api/cuentas/:id/lineas/:lineaId', () =>
-        quitarLinea({ cuentaId, lineaId, cant, motivo, usuario }));
+      r = conFolio(peticion, '/api/cuentas/:id/lineas/:lineaId', () => {
+        revisar();
+        quitarLinea({ cuentaId, lineaId, cant, motivo, usuario });
+        // Si ya habían pagado lo demás, quitar lo último que faltaba deja la
+        // cuenta pagada: se cierra con su ticket en vez de quedarse en $0.
+        return cerrarSiYaQuedoPagada(cuentaId, usuario);
+      });
     } catch (e) {
       // «La reta no se quita de la cuenta…» es un aviso para la persona, no una
       // falla: sin esto salía «Algo falló» (revisión del 29-nov-2026).
@@ -135,8 +146,9 @@ export function registrarRutasCuentas(app) {
       throw e;
     }
 
-    avisarCambio(cuenta);
-    return { ok: true, cuenta };
+    avisarCambio(r.cuenta);
+    const impresion = avisarSiSeCerro(r, cuentaId);
+    return { ok: true, cuenta: r.cuenta, ticket: r.ticket, impresion };
   });
 
   /** Mandar a barra/cocina lo que esté pendiente. */
@@ -183,12 +195,14 @@ export function registrarRutasCuentas(app) {
     const cuentaId = Number(peticion.params.id);
     const { motivo, seConsumio = false, version } = peticion.body ?? {};
 
-    const actual = buscarCuenta(cuentaId);
-    if (!actual) throw alto('Esa cuenta no existe.', 404);
-    revisarVersion(actual, version);
-
-    try { antesDeCancelarCuenta(cuentaId); } catch (e) { throw alto(e.message); }
     const cuenta = conFolio(peticion, '/api/cuentas/:id/cancelar', () => {
+      // Dentro del folio, igual que al cobrar: la repetición de esta misma
+      // cancelación devuelve lo guardado en vez de «esta cuenta cambió».
+      const actual = buscarCuenta(cuentaId);
+      if (!actual) throw alto('Esa cuenta no existe.', 404);
+      revisarVersion(actual, version);
+      try { antesDeCancelarCuenta(cuentaId); } catch (e) { throw alto(e.message); }
+
       const hecha = cancelarCuenta({ cuentaId, motivo, seConsumio: !!seConsumio, usuario });
       despuesDeCancelarCuenta(cuentaId, motivo);
       return hecha;

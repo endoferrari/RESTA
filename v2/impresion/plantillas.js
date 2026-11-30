@@ -126,6 +126,15 @@ export function cuenta({ negocio, cuenta: c, pie, logoRaster = null }) {
   doc.push(separador());
   doc.push(...totales(t));
 
+  // Si una parte ya se pagó («cada quien lo suyo», o la mitad con tarjeta),
+  // el papel tiene que decir cuánto FALTA. Antes sólo decía el TOTAL completo:
+  // los que quedaban en la mesa juntaban dinero para la cuenta entera y le
+  // reclamaban a la caja cuando les cobraba otra cosa.
+  if (t.pagado > 0) {
+    doc.push(dosColumnas('Ya pagado', `-${formatear(t.pagado)}`));
+    doc.push(dosColumnas('FALTA', formatear(Math.max(0, t.restante)), { negrita: true }));
+  }
+
   doc.push(salto());
   doc.push(texto('Esta NO es su comprobante de pago.', { alinear: 'centro' }));
   doc.push(texto('Pase a la caja, por favor.', { alinear: 'centro' }));

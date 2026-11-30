@@ -14,6 +14,7 @@
 
 import { base, enTransaccion } from '../conexion.js';
 import { revisarCobro, calcularCambio, totalDeSeleccion } from '../../nucleo/cuenta.js';
+import { MAXIMO_CENTAVOS } from '../../nucleo/dinero.js';
 import { buscarCuenta, exigirAbierta, tocar } from './cuentas.js';
 import { anotarEvento } from './eventos.js';
 import { leerAjuste, escribirAjuste } from './ajustes.js';
@@ -83,6 +84,9 @@ export function registrarCobro({
     // ── El cambio (sólo en efectivo) ─────────────────────────────────
     let cambio = 0;
     if (metodo === 'efectivo' && recibido !== null) {
+      // Nadie paga con más de $1,000,000: es un dedazo, y el ticket salía con
+      // un «Cambio» de billones.
+      if (Math.trunc(recibido) > MAXIMO_CENTAVOS) throw new Error('La cantidad recibida no es válida');
       const r = calcularCambio(aCobrar, Math.trunc(recibido));
       if (!r.valido) throw new Error(r.motivo);
       cambio = r.cambio;
@@ -171,6 +175,37 @@ export function cerrarSinCobro({ cuentaId, motivo = null, usuario }) {
     });
 
     return { cuenta: buscarCuenta(cuentaId), ticket: cerrarCuenta({ cuenta, usuario }) };
+  });
+}
+
+/**
+ * CERRAR LA CUENTA QUE YA QUEDÓ PAGADA SIN UN PAGO NUEVO.
+ *
+ * Pasa así: tres amigos, dos pagan su cerveza con «sólo unos productos» y la
+ * del tercero va de cortesía porque es su cumpleaños. Ya no falta nada… pero
+ * la cuenta se quedaba ABIERTA: cobrar $0 no se puede, «cerrar de cortesía»
+ * no aplica porque sí entró dinero, y con una mesa abierta no se cierra la
+ * caja. Lo mismo con un descuento o un renglón quitado que deja lo pagado
+ * justo igual a lo que se debe.
+ *
+ * Lo llaman las rutas después de una cortesía, un descuento, una propina o
+ * un renglón quitado. Devuelve el ticket, o null si no tocaba cerrar.
+ */
+export function cerrarSiQuedoPagada({ cuentaId, usuario }) {
+  return enTransaccion(() => {
+    const cuenta = buscarCuenta(cuentaId);
+    if (!cuenta || cuenta.estado !== 'abierta') return null;
+
+    // Sólo cuando YA entró dinero y no falta nada. Una cuenta toda de
+    // cortesía sin pagos sigue cerrándose a mano, con su confirmación.
+    const { pagado, restante } = cuenta.totales;
+    if (pagado <= 0 || restante !== 0) return null;
+
+    anotarEvento({
+      tipo: 'cuenta.quedo_pagada', referencia: cuentaId, usuario,
+      detalle: { pagado, total: cuenta.totales.total },
+    });
+    return cerrarCuenta({ cuenta, usuario });
   });
 }
 
@@ -375,10 +410,22 @@ export function anularUltimoPago({ cuentaId, motivo, usuario }) {
     let folioAnulado = null;
     if (fila.estado === 'cobrada') {
       const ticket = base().prepare(`
-        SELECT folio FROM tickets
-         WHERE cuenta_id = ? AND anulado = 0
-         ORDER BY folio DESC LIMIT 1
+        SELECT t.folio, t.turno_id, u.cerrado AS turno_cerrado
+          FROM tickets t LEFT JOIN turnos u ON u.id = t.turno_id
+         WHERE t.cuenta_id = ? AND t.anulado = 0
+         ORDER BY t.folio DESC LIMIT 1
       `).get(cuentaId);
+
+      // Un ticket de un turno que ya se contó y se cerró no se deshace desde
+      // aquí. Si se pudiera, su dinero saldría del corte de ese turno (ya
+      // firmado) y, al volver a cobrar, entraría al corte de HOY: el cajón de
+      // hoy pediría pesos que nunca entraron y saldría «faltan».
+      if (ticket?.turno_cerrado) {
+        throw new Error(
+          `Ese cobro (ticket ${ticket.folio}) ya entró en el corte del turno #${ticket.turno_id}, ` +
+          'que ya se cerró. No se puede deshacer: si hay que devolver dinero, hazlo en caja y anótalo.'
+        );
+      }
 
       if (ticket) {
         folioAnulado = ticket.folio;
