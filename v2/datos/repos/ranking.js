@@ -134,14 +134,18 @@ function extras(desde) {
   }
   // Campeones y subcampeones de cada copa: las finales con marcador.
   for (const f of base().prepare(`
-    SELECT p.fase, p.puntos_a, p.puntos_b, p.dia, t.nombre, t.fecha1, t.fecha2, t.tipo, t.liga_cada, t.liga_pausas,
+    SELECT p.fase, p.puntos_a, p.puntos_b, p.dia, p.nombres_a, p.nombres_b, t.nombre, t.fecha1, t.fecha2, t.tipo, t.liga_cada, t.liga_pausas,
            (SELECT MAX(x.dia) FROM torneos_partidos x WHERE x.torneo_id = t.id AND x.fase = 'grupos') AS jornadas,
            a.jugador1 AS a1, a.jugador2 AS a2, b.jugador1 AS b1, b.jugador2 AS b2
       FROM torneos_partidos p JOIN torneos t ON t.id = p.torneo_id
       JOIN torneos_parejas a ON a.id = p.pareja_a JOIN torneos_parejas b ON b.id = p.pareja_b
      WHERE p.ronda = 'final' AND p.fase IN ('oro','plata','bronce') AND p.puntos_a IS NOT NULL
        AND t.estado <> 'cancelado'`).all().map((f) => ({ ...f, fecha: fechaDePartido(f) })).filter((f) => f.fecha >= desde)) {
-    const [campeon, sub] = f.puntos_a > f.puntos_b ? [[f.a1, f.a2], [f.b1, f.b2]] : [[f.b1, f.b2], [f.a1, f.a2]];
+    // Campeón es quien jugó la final (sus nombres se guardaron con el
+    // marcador), no quien esté hoy en la pareja: un suplente anotado después
+    // de la final se llevaba el trofeo y los 30 puntos sin haberla jugado.
+    const A = nombresGuardados(f.nombres_a) ?? [f.a1, f.a2], B = nombresGuardados(f.nombres_b) ?? [f.b1, f.b2];
+    const [campeon, sub] = f.puntos_a > f.puntos_b ? [A, B] : [B, A];
     const [pc, ps] = PUNTOS.copa[f.fase];
     const copa = f.tipo === 'liga' ? 'de la liga' : NOMBRE_COPA[f.fase];
     for (const n of campeon.filter(Boolean)) out.push({ fecha: f.fecha, nombre: n, puntos: pc, motivo: `🏆 Campeón ${copa} · ${f.nombre}`, trofeo: true, tipo: 'torneo' });
@@ -162,10 +166,18 @@ export function ranking({ desde = '0000-01-01' } = {}) {
   const todo = calcularRanking([...partidosDeRetas('0000-01-01'), ...partidosDeTorneos('0000-01-01')], [], jugadores, uniones);
   const periodo = calcularRanking([...partidosDeRetas(desde), ...partidosDeTorneos(desde)], extras(desde), jugadores, uniones);
   const nivel = new Map(todo.map((j) => [j.clave, j]));
-  return periodo.map((j) => {
+  const lista = periodo.map((j) => {
     const t = nivel.get(j.clave);
-    return { ...j, nivel: t?.nivel ?? j.nivel, estrellas: t?.estrellas ?? j.estrellas, provisional: t?.provisional ?? true };
+    // El nombre también de toda la historia: en el periodo puede que sólo
+    // aparezca su alias de un unido.
+    return { ...j, nombre: t?.nombre ?? j.nombre, nivel: t?.nivel ?? j.nivel, estrellas: t?.estrellas ?? j.estrellas, provisional: t?.provisional ?? true };
   });
+  // El empate en puntos se desempata con el nivel que SE ENSEÑA (el de toda
+  // la historia). Se ordenaba con el nivel del periodo y la tabla salía con
+  // uno de nivel más bajo arriba de otro con los mismos puntos.
+  lista.sort((x, y) => y.puntos - x.puntos || y.nivel - x.nivel || x.nombre.localeCompare(y.nombre, 'es'));
+  lista.forEach((j, i) => { j.lugar = i + 1; });
+  return lista;
 }
 
 /** Un jugador con todo su historial. */

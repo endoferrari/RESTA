@@ -65,7 +65,12 @@ export function calcularRanking(partidos, extras = [], jugadores = {}, uniones =
         eventos: new Set(), trofeos: [], ultimo: null, historial: [],
       });
     }
-    return tabla.get(k);
+    const j = tabla.get(k);
+    // Unidos: se enseña el nombre bueno («Carlos Luna»), no el del alias que
+    // apareció primero («Carlos»). Con el del alias la ficha no dejaba ponerle
+    // su nivel de inicio («sólo se pueden cambiar mayúsculas y acentos»).
+    if (!jugadores[k]?.nombre && plano(j.nombre) !== k && plano(nombre) === k) j.nombre = String(nombre).trim();
+    return j;
   };
 
   // Los que caja ya dio de alta con su nivel, aunque todavía no jueguen.
