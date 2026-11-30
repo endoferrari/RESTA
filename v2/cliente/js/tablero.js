@@ -20,7 +20,9 @@ let recibido = 0;
 
 async function preguntar() {
   try {
-    const r = await fetch('/api/tablero', { signal: AbortSignal.timeout(6000) });
+    // Abierta desde el botón «📺 Tele» de una reta, trae ?reta=N: enseña ésa.
+    const reta = new URLSearchParams(location.search).get('reta');
+    const r = await fetch(`/api/tablero${reta ? `?reta=${encodeURIComponent(reta)}` : ''}`, { signal: AbortSignal.timeout(6000) });
     const d = await r.json();
     if (!r.ok || !d.ok) {
       // La caja SÍ contestó, pero no sabe de esta pantalla: casi siempre es

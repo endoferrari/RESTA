@@ -483,3 +483,20 @@ test('«que RESTA los acomode» con 7 y 3 canchas: un 2 contra 2, un 1 contra 1 
   assert.deepEqual(lados, ['2v2', '1v1', '0v0']);
   assert.deepEqual(x.vivo.fila, ['A7']);
 });
+
+test('la tele: enseña la reta de su botón, y si hoy no hay reta, la que está en juego aunque sea de otra fecha', () => {
+  // Hoy (para la prueba) es el 29-nov; la reta es del 6-dic y ya la están jugando.
+  const hoy = new Date(2026, 10, 29, 23, 13).getTime();
+  const r = R.crearReta({ fecha: '2026-12-06', inicio: h(14), fin: h(17), canchas: [1, 2, 3], max: 18, precio: 15000,
+    organiza: 'libre', titulo: 'Reta del 6', usuario: CAJA, ahora: a(1, 10) });
+  const x = R.guardarLista({ id: r.id, texto: chat(['T1: yo', 'T2: yo', 'T3: yo', 'T4: yo', 'T5: yo']), usuario: CAJA }).reta;
+  for (const j of x.jugadores) R.llego({ id: r.id, jugadorId: j.id, usuario: CAJA });
+  R.moverVivo({ id: r.id, accion: 'acomodar', usuario: CAJA, ahora: hoy });
+  const t = R.tablero(hoy).reta;
+  assert.equal(t?.titulo, 'Reta del 6', 'no hay reta hoy: enseña la que está en juego');
+  assert.match(t.fechaTexto, /6 de diciembre/);
+  assert.deepEqual(t.vivo.fila, ['T5']);
+  // Con ?reta=N, siempre ésa.
+  assert.equal(R.tablero(hoy, r.id).reta.titulo, 'Reta del 6');
+  R.cerrarReta({ id: r.id, usuario: CAJA });
+});

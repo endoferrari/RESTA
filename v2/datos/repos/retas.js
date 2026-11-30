@@ -1088,15 +1088,32 @@ export function cerrarReta({ id, usuario, ahora = Date.now() }) {
  * cómo van las canchas. Sin dinero, sin cuentas y sin teléfonos: sólo lo
  * que de todos modos se ve desde la cancha.
  */
-export function tablero(ahora = Date.now()) {
+export function tablero(ahora = Date.now(), retaId = null) {
   const hoy = hoyCanchas(ahora);
   const cfg = leerConfig();
-  const fila = base().prepare(`
-    SELECT * FROM retas WHERE fecha = ? AND estado IN ('jugando','abierta','cerrada')
-     ORDER BY CASE estado WHEN 'cerrada' THEN 1 ELSE 0 END,
-              CASE WHEN ? BETWEEN inicio - 60 AND fin THEN 0 ELSE 1 END,
+  // 1) La reta que pidió el botón «📺 Tele» de esa reta (?reta=N): siempre ésa.
+  // 2) Si no, la de hoy (la que va en su horario primero).
+  // 3) Si hoy no hay, la que esté en juego aunque sea de otra fecha (la
+  //    adelantaron o la están probando). Antes la tele sólo buscaba la de hoy:
+  //    Rosendo tenía su reta «Jugando», pero era del domingo 6, y la tele
+  //    enseñaba las canchas sueltas sin decir por qué. Sólo de dos semanas
+  //    para atrás y para adelante, para que una reta olvidada no se quede ahí.
+  const porId = retaId ? base().prepare("SELECT * FROM retas WHERE id = ? AND estado IN ('jugando','abierta','cerrada')").get(retaId) : null;
+  // Una reta de hoy que ya se cerró va al final: si hay otra en juego, manda
+  // ésa (antes la cerrada ganaba y la tele enseñaba resultados viejos).
+  const deHoy = porId ? null : base().prepare(`
+    SELECT * FROM retas WHERE fecha = ? AND estado IN ('jugando','abierta')
+     ORDER BY CASE WHEN ? BETWEEN inicio - 60 AND fin THEN 0 ELSE 1 END,
               CASE estado WHEN 'jugando' THEN 0 ELSE 1 END, inicio LIMIT 1
   `).get(hoy, minutoDelDia(ahora));
+  const enJuego = porId || deHoy ? null : base().prepare(`
+    SELECT * FROM retas WHERE estado = 'jugando' AND fecha BETWEEN date(?, '-14 day') AND date(?, '+14 day')
+     ORDER BY abs(julianday(fecha) - julianday(?)), ronda_inicio_ms DESC, id DESC LIMIT 1
+  `).get(hoy, hoy, hoy);
+  const cerradaHoy = porId || deHoy || enJuego ? null : base().prepare(
+    "SELECT * FROM retas WHERE fecha = ? AND estado = 'cerrada' ORDER BY fin DESC LIMIT 1"
+  ).get(hoy);
+  const fila = porId ?? deHoy ?? enJuego ?? cerradaHoy;
   let reta = null;
   if (fila) {
     const r = armar(fila, ahora);

@@ -682,7 +682,7 @@ async function alTocar(e) {
   if (que === 'abrir') { R.verRonda = null; R.paso = 'invitacion'; await cargar(id, { cerrar: true }); R.paso = pasoSugerido(R.reta); return repintar(); }
   if (que === 'volver') { R.reta = null; R.leido = null; R.verRonda = null; return cargar(null, { cerrar: true }); }
   if (que === 'paso') { R.paso = b.dataset.v; return repintar(); }
-  if (que === 'tele') return ventanaTele();
+  if (que === 'tele') return ventanaTele(R.reta?.id ?? null);
   if (que === 'copiar') return copiar(r.textos[b.dataset.texto]);
   if (que === 'cancelar-reta') {
     const motivo = await pedirTexto('Cancelar la reta', '¿Por qué se cancela?', { sugerencias: ['Lluvia', 'No se juntaron suficientes', 'Se cambió de día'] });
@@ -822,11 +822,13 @@ async function llegoVentana(r, jugadorId) {
   return mandar(`/api/retas/${r.id}/llego`, { jugadorId, productoId: productoId || null, detalle }, `${j.nombre} llegó: su cuenta ya está abierta en Mesas`);
 }
 
-async function ventanaTele() {
-  let url = `${location.protocol}//${location.host}/tablero.html`;
+async function ventanaTele(retaId = null) {
+  // Desde una reta, la tele queda fija en ESA reta (aunque sea de otra fecha).
+  const cola = retaId ? `?reta=${retaId}` : '';
+  let url = `${location.protocol}//${location.host}/tablero.html${cola}`;
   try {
     const red = await api.red();
-    if (red?.principal?.url) url = `${red.principal.url.replace(/\/$/, '')}/tablero.html`;
+    if (red?.principal?.url) url = `${red.principal.url.replace(/\/$/, '')}/tablero.html${cola}`;
   } catch { /* se queda la de esta pantalla */ }
   await ventana({
     titulo: '📺 Pantalla para la tele de los jugadores',
@@ -835,5 +837,5 @@ async function ventanaTele() {
       <p class="url-tele"><b>${esc(url)}</b></p>
       <p class="poco">Escríbela en el navegador de la tele, o escanea el código con la tablet. Luego toca «Pantalla completa».</p>`,
     botones: [{ texto: 'Abrir aquí', valor: 'abrir' }, { texto: 'Listo', clase: 'btn-ambar', valor: true }],
-  }).then((v) => { if (v === 'abrir') window.open('/tablero.html', '_blank'); });
+  }).then((v) => { if (v === 'abrir') window.open(`/tablero.html${cola}`, '_blank'); });
 }

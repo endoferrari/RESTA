@@ -20,7 +20,8 @@ import { avisarATodos } from '../tiempo-real.js';
 
 export function registrarRutasRetas(app) {
 
-  app.get('/api/tablero', async () => ({ ok: true, ...tablero() }));
+  // ?reta=N: la tele de esa reta en particular (el botón «📺 Tele» de la reta).
+  app.get('/api/tablero', async (peticion) => ({ ok: true, ...tablero(Date.now(), Number(peticion.query?.reta) || null) }));
 
   app.get('/api/retas', async (peticion) => {
     exigir(peticion, 'canchas.ver');
