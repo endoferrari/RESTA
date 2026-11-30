@@ -337,10 +337,11 @@ function htmlLlegadas(r) {
     <p class="poco">Cada jugador queda con su cuenta en Mesas («Reta · Carlos Luna») con la reta a ${formatear(r.precioPorPersona)}${r.cobro === 'repartir' ? ' (la renta repartida entre los que van llegando)' : ''}${r.bebida ? ' y su bebida de cortesía' : ''}. Lo que pida aparte se suma ahí. Se paga al llegar o al irse.</p>
     ${r.sobraSinPareja ? `<p class="nota-roja">${esc(r.sobraSinPareja)} llegó sin pareja: en parejas fijas no puede jugar hasta que llegue alguien más.</p>` : ''}
     <div class="jugadores-reta">${anotados.map((j) => `<div class="jug-reta${j.llego ? ' llego' : ''}">
-      <div class="top"><b>${esc(j.nombre)}</b>${j.pago ? '<span class="chip chip-juego">pagó</span>' : j.llego ? '<span class="chip chip-termino">por pagar</span>' : j.estado === 'espera' ? '<span class="chip chip-fin">en espera</span>' : '<span class="chip chip-libre">no ha llegado</span>'}</div>
-      ${j.llego ? `<span class="poco">⛓ Reta · ${esc(j.nombre)}${j.precio != null ? ` — ${formatear(j.precio)}` : ''}</span>` : ''}
-      <div class="acc">${!j.llego && operar() ? `<button class="btn btn-oscuro" data-r="llego" data-id="${j.id}">Llegó</button>`
-        : j.llego ? `<button class="btn" data-r="cuenta" data-id="${j.cuentaId}">Abrir su cuenta</button>` : ''}</div></div>`).join('')}</div>
+      <div class="top"><b>${esc(j.nombre)}${r.formato === 'parejas' && j.pareja ? ` 🤝 ${esc(j.pareja)}` : ''}</b>${j.cuentaCancelada ? '<span class="chip chip-pala">cuenta cancelada</span>' : j.pago ? '<span class="chip chip-juego">pagó</span>' : j.llego ? '<span class="chip chip-termino">por pagar</span>' : j.estado === 'espera' ? '<span class="chip chip-fin">en espera</span>' : '<span class="chip chip-libre">no ha llegado</span>'}</div>
+      ${j.cuentaCancelada ? '<span class="poco">Su cuenta se canceló en Mesas: no juega ni paga. Si fue un error, toca «Llegó» y se le abre otra.</span>'
+        : j.llego ? `<span class="poco">⛓ Reta · ${esc(j.nombre)}${j.precio != null ? ` — ${j.cortesia ? 'de cortesía' : formatear(j.precio)}` : ''}</span>` : ''}
+      <div class="acc">${(!j.llego || j.cuentaCancelada) && operar() ? `<button class="btn btn-oscuro" data-r="llego" data-id="${j.id}">Llegó</button>`
+        : j.llego && !j.pago ? `<button class="btn" data-r="cuenta" data-id="${j.cuentaId}">Abrir su cuenta</button>` : ''}</div></div>`).join('')}</div>
     ${!anotados.length ? '<p class="poco">Primero arma la lista en el paso 2.</p>' : ''}
     ${operar() && r.puedeArmar ? `<button class="btn btn-ambar" data-r="armar">Armar las rondas con los ${r.llegaron} que llegaron →</button>` : ''}
   </div>`;
@@ -352,15 +353,25 @@ function htmlRondas(r) {
       <p class="poco">Se arman solas con los que ya llegaron: ${r.formato === 'individual' ? 'cada ronda te toca otra pareja y nadie descansa dos veces seguidas si se puede evitar' : 'cada pareja juega contra todas las demás'}.</p>
       ${operar() ? `<button class="btn btn-ambar" data-r="armar" ${r.puedeArmar ? '' : 'disabled'}>Armar las rondas (${r.llegaron} llegaron)</button>` : ''}</div>`;
   }
+  // La ronda que se juega (la que enseña la tele) y la que se está MIRANDO
+  // aquí pueden ser distintas: para corregir un marcador de la ronda pasada
+  // había que regresar la reta entera, y eso movía la tele y reiniciaba el
+  // cronómetro de todos. Ahora ‹ › sólo cambian lo que ve esta pantalla.
   const actual = r.estado === 'jugando' ? r.rondaActual : 1;
-  const ronda = r.rondas.find((x) => x.numero === actual) ?? r.rondas[0];
+  const viendo = Math.min(r.totalRondas, Math.max(1, R.verRonda ?? actual));
+  const ronda = r.rondas.find((x) => x.numero === viendo) ?? r.rondas[0];
+  const otra = r.estado === 'jugando' && viendo !== actual;
   const nombre = (c) => esc(config().canchas[c - 1]?.nombre ?? `Cancha ${c}`);
   return `<div class="rondas-reta">
     <div class="caja-config">
       <div class="ronda-cabeza"><h3>Ronda ${ronda.numero} de ${r.totalRondas}</h3>
-        ${r.estado === 'jugando' ? `<span class="crono" id="reta-crono">--:--</span>` : ''}
-        <span>${r.estado === 'jugando' && operar() ? `<button class="btn btn-chico" data-r="ronda" data-v="-1" ${actual > 1 ? '' : 'disabled'}>‹</button>
-          <button class="btn btn-chico btn-ambar" data-r="ronda" data-v="1" ${actual < r.totalRondas ? '' : 'disabled'}>Siguiente ronda ›</button>` : ''}</span></div>
+        ${r.estado === 'jugando' && !otra ? `<span class="crono" id="reta-crono">--:--</span>` : ''}
+        <span><button class="btn btn-chico" data-r="ver-ronda" data-v="${viendo - 1}" ${viendo > 1 ? '' : 'disabled'} aria-label="Ver la ronda anterior">‹</button>
+          <button class="btn btn-chico" data-r="ver-ronda" data-v="${viendo + 1}" ${viendo < r.totalRondas ? '' : 'disabled'} aria-label="Ver la ronda siguiente">›</button>
+          ${r.estado === 'jugando' && operar() && !otra ? `<button class="btn btn-chico btn-ambar" data-r="ronda" data-v="1" ${actual < r.totalRondas ? '' : 'disabled'}>Siguiente ronda ›</button>` : ''}</span></div>
+      ${otra ? `<p class="nota-roja">Estás viendo la ronda ${viendo}. En la cancha (y en la tele) va la ${actual}.
+        <button class="btn btn-chico" data-r="ver-ronda" data-v="">Volver a la ${actual}</button>
+        ${operar() ? `<button class="btn btn-chico" data-r="ronda" data-v="${viendo - actual}">Poner la ${viendo} en la cancha</button>` : ''}</p>` : ''}
       ${r.estado === 'abierta' && operar() ? `<div class="fila-config"><button class="btn btn-ambar" data-r="empezar">▶ Empezar la reta (arranca el cronómetro)</button>
         <button class="btn" data-r="armar">Rehacer las rondas</button></div>` : ''}
       <div class="partidos-reta">${ronda.partidos.map((p) => {
@@ -452,8 +463,8 @@ async function alTocar(e) {
     if (hecho) { R.creando = false; R.paso = 'invitacion'; }
     return repintar();
   }
-  if (que === 'abrir') { R.paso = 'invitacion'; await cargar(id, { cerrar: true }); R.paso = pasoSugerido(R.reta); return repintar(); }
-  if (que === 'volver') { R.reta = null; R.leido = null; return cargar(null, { cerrar: true }); }
+  if (que === 'abrir') { R.verRonda = null; R.paso = 'invitacion'; await cargar(id, { cerrar: true }); R.paso = pasoSugerido(R.reta); return repintar(); }
+  if (que === 'volver') { R.reta = null; R.leido = null; R.verRonda = null; return cargar(null, { cerrar: true }); }
   if (que === 'paso') { R.paso = b.dataset.v; return repintar(); }
   if (que === 'tele') return ventanaTele();
   if (que === 'copiar') return copiar(r.textos[b.dataset.texto]);
@@ -491,9 +502,13 @@ async function alTocar(e) {
     return repintar();
   }
   if (que === 'empezar') return mandar(`/api/retas/${r.id}/empezar`, {}, '▶ ¡A jugar! Corre el cronómetro de la primera ronda');
-  if (que === 'ronda') return mandar(`/api/retas/${r.id}/ronda`, { delta: Number(b.dataset.v) }, null);
+  if (que === 'ver-ronda') { R.verRonda = b.dataset.v ? Number(b.dataset.v) : null; return repintar(); }
+  if (que === 'ronda') { R.verRonda = null; return mandar(`/api/retas/${r.id}/ronda`, { delta: Number(b.dataset.v) }, null); }
   if (que === 'cerrar') {
-    if (await confirmar('Cerrar la reta', 'Las canchas quedan libres y la tabla queda como resultado final.', 'Cerrar')) {
+    const tope = r.estado === 'jugando' ? r.rondaActual : 0;
+    const faltan = r.rondas.filter((x) => x.numero <= tope).flatMap((x) => x.partidos).filter((x) => x.puntos1 == null).length;
+    const aviso = faltan ? `<b>Faltan ${faltan} ${faltan === 1 ? 'marcador' : 'marcadores'} de las rondas que ya se jugaron</b>: sin ellos esos partidos no cuentan en la tabla ni en el ranking. Puedes anotarlos después desde «4 · Rondas».<br><br>` : '';
+    if (await confirmar('Cerrar la reta', `${aviso}Las canchas quedan libres y la tabla queda como resultado final.`, 'Cerrar')) {
       return mandar(`/api/retas/${r.id}/cerrar`, {}, 'Reta cerrada. Copia los resultados para el grupo.');
     }
   }

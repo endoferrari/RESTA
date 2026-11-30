@@ -90,7 +90,9 @@ function extras(desde) {
   const out = [];
   for (const j of base().prepare(`
     SELECT j.nombre, r.fecha, r.titulo FROM retas_jugadores j JOIN retas r ON r.id = j.reta_id
-     WHERE j.llego = 1 AND r.estado <> 'cancelada' AND r.fecha >= ?`).all(desde)) {
+      LEFT JOIN cuentas c ON c.id = j.cuenta_id
+     WHERE j.llego = 1 AND r.estado IN ('jugando','cerrada') AND COALESCE(c.estado, '') <> 'cancelada'
+       AND r.fecha >= ?`).all(desde)) {
     out.push({ fecha: j.fecha, nombre: j.nombre, puntos: PUNTOS.reta, motivo: `Fue a ${j.titulo}`, tipo: 'reta' });
   }
   for (const p of base().prepare(`

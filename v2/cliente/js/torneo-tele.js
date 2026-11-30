@@ -74,7 +74,8 @@ function tarjeta(t, p) {
 
 function htmlRol(t) {
   const j = t.juego;
-  if (!j) return '<p class="tb-espera">El rol todavía no está listo.</p>';
+  // Una liga sin liguilla, ya cerrada, no trae «juego»: igual hay campeón que enseñar.
+  if (!j && t.estado !== 'cerrado') return '<p class="tb-espera">El rol todavía no está listo.</p>';
   // Ya terminó: los campeones, no «empiezan a las…».
   if (t.estado === 'cerrado') {
     return `<div class="tb-ronda"><div class="tb-ronda-num"><small>terminó</small>¡Gracias por jugar!</div></div>

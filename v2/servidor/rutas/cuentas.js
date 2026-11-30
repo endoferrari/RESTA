@@ -15,6 +15,7 @@ import {
   cuentasAbiertas, buscarCuenta, abrirCuenta, anotarLinea, quitarLinea,
   marcarComandado, cancelarCuenta, marcarCuentaImpresa,
 } from '../../datos/repos/cuentas.js';
+import { antesDeCancelarCuenta, despuesDeCancelarCuenta } from '../../datos/repos/canchas.js';
 import { exigir } from '../auth.js';
 import { conFolio } from '../idempotencia.js';
 import { avisarATodos } from '../tiempo-real.js';
@@ -183,8 +184,15 @@ export function registrarRutasCuentas(app) {
     if (!actual) throw alto('Esa cuenta no existe.', 404);
     revisarVersion(actual, version);
 
-    const cuenta = conFolio(peticion, '/api/cuentas/:id/cancelar', () =>
-      cancelarCuenta({ cuentaId, motivo, seConsumio: !!seConsumio, usuario }));
+    try { antesDeCancelarCuenta(cuentaId); } catch (e) { throw alto(e.message); }
+    const cuenta = conFolio(peticion, '/api/cuentas/:id/cancelar', () => {
+      const hecha = cancelarCuenta({ cuentaId, motivo, seConsumio: !!seConsumio, usuario });
+      despuesDeCancelarCuenta(cuentaId, motivo);
+      return hecha;
+    });
+    avisarATodos('canchas.cambio', {});
+    avisarATodos('retas.cambio', {});
+    avisarATodos('torneos.cambio', {});
 
     avisarCambio(cuenta);
     avisarATodos('cuentas.cambio', { cerro: cuentaId });

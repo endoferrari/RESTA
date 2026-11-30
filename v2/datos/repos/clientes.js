@@ -55,6 +55,19 @@ export function registrar({ nombre, telefono = null, origen = 'a mano' }) {
   }
   const porNombre = seguirUnion(base().prepare('SELECT * FROM clientes WHERE clave = ?').get(clave));
   if (porNombre) {
+    // Mismo nombre pero OTRO teléfono: es otra persona. Antes los dos «Carlos»
+    // quedaban en una sola ficha, con las visitas y el gasto de los dos, y el
+    // aviso de WhatsApp le llegaba al Carlos equivocado. Al nuevo se le
+    // distingue por los últimos 4 de su número, que caja puede cambiar luego.
+    if (tel && porNombre.telefono && porNombre.telefono !== tel) {
+      const d = distintivo ?? `…${tel.slice(-4)}`;
+      const clave2 = claveCliente(n, d);
+      const ya = seguirUnion(base().prepare('SELECT * FROM clientes WHERE clave = ?').get(clave2));
+      if (ya) return ya.id;
+      const nuevo = base().prepare('INSERT INTO clientes (nombre, distintivo, clave, telefono, origen) VALUES (?, ?, ?, ?, ?)')
+        .run(n.slice(0, 40), d.slice(0, 30), clave2, tel, origen);
+      return Number(nuevo.lastInsertRowid);
+    }
     if (tel && !porNombre.telefono) {
       base().prepare("UPDATE clientes SET telefono = ?, cambiado = datetime('now','localtime') WHERE id = ?").run(tel, porNombre.id);
     }
@@ -125,7 +138,10 @@ export function buscarClientes(q, { verTelefono = false, limite = 8 } = {}) {
      LIMIT ?
   `).all(texto, `%${texto}%`, digitos.length >= 3 ? digitos : '', `%${digitos}%`, `${texto}%`, limite);
   return filas.map((c) => ({
-    id: c.id, nombre: nombreCompleto(c), visitas: c.visitas ?? 0, ultima: c.ultima,
+    // Quien llegó sólo con su número tiene el número POR NOMBRE: al mesero
+    // tampoco se le enseña completo ahí.
+    id: c.id, nombre: !verTelefono && c.clave.startsWith('tel ') && c.telefono ? `…${c.telefono.slice(-4)}` : nombreCompleto(c),
+    visitas: c.visitas ?? 0, ultima: c.ultima,
     telefono: c.telefono ? (verTelefono ? telefonoBonito(c.telefono) : `…${c.telefono.slice(-4)}`) : null,
   }));
 }

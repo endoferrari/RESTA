@@ -36,11 +36,15 @@ const BAJA = /\b(ya no voy|no voy|me bajo|bajame|borrame|cancelo|no podre|no pue
 // Lo que viene después de «con», «y», «más» o «+» y NO es el nombre de una
 // pareja: «llego más tarde», «voy con todo», «yo y ella». Encontrado en la
 // revisión del 29-nov-2026: creaba jugadores fantasma («tarde», «todo»).
-const NO_ES_NOMBRE = new Set(['tarde', 'temprano', 'todo', 'toda', 'todos', 'todas', 'gusto', 'ganas', 'mucho', 'poco',
+const NO_ES_NOMBRE = new Set(['a', 'de', 'para', 'por', 'si', 'no', 'en', 'al', 'tarde', 'temprano', 'todo', 'toda', 'todos', 'todas', 'gusto', 'ganas', 'mucho', 'poco',
   'rato', 'retraso', 'ustedes', 'ellos', 'ellas', 'ella', 'el', 'la', 'los', 'las', 'mi', 'mis', 'un', 'una', 'alguien',
   'quien', 'pareja', 'cualquiera', 'que', 'lo', 'nosotros', 'gente', 'hambre', 'sed', 'pala', 'palas', 'raqueta',
   'tiempo', 'calma', 'prisa', 'retardo', 'bebida', 'cerveza', 'amigos', 'amigo', 'amiga', 'otro', 'otra', 'uno']);
 const ALTA = /^(yo|voy|va|vamos|me apunto|me anoto|apuntame|anotame|\+ ?1|presente|dentro|confirmo|entro|yo voy|yo entro|cuenten conmigo)\b/;
+// Empiezan como una alta pero no lo son: «yo no», «yo paso», «va a llover?»,
+// «vamos a ganar», «voy a ver si puedo», «dentro de una hora les digo».
+// Quedaban anotados, ocupaban lugar y a la hora de la reta no llegaba nadie.
+const NO_ES_ALTA = /^(yo (no|paso|tampoco|creo que no|igual no|ya no)\b|va a |vamos a |voy a (ver|checar|revisar|tratar|intentar|avisar|confirmar|preguntar)\b|dentro de )/;
 const PAREJA = /(?:\+\s*1?\s*|\s(?:y|con|m[aá]s)\s+)([A-Za-zÁÉÍÓÚÜÑáéíóúüñ][A-Za-zÁÉÍÓÚÜÑáéíóúüñ .]{1,24})$/i;
 
 function limpiarMensaje(t) {
@@ -74,6 +78,32 @@ export function leerChat(texto, { formato = 'individual', max = 18, ignorar = []
       if (pareja && !ya.pareja && formato === 'parejas') ya.pareja = pareja;
       return;
     }
+    if (formato === 'parejas') {
+      // «Juan: yo + Ana» y luego «Ana: yo»: Ana ya está, con Juan. Anotarla
+      // otra vez le abría una segunda cuenta y la reta se cobraba doble.
+      const suPareja = lista.find((x) => x.pareja && plano(x.pareja) === k);
+      if (suPareja) {
+        res.repetidos.push({ nombre, origen });
+        // «Ana: yo + Beto» cuando Juan ya la había anotado: se queda con Juan,
+        // y eso hay que decirlo para que caja lo aclare en el grupo.
+        if (pareja && plano(pareja) !== plano(suPareja.nombre)) {
+          res.dudas.push({ nombre, texto: `ya estaba anotada como pareja de ${suPareja.nombre}; no se cambió por ${pareja}` });
+        }
+        return;
+      }
+      // Al revés: «Ana: yo» y luego «Juan: yo + Ana». El renglón suelto de
+      // Ana desaparece: ahora viene dentro del de Juan.
+      if (pareja) {
+        const kp = plano(pareja);
+        const suelta = lista.findIndex((x) => plano(x.nombre) === kp && !x.pareja);
+        if (suelta >= 0) { porClave.delete(kp); lista.splice(suelta, 1); }
+        else if (porClave.has(kp) || lista.some((x) => x.pareja && plano(x.pareja) === kp)) {
+          // Esa persona ya juega con alguien más: quien escribe entra solo.
+          res.dudas.push({ nombre, texto: `${pareja} ya estaba en otra pareja; ${nombre} quedó sin pareja` });
+          pareja = null;
+        }
+      }
+    }
     const j = { nombre, pareja: formato === 'parejas' ? (pareja ?? null) : null, invitadoPor: null };
     porClave.set(k, j);
     lista.push(j);
@@ -91,7 +121,13 @@ export function leerChat(texto, { formato = 'individual', max = 18, ignorar = []
   const baja = (nombre, origen) => {
     const k = plano(nombre);
     const i = lista.findIndex((j) => plano(j.nombre) === k);
-    if (i < 0) return;
+    if (i < 0) {
+      // En parejas fijas, quien se baja puede ser «la pareja de»: su
+      // compañero se queda, pero solo. Antes el «ya no voy» se perdía.
+      const con = lista.find((j) => j.pareja && plano(j.pareja) === k);
+      if (con) { res.bajas.push({ nombre: con.pareja, origen }); con.pareja = null; }
+      return;
+    }
     res.bajas.push({ nombre: lista[i].nombre, origen });
     porClave.delete(k);
     lista.splice(i, 1);
@@ -117,7 +153,7 @@ export function leerChat(texto, { formato = 'individual', max = 18, ignorar = []
 
     const t = limpiarMensaje(msg);
     if (BAJA.test(t)) { baja(de, linea); continue; }
-    if (ALTA.test(t) || t === '+1') {
+    if ((ALTA.test(t) || t === '+1') && !NO_ES_ALTA.test(t) && !/[?¿]/.test(msg)) {
       const p = msg.replace(/[!¡.,🙋‍♂️🙋‍♀️]+$/u, '').trim().match(PAREJA);
       const primera = p ? plano(p[1]).split(' ')[0] : '';
       const pareja = p && !/^1$/.test(p[1].trim()) && !NO_ES_NOMBRE.has(primera) ? p[1].trim() : null;
@@ -268,7 +304,11 @@ function barajar(lista, azar) {
  * acomodan en tandas del tamaño de las canchas que hay, sin que una pareja
  * juegue dos partidos en la misma tanda.
  */
-export function rondasParejas(parejas, canchas) {
+export function rondasParejas(parejas, canchas, cuantas = Infinity, previos = []) {
+  // Los duelos que ya tienen marcador no se vuelven a programar: al llegar
+  // una pareja tarde y rehacer, A contra D se jugaba dos veces.
+  const firma = (p) => p.map(plano).sort().join('+');
+  const yaJugaron = new Set(previos.map((x) => [firma(x.equipo1), firma(x.equipo2)].sort().join(' vs ')));
   const eq = parejas.map((_, i) => i);
   if (eq.length % 2) eq.push(null);
   const n = eq.length;
@@ -276,13 +316,15 @@ export function rondasParejas(parejas, canchas) {
   for (let r = 0; r < n - 1; r++) {
     for (let i = 0; i < n / 2; i++) {
       const a = eq[i], b = eq[n - 1 - i];
-      if (a !== null && b !== null) pendientes.push([a, b]);
+      if (a !== null && b !== null && !yaJugaron.has([firma(parejas[a]), firma(parejas[b])].sort().join(' vs '))) pendientes.push([a, b]);
     }
     eq.splice(1, 0, eq.pop());
   }
 
   const rondas = [];
-  while (pendientes.length) {
+  // Sólo las rondas que caben en el horario: con 9 parejas y una cancha salían
+  // 36 rondas (11 horas) para una reta de dos, y la tele decía «Ronda 1 de 36».
+  while (pendientes.length && rondas.length < cuantas) {
     const usados = new Set();
     const partidos = [];
     for (let i = 0; i < pendientes.length && partidos.length < canchas;) {

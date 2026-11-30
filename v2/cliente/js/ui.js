@@ -166,9 +166,26 @@ export function pintarConservando(zona, html) {
   const activo = zona.contains(document.activeElement) && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName) ? document.activeElement : null;
   const guardados = [];
   for (const el of zona.querySelectorAll('textarea')) if (el.value && clave(el)) guardados.push([clave(el), el.value]);
+  // Lo tecleado y todavía sin mandar en los cuadros de texto (un marcador a
+  // medias: ya escribió el «11» y va por el otro lado). Si otra tablet anota
+  // algo en ese momento, la pantalla se redibuja y ese «11» desaparecía.
+  // `defaultValue` es lo que mandó el servidor; si difiere, lo puso la persona.
+  // Sólo los marcadores: un «agregar a mano» sí debe quedar vacío al redibujar,
+  // o el mismo nombre se agregaría dos veces.
+  const tecleados = [];
+  for (const el of zona.querySelectorAll('input[data-partido], input[data-marcador]')) {
+    if (el === activo || !clave(el)) continue;
+    if (el.value !== el.defaultValue) tecleados.push([clave(el), el.value, el.defaultValue]);
+  }
   const foco = activo && clave(activo) ? { k: clave(activo), v: activo.value, i: activo.selectionStart, f: activo.selectionEnd } : null;
   zona.innerHTML = html;
   for (const [k, v] of guardados) { const el = zona.querySelector(k); if (el && el.tagName === 'TEXTAREA') el.value = v; }
+  for (const [k, v, antes] of tecleados) {
+    const el = zona.querySelector(k);
+    // Sólo si el servidor no trae ya otro valor para ese cuadro: lo que llegó
+    // guardado manda sobre lo que se estaba tecleando.
+    if (el && el.tagName === 'INPUT' && el.defaultValue === antes) el.value = v;
+  }
   if (foco) {
     const el = zona.querySelector(foco.k);
     if (el) {

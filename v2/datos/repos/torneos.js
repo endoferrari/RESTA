@@ -89,7 +89,9 @@ function parejasDe(id) {
     cuentaId: p.cuenta_id, cuentaAbierta: p.cuenta_estado === 'abierta',
     precio: p.linea_precio ?? null,
     // «Pagó» = su cuenta ya se cobró, o al menos el renglón de la inscripción.
-    pago: p.cuenta_estado === 'cobrada' || p.linea_pagada === 1,
+    // Sin renglón de inscripción no hay nada pagado, aunque su cuenta de
+    // consumo esté cobrada (se dio de baja, pagó lo que bebió y volvió).
+    pago: (p.cuenta_estado === 'cobrada' && p.linea_id != null) || p.linea_pagada === 1,
     cortesia: p.linea_cortesia === 1,
     cuentaCancelada: p.cuenta_estado === 'cancelada',
     conAbonos: p.abonos > 0,
@@ -192,6 +194,15 @@ function armar(f) {
   }
   grupos.sort((a, b) => a.numero - b.numero);
 
+  // El punto de equilibrio DE VERDAD: se prueba pareja por pareja. La cuenta
+  // corta (costos fijos ÷ lo que deja cada cuota) decía «19 parejas» cuando
+  // con 24 todavía perdía, porque con más parejas hay más copas con premio y
+  // más horas de cancha: los «fijos» no son fijos.
+  let equilibrio = null;
+  for (let k = t.tipo === 'liga' ? 4 : 6; k <= 48; k++) {
+    if (dinero(t, k, estructuraPara(t, k).elegida).utilidad >= 0) { equilibrio = k; break; }
+  }
+
   const pagaron = inscritas.filter((p) => p.pago);
   const rol = rolDe(t, parejas, grupos);
   const est = ahora.elegida ?? lleno.elegida;
@@ -219,13 +230,13 @@ function armar(f) {
     conCuenta: inscritas.filter((p) => p.cuentaId).length,
     pagaron: pagaron.length,
     cobrado: inscritas.reduce((s, p) => s + p.cobradoReal, 0),
-    dinero: dinero(t, n, ahora.elegida),
-    dineroLleno: dinero(t, t.maxParejas, lleno.elegida),
+    dinero: { ...dinero(t, n, ahora.elegida), equilibrio },
+    dineroLleno: { ...dinero(t, t.maxParejas, lleno.elegida), equilibrio },
     // «¿Y si se inscriben más o menos?»: los premios no bajan aunque lleguen
     // menos, y esta tabla es la que enseña cuándo empieza a perder.
     escenarios: [...new Set([12, 16, 18, 20, 24, t.maxParejas, n].filter((k) => k >= 6 && k <= 48))]
       .sort((a, b) => a - b)
-      .map((k) => ({ parejas: k, actual: k === n, cupo: k === t.maxParejas, ...dinero(t, k, estructuraPara(t, k).elegida) })),
+      .map((k) => ({ parejas: k, actual: k === n, cupo: k === t.maxParejas, ...dinero(t, k, estructuraPara(t, k).elegida), equilibrio })),
   };
 }
 
@@ -402,7 +413,11 @@ export function buscarTorneo(id) {
 export function listarTorneos(ahora = Date.now()) {
   const desde = new Date(ahora - 30 * 86400000).toLocaleDateString('sv-SE');
   return base().prepare(`
-    SELECT * FROM torneos WHERE COALESCE(fecha2, fecha1) >= ? AND estado <> 'cancelado'
+    SELECT * FROM torneos
+     WHERE estado <> 'cancelado'
+       -- Lo que sigue vivo sale siempre: una liga de 7 jornadas desaparecía de
+       -- la lista al mes de empezar, a media temporada.
+       AND (COALESCE(fecha2, fecha1) >= ? OR estado IN ('inscripcion','grupos','copas'))
      ORDER BY CASE estado WHEN 'cerrado' THEN 1 ELSE 0 END, fecha1, inicio1
   `).all(desde).map((f) => {
     const t = comoTorneo(f);
@@ -470,6 +485,9 @@ function validarCalendario({ fecha1, inicio1, minutos1, fecha2, inicio2, minutos
   if (!esFecha(fecha1)) throw alto('La fecha del torneo no es válida.');
   if (fecha2 && !esFecha(fecha2)) throw alto('La fecha de las copas no es válida.');
   if (fecha2 && fecha2 < fecha1) throw alto('Las copas no pueden ser antes que los grupos.');
+  // El mismo día con hora propia apartaba dos veces las mismas canchas, una
+  // encima de la otra. Para eso está «El mismo día, al terminar».
+  if (fecha2 && fecha2 === fecha1) throw alto('Si las copas son el mismo día, escoge «El mismo día, al terminar»: empiezan solas cuando acaban los grupos.');
   const cfg = leerConfig();
   for (const [h, que] of [[inicio1, 'de los grupos'], ...(fecha2 ? [[inicio2, 'de las copas']] : [])]) {
     if (!(h >= cfg.abre && h < cfg.cierra)) {
@@ -715,12 +733,21 @@ export function agregarParejas({ id, texto, usuario }) {
     const niveles = nivelesPorNombre(leidas.flatMap((p) => [p.jugador1, p.jugador2]).filter(Boolean));
     let n = base().prepare("SELECT COUNT(*) AS n FROM torneos_parejas WHERE torneo_id = ? AND estado = 'inscrita'").get(id).n;
     let orden = base().prepare('SELECT COALESCE(MAX(orden), 0) AS o FROM torneos_parejas WHERE torneo_id = ?').get(id).o;
+    // Quién ya juega en este torneo, persona por persona. Sólo se comparaba la
+    // pareja completa: «Ana Ruiz» podía quedar en tres parejas, y el rol la
+    // ponía en dos canchas a la misma hora.
+    const yaJuegan = new Map();
+    for (const x of base().prepare("SELECT jugador1, jugador2 FROM torneos_parejas WHERE torneo_id = ? AND estado = 'inscrita'").all(id)) {
+      for (const jug of [x.jugador1, x.jugador2].filter(Boolean)) yaJuegan.set(plano(jug), x.jugador2 ? `${x.jugador1} y ${x.jugador2}` : x.jugador1);
+    }
     for (const p of leidas) {
       const nombre = p.jugador2 ? `${p.jugador1} y ${p.jugador2}` : p.jugador1;
-      if (!p.jugador2) incompletas.push(nombre);
       const k = claveDe(p.jugador1, p.jugador2);
       const ya = base().prepare('SELECT * FROM torneos_parejas WHERE torneo_id = ? AND clave = ?').get(id, k);
       if (ya && ya.estado === 'inscrita') { repetidas.push(nombre); continue; }
+      const doble = [p.jugador1, p.jugador2].filter(Boolean).find((jug) => yaJuegan.has(plano(jug)));
+      if (doble) { repetidas.push(`${nombre} (${doble} ya está en «${yaJuegan.get(plano(doble))}»)`); continue; }
+      if (!p.jugador2) incompletas.push(nombre);
       if (n >= f.max_parejas) { sinCupo.push(nombre); continue; }
       if (ya) {
         base().prepare("UPDATE torneos_parejas SET estado = 'inscrita', orden = ? WHERE id = ?").run(++orden, ya.id);
@@ -731,6 +758,7 @@ export function agregarParejas({ id, texto, usuario }) {
         `).run(id, p.jugador1.slice(0, 40), p.jugador2.slice(0, 40), k, ++orden, nivelDePareja(p.jugador1, p.jugador2, niveles));
       }
       agregadas.push(nombre);
+      for (const jug of [p.jugador1, p.jugador2].filter(Boolean)) yaJuegan.set(plano(jug), nombre);
       n++;
       for (const jug of [p.jugador1, p.jugador2].filter(Boolean)) {
         anotarEventoCliente(registrarSinFallar({ nombre: jug, origen: f.tipo }), f.tipo, id, f.fecha1);
@@ -762,6 +790,12 @@ export function editarPareja({ id, parejaId, jugador1, jugador2, nivel, grupo, u
   const k = claveDe(j1, j2);
   const otra = base().prepare('SELECT id FROM torneos_parejas WHERE torneo_id = ? AND clave = ? AND id <> ?').get(id, k, parejaId);
   if (otra) throw alto('Ya hay otra pareja con esos mismos nombres.');
+  for (const jug of [j1, j2].filter(Boolean)) {
+    const dup = base().prepare(
+      "SELECT jugador1, jugador2 FROM torneos_parejas WHERE torneo_id = ? AND estado = 'inscrita' AND id <> ?"
+    ).all(id, parejaId).find((x) => [x.jugador1, x.jugador2].filter(Boolean).some((n) => plano(n) === plano(jug)));
+    if (dup) throw alto(`${jug} ya está en otra pareja de este torneo (${dup.jugador1}${dup.jugador2 ? ` y ${dup.jugador2}` : ''}).`);
+  }
 
   return enTransaccion(() => {
     base().prepare('UPDATE torneos_parejas SET jugador1 = ?, jugador2 = ?, clave = ?, nivel = ?, grupo = ? WHERE id = ?')
@@ -851,7 +885,9 @@ export function abrirCuentaPareja({ id, parejaId, usuario }) {
     if (p.linea_id && anterior?.estado !== 'cancelada') return { torneo: buscarTorneo(id), cuentaId: p.cuenta_id };
     const nombre = p.jugador2 ? `${p.jugador1} y ${p.jugador2}` : p.jugador1;
     // Si se dio de baja y volvió, su cuenta puede seguir abierta: la inscripción va ahí.
-    const previa = p.cuenta_id && anterior?.estado === 'abierta' && base().prepare('SELECT id FROM cuentas WHERE id = ?').get(p.cuenta_id);
+    // Ojo: tiene que ser `null` y no `false`, o el `??` de abajo no abre la
+    // cuenta nueva y el renglón se intentaba guardar sin cuenta (tronaba).
+    const previa = p.cuenta_id && anterior?.estado === 'abierta' ? { id: p.cuenta_id } : null;
     const cuenta = previa ?? abrirCuenta({ nombre: `Torneo · ${nombre}`, usuario }).cuenta;
     const l = base().prepare(`
       INSERT INTO lineas (cuenta_id, producto_id, nombre, icono, familia, detalle, precio, cant, comandada_cant, anotada_por, anotada_nom)
@@ -938,12 +974,26 @@ function reapartarDia(id, dia, usuario) {
   const d = dia === 1 ? t.horario.dia1 : t.horario.dia2;
   const finCrudo = d.inicio + d.turnos * (dia === 1 ? t.minutos1 : t.minutos2);
   if (finCrudo > 24 * 60) throw alto('Así el día se pasaría de la medianoche.');
-  base().prepare(`
-    UPDATE reservas_cancha SET estado = 'cancelada', motivo = 'Se ajustó el horario del torneo', version = version + 1
-     WHERE torneo_id = ? AND estado = 'reservada' AND fecha = ? AND inicio = ?`).run(id, d.fecha, d.inicio);
+  if (dia === 2) {
+    // Se suelta todo lo del torneo que no sea el bloque del primer día. Antes
+    // se buscaba el apartado por su fecha y hora NUEVAS, no se encontraba el
+    // viejo, y las canchas del domingo anterior se quedaban apartadas: no se
+    // podían rentar y nadie jugaba ahí.
+    base().prepare(`
+      UPDATE reservas_cancha SET estado = 'cancelada', motivo = 'Se ajustó el horario del torneo', version = version + 1
+       WHERE torneo_id = ? AND estado = 'reservada' AND NOT (fecha = ? AND inicio = ?)`).run(id, t.horario.dia1.fecha, t.horario.dia1.inicio);
+  } else {
+    base().prepare(`
+      UPDATE reservas_cancha SET estado = 'cancelada', motivo = 'Se ajustó el horario del torneo', version = version + 1
+       WHERE torneo_id = ? AND estado = 'reservada' AND fecha = ? AND inicio = ?`).run(id, d.fecha, d.inicio);
+  }
   // Las canchas que juegan: las del torneo y cualquiera que tenga partidos (tras rehacer con menos).
   const canchas = [...new Set([...t.canchas, ...(dia === 1 ? t.rol?.partidos ?? [] : t.copas?.partidos ?? []).map((p) => p.cancha)])].filter(Boolean);
   apartarCanchas({ ...t, canchas }, [d], usuario);
+  // En un torneo de un solo día las copas empiezan cuando acaban los grupos:
+  // si el primer bloque se alargó, el de las copas se recorre con él (se
+  // quedaba el viejo, encimado sobre el final de los grupos).
+  if (dia === 1 && t.horario.dia2 && t.horario.dia2.fecha === d.fecha && t.estado === 'grupos') reapartarDia(id, 2, usuario);
 }
 
 /**
@@ -1239,7 +1289,7 @@ export function armarCopas({ id, usuario }) {
     const h = horario(t, est, t.rol.turnos, rol.turnos);
     base().prepare(`
       UPDATE reservas_cancha SET estado = 'cancelada', motivo = 'Se armaron las copas', version = version + 1
-       WHERE torneo_id = ? AND estado = 'reservada' AND fecha = ? AND inicio >= ?`).run(id, h.dia2.fecha, h.dia2.inicio);
+       WHERE torneo_id = ? AND estado = 'reservada' AND NOT (fecha = ? AND inicio = ?)`).run(id, h.dia1.fecha, h.dia1.inicio);
     apartarCanchas(t, [h.dia2], usuario);
 
     anotarEvento({ tipo: 'torneo.copas', referencia: `torneo:${id}`, usuario,
