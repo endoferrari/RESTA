@@ -151,8 +151,11 @@ async function aWindows({ bytes, impresora }) {
   }
   if (!impresora) throw new Error('Falta el nombre de la impresora de Windows.');
 
-  const archivo = join(tmpdir(), `resta-${Date.now()}.bin`);
-  await writeFile(archivo, bytes);
+  // Con la misma marca que el modo COM: dos papeles en el mismo milisegundo
+  // no se pisan el archivo.
+  const marca = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const archivo = join(tmpdir(), `resta-${marca}.bin`);
+  const guionArchivo = join(tmpdir(), `resta-${marca}.ps1`);
 
   const guion = `
 $ErrorActionPreference = 'Stop'
@@ -250,12 +253,12 @@ if($r -ne "OK") { Write-Error $r; exit 1 }
 Write-Output "OK"
 `;
 
-  const guionArchivo = join(tmpdir(), `resta-${Date.now()}.ps1`);
-  // El «﻿» del principio no es basura: sin esa marca, PowerShell 5.1 lee
-  // el archivo como si fuera Windows-1252 y destroza los acentos.
-  await writeFile(guionArchivo, `﻿${guion}`, 'utf8');
-
   try {
+    await writeFile(archivo, bytes);
+    // El «﻿» del principio no es basura: sin esa marca, PowerShell 5.1 lee
+    // el archivo como si fuera Windows-1252 y destroza los acentos.
+    await writeFile(guionArchivo, `﻿${guion}`, 'utf8');
+
     // 45 segundos, no 20.
     //
     // Con la impresora por Bluetooth, entregarle los bytes al spooler puede
@@ -273,6 +276,12 @@ Write-Output "OK"
     return { destino: impresora };
   } catch (e) {
     throw new Error(`No pude imprimir en «${impresora}»: ${mensajeDePowerShell(e)}`);
+  } finally {
+    // Antes se quedaban para siempre: dos archivos por papel en la carpeta
+    // temporal de Windows, decenas de miles al año. Cuando PowerShell ya
+    // terminó, los bytes ya los leyó; borrarlos no le quita nada al ticket.
+    await borrar(archivo).catch(() => {});
+    await borrar(guionArchivo).catch(() => {});
   }
 }
 
@@ -298,25 +307,32 @@ async function aPuertoCom({ bytes, puerto, velocidad = 9600 }) {
   if (!esWindows) {
     throw new Error('Los puertos COM sólo existen en Windows. Aquí usa el modo simulada.');
   }
-  if (!puerto) throw new Error('Falta decir cuál puerto COM (por ejemplo COM3).');
 
-  const nombre = String(puerto).toUpperCase();
-  if (!/^COM\d+$/.test(nombre)) {
-    throw new Error(`«${puerto}» no parece un puerto COM. Se escriben así: COM3.`);
-  }
+  // Lo escrito en Configuración es una PISTA, no una condición: el puerto
+  // bueno se le pregunta a Windows por la dirección Bluetooth. Antes, con el
+  // campo vacío o escrito «COM 4», RESTA se negaba a imprimir sin llegar a
+  // preguntar, justo cuando la búsqueda lo habría encontrado sola.
+  const apuntado = normalizarPuertoCom(puerto);
 
-  const plan = decidirPuerto(await puertosBluetooth(), nombre);
+  const plan = decidirPuerto(await puertosBluetooth(), apuntado);
 
   // Windows dice que ahí no hay impresora que valga. Vale más decirlo que
   // mandar el ticket a un agujero y jurar que salió.
   if (!plan.usar) {
     olvidarPuertosBluetooth();
-    throw new Error(plan.aviso);
+    const escrito = String(puerto ?? '').trim();
+    throw new Error(escrito && !apuntado
+      ? `${plan.aviso} (En Configuración dice «${escrito}», que no es un puerto COM: se escribe así, COM4.)`
+      : plan.aviso);
   }
+
+  // Si salió por un puerto escrito de otra forma («COM 4», «com4»), se apunta
+  // bien escrito, para que Configuración enseñe lo que de verdad se usa.
+  const corregido = plan.corregido ?? (String(puerto ?? '') !== plan.usar ? plan.usar : null);
 
   try {
     await escribirEnPuerto(plan.usar, bytes, velocidad);
-    return { destino: plan.usar, corregido: plan.corregido };
+    return { destino: plan.usar, corregido };
   } catch (falloOriginal) {
     // Algo cambió desde la última vez que se preguntó —o la impresora se
     // apagó—. Se tira lo guardado y se vuelve a preguntar de cero.
@@ -493,6 +509,27 @@ export function elegirPuertoBluetooth(puertos) {
 }
 
 /**
+ * Lo que alguien escribió como puerto, en la forma que entiende Windows.
+ *
+ * «COM 4», «com4», «COM4:», «\\.\COM4», «COM04» y «4» son todos COM4. Lo
+ * que no se pueda leer como puerto (vacío, «la de la barra», COM0) es null:
+ * no hay puerto escrito, y entonces manda la búsqueda por dirección.
+ *
+ * Función pura, para poder probarla sin Windows enfrente.
+ */
+export function normalizarPuertoCom(texto) {
+  const limpio = String(texto ?? '')
+    .toUpperCase()
+    .replace(/\s+/g, '')
+    .replace(/^\\\\\.\\/, '')       // \\.\COM4, como se abre por dentro
+    .replace(/:$/, '');             // COM4:, como lo enseña el spooler
+  const m = limpio.match(/^(?:COM)?0*(\d{1,3})$/);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return n >= 1 && n <= 256 ? `COM${n}` : null;
+}
+
+/**
  * Con lo que dice Windows, ¿por cuál puerto hay que mandar el ticket?
  *
  * Esto se pregunta ANTES de escribir, no después de fallar. Antes sólo se
@@ -509,6 +546,19 @@ export function decidirPuerto(puertos, apuntado) {
   // configuración: la configuración se queda vieja, la impresora no.
   if (real) {
     return { usar: real, corregido: real === apuntado ? null : real, aviso: null };
+  }
+
+  // Windows no ve la impresora y en Configuración no hay puerto escrito: no
+  // hay a dónde mandar. Se dice qué revisar, con palabras.
+  if (!apuntado) {
+    return {
+      usar: null,
+      corregido: null,
+      aviso:
+        'No encontré la impresora Bluetooth: Windows no la ve emparejada y en ' +
+        'Configuración no hay puerto COM escrito. Enciéndela y revisa que esté ' +
+        'emparejada, o escribe su puerto (por ejemplo COM4).',
+    };
   }
 
   // No hay ninguna impresora Bluetooth, y encima el puerto apuntado es el

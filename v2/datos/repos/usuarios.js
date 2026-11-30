@@ -13,6 +13,7 @@
 
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { base } from '../conexion.js';
+import { leerAjuste, escribirAjuste } from './ajustes.js';
 
 /* ── El PIN ────────────────────────────────────────────────────────────── */
 
@@ -133,8 +134,17 @@ export function abrirSesion(usuarioId, desde = null) {
   return token;
 }
 
-/** Devuelve el usuario de un pase, o null si el pase ya no sirve. */
-export function usuarioDeSesion(token) {
+/**
+ * Devuelve el usuario de un pase, o null si el pase ya no sirve.
+ *
+ * `enUso` dice si detrás de esta petición hay una PERSONA. Sólo entonces se
+ * mueve `ultimo_uso`, que es lo que mira «pedir el PIN otra vez». Una tablet
+ * olvidada en la barra con Canchas abierta pregunta sola cada 30 s, y cada
+ * cerveza que anota otra tablet le hace recargar las mesas: si eso contara
+ * como uso, nunca volvería a pedir el PIN. Quien llama decide (ver
+ * `usuarioDe()` en servidor/auth.js).
+ */
+export function usuarioDeSesion(token, { enUso = true } = {}) {
   if (!token) return null;
 
   const fila = base().prepare(`
@@ -146,8 +156,10 @@ export function usuarioDeSesion(token) {
 
   if (!fila) return null;
 
-  base().prepare(`UPDATE sesiones SET ultimo_uso = datetime('now','localtime') WHERE token = ?`)
-    .run(token);
+  if (enUso) {
+    base().prepare(`UPDATE sesiones SET ultimo_uso = datetime('now','localtime') WHERE token = ?`)
+      .run(token);
+  }
 
   return fila;
 }
@@ -166,4 +178,55 @@ export function cerrarSesionesViejas({ horas = 16 } = {}) {
     .prepare(`DELETE FROM sesiones WHERE ultimo_uso < datetime('now','localtime', ?)`)
     .run(`-${horas} hours`);
   return r.changes;
+}
+
+/**
+ * Cierra las sesiones de una persona en todas las tablets MENOS la de `menos`.
+ *
+ * Al cambiarle el PIN a alguien (porque se le olvidó, o porque alguien más se
+ * lo vio), las tablets donde ya estaba adentro seguían entrando con el pase
+ * de antes: cambiar el PIN no sacaba a nadie. La tablet de quien hace el
+ * cambio se respeta: si el administrador cambia SU PIN desde la caja, la caja
+ * no lo saca a él a media pantalla.
+ */
+export function cerrarSesionesDe(usuarioId, { menos = null } = {}) {
+  const r = base()
+    .prepare('DELETE FROM sesiones WHERE usuario_id = ? AND token IS NOT ?')
+    .run(usuarioId, menos);
+  return r.changes;
+}
+
+/* ── Pedir el PIN otra vez ─────────────────────────────────────────────── */
+
+/**
+ * Las horas que se pueden escoger. Menos de 4 estorba en pleno servicio (un
+ * mesero que no toca su tablet una hora no se fue a su casa); más de 24 es
+ * lo mismo que no pedirlo.
+ */
+export const HORAS_PARA_PEDIR_PIN = [4, 8, 12, 24];
+
+/**
+ * Cada cuántas horas sin usar la tablet se vuelve a pedir el PIN. 0 = nunca,
+ * que es como viene de fábrica: Rosendo lo quiere como está y que se pueda
+ * encender. Un valor guardado que no sea de la lista vale 0 (no se adivina).
+ */
+export function horasParaPedirPin() {
+  const horas = Number(leerAjuste('sesion.pedir_pin_horas', '0'));
+  return HORAS_PARA_PEDIR_PIN.includes(horas) ? horas : 0;
+}
+
+export function cambiarHorasParaPedirPin(horas) {
+  const n = Number(horas);
+  if (n !== 0 && !HORAS_PARA_PEDIR_PIN.includes(n)) {
+    throw new Error(`Escoge cada cuántas horas: ${HORAS_PARA_PEDIR_PIN.join(', ')}, o nunca.`);
+  }
+  escribirAjuste('sesion.pedir_pin_horas', n);
+  return n;
+}
+
+/** Lo que hace el reloj del servidor: cierra las sesiones sin uso, si está encendido. */
+export function cerrarSesionesSinUso() {
+  const horas = horasParaPedirPin();
+  if (!horas) return 0;
+  return cerrarSesionesViejas({ horas });
 }

@@ -77,11 +77,27 @@ export function limpiarIntentos(desde) {
 
 /* ── Quién manda esta petición ─────────────────────────────────────────── */
 
+/**
+ * ¿Detrás de esta petición hay una persona, o es la pantalla refrescándose
+ * sola? Cambiar algo (POST, PUT, DELETE) siempre es una persona. Una lectura
+ * cuenta sólo si la pantalla dice que la tocaron hace un momento
+ * (`X-En-Uso: 1`, ver cliente/js/api.js). Así una tablet olvidada con
+ * Canchas abierta, que pregunta sola cada 30 s, sí acaba pidiendo el PIN.
+ *
+ * Una pantalla vieja, que todavía no manda la marca, sigue contando como
+ * usada en cuanto anota algo: lo peor que le pasa es pedir el PIN a quien
+ * sólo estuvo mirando N horas.
+ */
+function hayAlguien(peticion) {
+  if (peticion.method !== 'GET' && peticion.method !== 'HEAD') return true;
+  return peticion.headers['x-en-uso'] === '1';
+}
+
 /** Lee el pase de la petición y devuelve el usuario, o null si no hay. */
 export function usuarioDe(peticion) {
   const pase = peticion.headers['x-pase'];
   if (!pase) return null;
-  return usuarioDeSesion(pase);
+  return usuarioDeSesion(pase, { enUso: hayAlguien(peticion) });
 }
 
 /**

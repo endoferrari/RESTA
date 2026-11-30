@@ -14,7 +14,7 @@
 import { app, BrowserWindow, WebContentsView, Tray, Menu, dialog, shell, clipboard, powerSaveBlocker, ipcMain } from 'electron';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { arrancar, detener } from '../servidor/index.js';
+import { arrancar, detener, cerrarAlApagarWindows } from '../servidor/index.js';
 import { PUERTO } from '../servidor/config.js';
 import { resumenRed } from '../servidor/red.js';
 import { alPedirInstalar } from '../servidor/actualizaciones.js';
@@ -97,6 +97,28 @@ function crearVentana() {
     evento.preventDefault();
     ventana.hide();
   });
+
+  // ── Cuando Windows se apaga, reinicia o cierra la sesión ──────────────
+  // En un apagado de Windows, Electron NO avisa `before-quit`: el cierre
+  // ordenado de abajo nunca corría, y la base se quedaba sin cerrar. Windows
+  // les avisa a las ventanas (también a las escondidas, como ésta cuando la
+  // ✕ la manda junto al reloj), y ahí se cierra lo que se pueda SIN esperar.
+  if (process.platform === 'win32') {
+    // La pregunta «¿me puedo apagar?». Se contesta que sí, siempre: frenar
+    // el apagado (preventDefault) hace que Windows enseñe «RESTA impide que
+    // se apague», y la persona termina forzándolo, que es peor. Además el
+    // apagado todavía se puede cancelar aquí: no se toca nada.
+    ventana.on('query-session-end', () => { /* que se apague */ });
+
+    // Ya no tiene vuelta atrás. En cuanto esto termina, Windows puede matar
+    // el proceso: sólo cabe lo que no espera nada.
+    ventana.on('session-end', () => {
+      try {
+        cerrandoDeVerdad = 'listo';
+        cerrarAlApagarWindows();
+      } catch { /* apagándose, ya no hay a quién avisarle */ }
+    });
+  }
 }
 
 /* ── WhatsApp Web, pegado a la derecha ───────────────────────────────────

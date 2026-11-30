@@ -10,11 +10,13 @@
 import {
   contarUsuarios, listarUsuarios, crearUsuario, apagarUsuario, cambiarPin,
   editarUsuario, usuarioConPin, pinYaUsado, abrirSesion, cerrarSesion,
-  buscarUsuario,
+  buscarUsuario, cerrarSesionesDe, horasParaPedirPin, cambiarHorasParaPedirPin,
+  HORAS_PARA_PEDIR_PIN,
 } from '../../datos/repos/usuarios.js';
 import { anotarEvento, refUsuario } from '../../datos/repos/eventos.js';
 import { permisosDe, pinValido } from '../../nucleo/permisos.js';
 import { usuarioDe, exigir, frenoActivo, anotarIntentoFallido, limpiarIntentos } from '../auth.js';
+import { avisarATodos } from '../tiempo-real.js';
 
 /** Cuántas personas activas puede haber: máximo 10, normalmente 2. */
 const MAXIMO_PERSONAS = 10;
@@ -101,10 +103,35 @@ export function registrarRutasSesion(app) {
     return { ok: true, pase: token, usuario, permisos: permisosDe(usuario.rol) };
   });
 
-  /** La lista de quién puede entrar. */
+  /** La lista de quién puede entrar, y si se vuelve a pedir el PIN. */
   app.get('/api/usuarios', async (peticion) => {
     exigir(peticion, 'usuarios.administrar');
-    return { ok: true, usuarios: listarUsuarios() };
+    return {
+      ok: true,
+      usuarios: listarUsuarios(),
+      pedirPin: horasParaPedirPin(),
+      opcionesPedirPin: HORAS_PARA_PEDIR_PIN,
+    };
+  });
+
+  /**
+   * «Pedir el PIN otra vez después de N horas sin usar la tablet».
+   * Sólo el administrador: es quien decide qué tan cerrado anda el sistema.
+   * 0 = nunca (de fábrica). Lo hace cumplir el reloj de `servidor/index.js`.
+   */
+  app.put('/api/sesion/pedir-pin', async (peticion) => {
+    const quien = exigir(peticion, 'usuarios.administrar');
+    const { horas } = peticion.body ?? {};
+
+    let nuevas;
+    try {
+      nuevas = cambiarHorasParaPedirPin(horas);
+    } catch (e) {
+      throw alto(e.message);
+    }
+
+    anotarEvento({ tipo: 'sesion.pedir_pin', usuario: quien, detalle: { horas: nuevas } });
+    return { ok: true, horas: nuevas };
   });
 
   /** Dar de alta un mesero (o alguien de caja). */
@@ -184,10 +211,17 @@ export function registrarRutasSesion(app) {
     if (pinYaUsado(pin, id)) throw alto('Ese PIN ya es de otra persona. Pon otro.');
 
     cambiarPin(id, pin);
-    anotarEvento({ tipo: 'usuario.pin', referencia: refUsuario(id), usuario: quien,
-      detalle: { nombre: usuario.nombre } });
 
-    return { ok: true };
+    // Las tablets donde ya estaba adentro se quedaban adentro con el PIN
+    // viejo: cambiarlo no sacaba a nadie. Ahora se le cierran todas menos la
+    // de quien hace el cambio (si es su propio PIN, sigue en la suya).
+    const sesionesCerradas = cerrarSesionesDe(id, { menos: peticion.headers['x-pase'] ?? null });
+    if (sesionesCerradas > 0) avisarATodos('sesiones.cerradas');
+
+    anotarEvento({ tipo: 'usuario.pin', referencia: refUsuario(id), usuario: quien,
+      detalle: { nombre: usuario.nombre, sesionesCerradas } });
+
+    return { ok: true, sesionesCerradas };
   });
 
   /** Dar de baja. No se borra: se apaga, para que su historial siga teniendo dueño. */
@@ -207,6 +241,8 @@ export function registrarRutasSesion(app) {
     }
 
     apagarUsuario(id);
+    // Sus tablets se van al PIN ya, no hasta que alguien toque algo.
+    avisarATodos('sesiones.cerradas');
     anotarEvento({ tipo: 'usuario.baja', referencia: refUsuario(id), usuario: quien,
       detalle: { nombre: usuario.nombre, rol: usuario.rol } });
 

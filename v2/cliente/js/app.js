@@ -236,6 +236,21 @@ conectar({
   alRecibir(mensaje) {
     if (!estado.usuario) return;
 
+    // El servidor cerró sesiones: venció el «pedir el PIN otra vez», le
+    // cambiaron el PIN a alguien o lo dieron de baja. Cada tablet pregunta si
+    // la suya fue una de ésas; si sí, se va al PIN ya, sin esperar a que
+    // alguien toque y le salga el aviso a media comanda.
+    if (mensaje.tipo === 'sesiones.cerradas') {
+      api.quienSoy()
+        .then((r) => {
+          if (r.usuario) return;
+          guardarPase(null);
+          globalThis.dispatchEvent(new CustomEvent('resta:sesion-caida'));
+        })
+        .catch(() => { /* sin red: ya lo dirá la barra roja */ });
+      return;
+    }
+
     // Otra pantalla cambió la carta (o se importó un respaldo).
     if (mensaje.tipo === 'menu.cambio') cargarCarta();
 

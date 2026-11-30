@@ -15,7 +15,7 @@ import {
   corte as plantillaCorte, prueba,
 } from './plantillas.js';
 import { encolar, configurarSalida, alCorregirPuerto } from './cola.js';
-import { MODOS } from './salidas.js';
+import { MODOS, normalizarPuertoCom } from './salidas.js';
 import { puntosDelLogo } from './escpos.js';
 
 export { estadoImpresion, alCambiarEstado, cancelar, vaciar, reintentarYa } from './cola.js';
@@ -140,7 +140,13 @@ export function guardarConfiguracion(nueva = {}) {
   if (nueva.host !== undefined)      escribirAjuste('impresora.host', String(nueva.host).trim());
   if (nueva.puerto !== undefined)    escribirAjuste('impresora.puerto', Number(nueva.puerto) || 9100);
   if (nueva.impresora !== undefined) escribirAjuste('impresora.nombre', String(nueva.impresora).trim());
-  if (nueva.com !== undefined)       escribirAjuste('impresora.com', String(nueva.com).trim().toUpperCase());
+  // «COM 4» o «com4» se guarda como COM4, que es lo que se usa. Lo que no
+  // es un puerto se guarda tal cual, para que se vea qué se escribió; al
+  // imprimir manda igual la búsqueda por dirección Bluetooth.
+  if (nueva.com !== undefined) {
+    const com = String(nueva.com).trim();
+    escribirAjuste('impresora.com', normalizarPuertoCom(com) ?? com.toUpperCase());
+  }
   if (nueva.velocidad !== undefined) escribirAjuste('impresora.velocidad', Number(nueva.velocidad) || 9600);
   if (nueva.pie !== undefined)       escribirAjuste('ticket.pie', String(nueva.pie));
   if (nueva.activa !== undefined)    escribirAjuste('impresora.activa', nueva.activa ? '1' : '0');
