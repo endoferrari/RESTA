@@ -69,6 +69,8 @@ function comoReta(f) {
     motivo: f.motivo, creadaPor: f.creada_nom,
     // Quién arma los partidos y si se llevan marcadores (migración 023).
     organiza: f.organiza ?? 'resta', marcadores: f.marcadores !== 0,
+    // Si sobran jugadores y canchas, 1 contra 1 en las que quedan (migración 025).
+    singles: f.singles !== 0,
   };
 }
 
@@ -240,7 +242,7 @@ function armar(f, ahora = Date.now()) {
     pagaron: llegaron.filter((j) => j.pago).reduce((s, j) => s + personasDe(j), 0),
     cobrado: llegaron.filter((j) => j.pago).reduce((s, j) => s + (j.cobrable ?? 0) * personasDe(j), 0),
     // Para armar rondas: 4 personas en individual, 2 parejas en parejas fijas.
-    puedeArmar: r.formato === 'parejas' ? (quienes.parejas ?? []).length >= 2 : (quienes.nombres ?? []).length >= 4,
+    puedeArmar: r.formato === 'parejas' ? (quienes.parejas ?? []).length >= 2 : (quienes.nombres ?? []).length >= (r.singles ? 2 : 4),
     renta,
     precioPorPersona: r.cobro === 'fijo' ? r.precio : repartoPendiente(r, jugadores)[0],
     seFueron: jugadores.filter((j) => j.seFue).length,
@@ -402,18 +404,39 @@ function vivoLibre(r, f, accion, d, usuario, ahora) {
 
 function vivoRondas(r, accion, d, usuario, ahora) {
   const ronda = Math.trunc(Number(d.ronda)) || (r.estado === 'jugando' ? r.rondaActual : 1);
+  const hay = base().prepare('SELECT COUNT(*) AS n FROM retas_partidos WHERE reta_id = ?').get(r.id).n;
+  if (!hay) throw alto('Primero arma las rondas.');
   const partidos = base().prepare('SELECT * FROM retas_partidos WHERE reta_id = ? AND ronda = ?').all(r.id, ronda)
     .map((p) => ({ ...p, e1: JSON.parse(p.equipo1), e2: JSON.parse(p.equipo2) }));
-  if (!partidos.length) throw alto('Esa ronda no existe.');
+  const presentes = new Map(nombresPresentes(jugadoresDe(r.id)).map((n) => [plano(n), n]));
+  const conMarcador = (p) => p.puntos1 != null && (p.puntos1 || p.puntos2);
+  const guardar = (p) => {
+    // Un partido que se quedó sin nadie se quita (sólo si no lleva marcador).
+    if (!p.e1.length && !p.e2.length) {
+      if (p.id) base().prepare('DELETE FROM retas_partidos WHERE id = ?').run(p.id);
+      return;
+    }
+    if (p.id) base().prepare('UPDATE retas_partidos SET equipo1 = ?, equipo2 = ? WHERE id = ?').run(JSON.stringify(p.e1), JSON.stringify(p.e2), p.id);
+    else base().prepare('INSERT INTO retas_partidos (reta_id, ronda, cancha, equipo1, equipo2) VALUES (?, ?, ?, ?, ?)')
+      .run(r.id, ronda, p.cancha, JSON.stringify(p.e1), JSON.stringify(p.e2));
+  };
+  const dondeEsta = (n) => {
+    for (const p of partidos) {
+      const i1 = p.e1.findIndex((x) => plano(x) === plano(n)); if (i1 >= 0) return { p, eq: 'e1', i: i1 };
+      const i2 = p.e2.findIndex((x) => plano(x) === plano(n)); if (i2 >= 0) return { p, eq: 'e2', i: i2 };
+    }
+    return null;
+  };
+
   if (accion === 'punto') {
     const p = partidos.find((x) => x.id === Number(d.partidoId));
     if (!p) throw alto('Ese partido ya no existe; quizá se rehicieron las rondas.');
+    if (!p.e1.length || !p.e2.length) throw alto('Falta gente de un lado de la red: el marcador se lleva cuando hay jugadores en los dos lados.');
     const pts = [p.puntos1 ?? 0, p.puntos2 ?? 0], lado = Number(d.lado) === 1 ? 1 : 0;
     pts[lado] = Math.max(0, Math.min(99, pts[lado] + (Number(d.delta) < 0 ? -1 : 1)));
     base().prepare('UPDATE retas_partidos SET puntos1 = ?, puntos2 = ? WHERE id = ?').run(pts[0], pts[1], p.id);
   } else if (accion === 'cambiar') {
     // Intercambiar a dos de la ronda, o meter a uno que descansa en lugar de otro.
-    const presentes = new Map(nombresPresentes(jugadoresDe(r.id)).map((n) => [plano(n), n]));
     const a = presentes.get(plano(d.a)), b = presentes.get(plano(d.b));
     if (!a || !b || plano(a) === plano(b)) throw alto('Escoge a dos jugadores distintos que estén en la reta.');
     const cambiar = (n) => (plano(n) === plano(a) ? b : plano(n) === plano(b) ? a : n);
@@ -421,14 +444,93 @@ function vivoRondas(r, accion, d, usuario, ahora) {
     for (const p of partidos) {
       const n1 = p.e1.map(cambiar), n2 = p.e2.map(cambiar);
       if (JSON.stringify(n1) === JSON.stringify(p.e1) && JSON.stringify(n2) === JSON.stringify(p.e2)) continue;
-      if (p.puntos1 != null && (p.puntos1 || p.puntos2)) throw alto('Ese partido ya lleva marcador: primero ponlo en ceros si quieres cambiar quién juega.');
+      if (conMarcador(p)) throw alto('Ese partido ya lleva marcador: primero ponlo en ceros si quieres cambiar quién juega.');
       base().prepare('UPDATE retas_partidos SET equipo1 = ?, equipo2 = ? WHERE id = ?').run(JSON.stringify(n1), JSON.stringify(n2), p.id);
       tocados++;
     }
     if (!tocados) throw alto('Ninguno de los dos juega en esta ronda.');
     anotarEvento({ tipo: 'reta.cambio', referencia: `reta:${r.id}`, usuario, detalle: { ronda, a, b } });
-  } else throw alto('En una reta con rondas se puede intercambiar jugadores y llevar el marcador; lo demás lo arma RESTA.');
+  } else if (accion === 'poner' || accion === 'sacar') {
+    // Poner a alguien en un lugar libre de cualquier cancha (también en una
+    // que RESTA dejó vacía), o mandarlo a la banca. Así, si sobran canchas,
+    // caja mete a los que descansan y juegan todos.
+    const n = presentes.get(plano(d.nombre));
+    if (!n) throw alto(`${String(d.nombre ?? '').trim() || 'Ese jugador'} no está en la reta (o todavía no llega).`);
+    const antes = dondeEsta(n);
+    if (antes && conMarcador(antes.p)) throw alto('Su partido ya lleva marcador: primero ponlo en ceros si quieres moverlo.');
+    let destino = null;
+    if (accion === 'poner') {
+      const c = Math.trunc(Number(d.cancha)), lugar = Math.trunc(Number(d.lugar));
+      if (!r.canchas.includes(c)) throw alto('Esa cancha no es de esta reta.');
+      if (!(lugar >= 0 && lugar <= 3)) throw alto('Ese lugar no existe.');
+      destino = partidos.find((x) => x.cancha === c);
+      if (!destino) { destino = { id: null, cancha: c, e1: [], e2: [], puntos1: null }; partidos.push(destino); }
+      if (conMarcador(destino)) throw alto('Ese partido ya lleva marcador: primero ponlo en ceros si quieres cambiar quién juega.');
+      const eq = lugar < 2 ? 'e1' : 'e2';
+      if (destino[eq].length >= 2 && !(antes && antes.p === destino && antes.eq === eq)) throw alto('Ese lado de la red ya está lleno: toca a un jugador de ahí para intercambiarlos.');
+      if (antes) antes.p[antes.eq].splice(antes.i, 1);
+      destino[eq].push(n);
+    } else if (antes) antes.p[antes.eq].splice(antes.i, 1);
+    for (const p of new Set([antes?.p, destino].filter(Boolean))) guardar(p);
+    anotarEvento({ tipo: accion === 'poner' ? 'reta.poner' : 'reta.banca', referencia: `reta:${r.id}`, usuario, detalle: { ronda, nombre: n, cancha: d.cancha ?? null } });
+  } else throw alto('En una reta con rondas se puede mover gente y llevar el marcador; lo demás lo arma RESTA.');
   return { reta: buscarReta(r.id, ahora) };
+}
+
+/**
+ * Cambiar los ajustes de una reta ya creada: qué canchas usa, el máximo de
+ * jugadores, si usa las canchas que sobran con 1 contra 1 y si se llevan
+ * marcadores (en una reta libre). Antes no había forma: si habilitaban otra
+ * cancha a media tarde, la reta se quedaba con las que tenía.
+ */
+export function ajustarReta({ id, canchas, max, singles, marcadores, usuario, ahora = Date.now() }) {
+  const f = exigirReta(id, ['abierta', 'jugando']);
+  const r = comoReta(f);
+  const cfg = leerConfig();
+  return enTransaccion(() => {
+    const cambios = {};
+    if (canchas !== undefined) {
+      const nuevas = [...new Set((canchas ?? []).map(Number))].filter((c) => cfg.canchas[c - 1]?.activa).sort();
+      if (!nuevas.length) throw alto('Escoge al menos una cancha en servicio.');
+      for (const c of nuevas.filter((x) => !r.canchas.includes(x))) {
+        const otras = base().prepare(
+          "SELECT * FROM reservas_cancha WHERE fecha = ? AND cancha = ? AND estado IN ('reservada','jugando') AND COALESCE(reta_id, 0) <> ?"
+        ).all(r.fecha, c, r.id);
+        const choque = choqueCon({ cancha: c, inicio: r.inicio, fin: r.fin }, otras);
+        if (choque) throw alto(`${cfg.canchas[c - 1].nombre} ya está apartada por ${choque.nombre} de ${textoHora(choque.inicio)} a ${choque.fin == null ? 'tiempo libre' : textoHora(choque.fin)}.`);
+        base().prepare(`
+          INSERT INTO reservas_cancha (fecha, cancha, inicio, fin, nombre, reta_id, creada_por, creada_nom)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(r.fecha, c, r.inicio, r.fin, `🏆 ${r.titulo}`, r.id, usuario?.id ?? null, usuario?.nombre ?? null);
+      }
+      for (const c of r.canchas.filter((x) => !nuevas.includes(x))) {
+        base().prepare("UPDATE reservas_cancha SET estado = 'cancelada', motivo = 'Se quitó de la reta', version = version + 1 WHERE reta_id = ? AND cancha = ? AND estado = 'reservada'")
+          .run(r.id, c);
+      }
+      base().prepare('UPDATE retas SET canchas = ? WHERE id = ?').run(JSON.stringify(nuevas), r.id);
+      cambios.canchas = nuevas;
+    }
+    if (max !== undefined) {
+      const m = Math.trunc(Number(max));
+      if (!(m >= 4 && m <= 64)) throw alto('El máximo de jugadores va de 4 a 64.');
+      base().prepare('UPDATE retas SET max = ? WHERE id = ?').run(m, r.id);
+      cambios.max = m;
+    }
+    if (singles !== undefined) { base().prepare('UPDATE retas SET singles = ? WHERE id = ?').run(singles ? 1 : 0, r.id); cambios.singles = !!singles; }
+    if (marcadores !== undefined && r.organiza === 'libre') {
+      base().prepare('UPDATE retas SET marcadores = ? WHERE id = ?').run(marcadores ? 1 : 0, r.id);
+      cambios.marcadores = !!marcadores;
+    }
+    // Con otras canchas (o 1 contra 1 sí/no), las rondas que faltan se rehacen
+    // solas. Las que ya llevan marcador no se tocan.
+    let aviso = null;
+    const hayRondas = base().prepare('SELECT COUNT(*) AS n FROM retas_partidos WHERE reta_id = ?').get(r.id).n;
+    if (r.organiza === 'resta' && hayRondas && (cambios.canchas || cambios.singles !== undefined)) {
+      try { armarRondas({ id: r.id, usuario, ahora }); } catch (e) { aviso = e.message; }
+    }
+    anotarEvento({ tipo: 'reta.ajustes', referencia: `reta:${r.id}`, usuario, detalle: cambios });
+    return { reta: buscarReta(r.id, ahora), aviso };
+  });
 }
 
 export function buscarReta(id, ahora = Date.now()) {
@@ -466,7 +568,7 @@ function exigirReta(id, estados) {
 export function crearReta({
   titulo = 'Retas', fecha, inicio, fin, canchas = [1, 2, 3], max = 18, formato = 'individual',
   partido = 'tiempo', minutos = 15, puntos = 11, cobro = 'fijo', precio = 0, bebida = false,
-  organiza = 'resta', marcadores = true, usuario, ahora = Date.now(),
+  organiza = 'resta', marcadores = true, singles = true, usuario, ahora = Date.now(),
 }) {
   const cfg = leerConfig();
   titulo = String(titulo ?? '').trim().slice(0, 40) || 'Retas';
@@ -507,11 +609,11 @@ export function crearReta({
     }
     const r = base().prepare(`
       INSERT INTO retas (titulo, fecha, inicio, fin, canchas, max, formato, partido, minutos, puntos,
-                         cobro, precio, bebida, organiza, marcadores, creada_por, creada_nom)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         cobro, precio, bebida, organiza, marcadores, singles, creada_por, creada_nom)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(titulo, fecha, inicio, fin, JSON.stringify(canchas), max, formato, partido,
       Math.trunc(Number(minutos)) || 15, Math.trunc(Number(puntos)) || 11, cobro, precio, bebida ? 1 : 0,
-      organiza, marcadores ? 1 : 0, usuario?.id ?? null, usuario?.nombre ?? null);
+      organiza, marcadores ? 1 : 0, singles === false ? 0 : 1, usuario?.id ?? null, usuario?.nombre ?? null);
     const id = Number(r.lastInsertRowid);
 
     for (const c of canchas) {
@@ -638,7 +740,8 @@ export function guardarLista({ id, texto, usuario, ahora = Date.now() }) {
 /** Anotar a alguien a mano (llegó sin haberse anotado en el grupo). */
 export function agregarJugador({ id, nombre, pareja = null, usuario, ahora = Date.now() }) {
   const f = exigirReta(id, ['abierta', 'jugando']);
-  const limpio = String(nombre ?? '').trim().replace(/\s+/g, ' ');
+  // La raya o viñeta de una lista copiada («- Oscar») no es parte del nombre.
+  const limpio = String(nombre ?? '').replace(/^[\s\-–—•*·]+/, '').trim().replace(/\s+/g, ' ');
   if (!limpio) throw alto('Escribe el nombre.');
   const k = plano(limpio);
   const ya = base().prepare('SELECT * FROM retas_jugadores WHERE reta_id = ? AND nombre_clave = ?').get(id, k);
@@ -827,11 +930,12 @@ export function armarRondas({ id, usuario, ahora = Date.now() }) {
 
     let nuevas;
     if (r.formato === 'individual') {
-      if ((quienes.nombres ?? []).length < 4) throw alto('Hacen falta al menos 4 jugadores que ya hayan llegado.');
+      const minimo = r.singles ? 2 : 4;
+      if ((quienes.nombres ?? []).length < minimo) throw alto(`Hacen falta al menos ${minimo} jugadores que ya hayan llegado.`);
       const caben = rondasQueCaben(r);
       // Con el ranking, las parejas que rotan salen más parejas en nivel.
       nuevas = rondasIndividual(quienes.nombres, r.canchas.length, Math.max(1, caben - desde + 1), nivelesPorNombre(quienes.nombres),
-        partidosDe(id).filter((x) => x.ronda < desde));
+        partidosDe(id).filter((x) => x.ronda < desde), { singles: r.singles });
     } else {
       if ((quienes.parejas ?? []).length < 2) throw alto('Hacen falta al menos 2 parejas que ya hayan llegado.');
       nuevas = rondasParejas(quienes.parejas, r.canchas.length, Math.max(1, rondasQueCaben(r) - desde + 1),

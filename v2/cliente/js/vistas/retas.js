@@ -216,7 +216,7 @@ function borradorNuevo() {
     max: 18, formato: 'individual', partido: 'tiempo', minutos: 15, puntos: 11,
     cobro: 'fijo', precio: 15000, bebida: true,
     // De fábrica, como siempre: RESTA arma las rondas, con marcador.
-    organiza: 'resta', marcadores: 'si',
+    organiza: 'resta', marcadores: 'si', singles: 'si',
   };
 }
 
@@ -247,6 +247,7 @@ function htmlNueva() {
            <p class="poco">${b.marcadores === 'si' ? 'Caja anota cada partido cuando se lo dictan (quién contra quién y cuánto quedaron): sale la tabla y cuenta para el ranking.' : 'No se anota ningún partido: no hay tabla ni puntos de ranking por partido, sólo la asistencia.'}</p>
            <div class="fila-config"><span>Formato</span>${seg('formato', [['individual', 'Cada quien por su cuenta'], ['parejas', 'Llegan en pareja']])}</div>`
         : `<div class="fila-config"><span>Formato</span>${seg('formato', [['individual', 'Individual (rota pareja)'], ['parejas', 'Parejas fijas']])}</div>
+      ${b.formato === 'individual' ? `<div class="fila-config"><span>Si sobran jugadores</span>${seg('singles', [['si', '1 contra 1 en las canchas libres'], ['no', 'Descansan']])}</div>` : ''}
       <div class="fila-config"><span>Cada partido</span>${seg('partido', [['tiempo', 'Por tiempo'], ['puntos', 'A puntos']])}</div>
       ${b.partido === 'tiempo'
         ? `<div class="fila-config"><span>Minutos</span>${seg('minutos', [[10, '10'], [12, '12'], [15, '15'], [20, '20']])}</div>`
@@ -276,6 +277,7 @@ function htmlReta(r) {
           ${r.cobro === 'fijo' ? `${formatear(r.precio)} por persona` : 'renta repartida'}</div></div>
       <button class="btn btn-chico btn-wa" data-r="whatsapp">${whatsappAbierto ? '✕ Cerrar WhatsApp' : '💬 WhatsApp al lado'}</button>
       <button class="btn btn-chico" data-r="tele">📺 Tele</button>
+      ${operar() && ['abierta', 'jugando'].includes(r.estado) ? '<button class="btn btn-chico" data-r="ajustes">⚙️ Ajustes</button>' : ''}
     </div>
     <div class="resumen-semana">
       <div><b>${r.personas}/${r.max}</b><small>anotados</small></div>
@@ -402,8 +404,14 @@ function htmlRondas(r) {
 /** El tablero de una ronda armada por RESTA, con la misma forma que el de una reta libre. */
 function tableroDeRonda(r, ronda) {
   const enCancha = new Set();
-  const canchas = ronda.partidos.map((p) => {
-    for (const n of [...p.equipo1, ...p.equipo2]) enCancha.add(n);
+  // TODAS las canchas de la reta, aunque la ronda no traiga partido en alguna:
+  // antes sólo salían las que tenían partido, y con 7 jugadores se veía una
+  // sola cancha y no había dónde meter a los que descansaban.
+  const numeros = [...new Set([...r.canchas, ...ronda.partidos.map((p) => p.cancha)])];
+  const canchas = numeros.map((n) => {
+    const p = ronda.partidos.find((x) => x.cancha === n);
+    if (!p) return { cancha: n, partidoId: null, minutos: null, sinMarcador: true, lugares: [null, null, null, null], p: [0, 0] };
+    for (const x of [...p.equipo1, ...p.equipo2]) enCancha.add(x);
     return { cancha: p.cancha, partidoId: p.id, minutos: null, sinMarcador: p.puntos1 == null,
       lugares: [p.equipo1[0] ?? null, p.equipo1[1] ?? null, p.equipo2[0] ?? null, p.equipo2[1] ?? null],
       p: [p.puntos1 ?? 0, p.puntos2 ?? 0] };
@@ -419,6 +427,17 @@ function datosDeJugador(r, nombre) {
   return { j, pj: t?.jugados ?? 0, g: t?.ganados ?? 0, dif: t?.diferencia ?? 0 };
 }
 
+/** La cancha vista desde arriba, igual que en «Las canchas en vivo»: 44 × 20 pies, la cocina a cada lado de la red. */
+function svgPista() {
+  return `<svg viewBox="-3 -3 50 26" preserveAspectRatio="none" aria-hidden="true">
+    <rect x="-3" y="-3" width="50" height="26" fill="var(--pista-afuera)"/>
+    <rect x="0" y="0" width="44" height="20" fill="var(--pista)" stroke="var(--pista-raya)" stroke-width=".35"/>
+    <rect x="15" y="0" width="14" height="20" fill="var(--pista-cocina)" stroke="var(--pista-raya)" stroke-width=".35"/>
+    <line x1="0" y1="10" x2="15" y2="10" stroke="var(--pista-raya)" stroke-width=".35"/>
+    <line x1="29" y1="10" x2="44" y2="10" stroke="var(--pista-raya)" stroke-width=".35"/>
+    <line x1="22" y1="-1.2" x2="22" y2="21.2" stroke="var(--cromo-3)" stroke-width=".7" stroke-dasharray=".6 .3"/></svg>`;
+}
+
 function htmlTablero(r, t, { ronda = null }) {
   const libre = r.organiza === 'libre';
   const puedo = operar() && r.estado !== 'cerrada';
@@ -432,16 +451,16 @@ function htmlTablero(r, t, { ronda = null }) {
   };
   const canchas = t.canchas.map((c) => {
     const lugar = (i) => (c.lugares[i] ? ficha(c.lugares[i], false, 9)
-      : libre ? `<button type="button" class="hueco-vivo${sel ? ' destino' : ''}" data-r="vivo-hueco" data-c="${c.cancha}" data-i="${i}" ${puedo ? '' : 'disabled'}>${sel ? 'Poner aquí' : 'Libre'}</button>`
-      : '<span class="hueco-vivo">—</span>');
+      : `<button type="button" class="hueco-vivo${sel ? ' destino' : ''}" data-r="vivo-hueco" data-c="${c.cancha}" data-i="${i}" ${puedo ? '' : 'disabled'}>${sel ? 'Aquí' : 'Libre'}</button>`);
     const lista = c.lugares.slice(0, 2).some(Boolean) && c.lugares.slice(2).some(Boolean);
     const pt = (lado) => `<div class="puntos-vivo${c.p[lado] > c.p[1 - lado] ? ' gana' : ''}">
-        <button type="button" class="paso-vivo menos" data-r="vivo-punto" data-c="${c.cancha}" data-pid="${c.partidoId ?? ''}" data-lado="${lado}" data-d="-1" ${puedo ? '' : 'disabled'} aria-label="Quitar un punto ${lado ? 'abajo' : 'arriba'}">−</button>
+        <button type="button" class="paso-vivo menos" data-r="vivo-punto" data-c="${c.cancha}" data-pid="${c.partidoId ?? ''}" data-lado="${lado}" data-d="-1" ${puedo ? '' : 'disabled'} aria-label="Quitar un punto ${lado ? 'a la derecha' : 'a la izquierda'}" ${lista ? '' : 'disabled'}>−</button>
         <b>${c.sinMarcador && !c.p[0] && !c.p[1] ? '–' : c.p[lado]}</b>
-        <button type="button" class="paso-vivo mas" data-r="vivo-punto" data-c="${c.cancha}" data-pid="${c.partidoId ?? ''}" data-lado="${lado}" data-d="1" ${puedo ? '' : 'disabled'} aria-label="Punto ${lado ? 'abajo' : 'arriba'}">＋</button></div>`;
+        <button type="button" class="paso-vivo mas" data-r="vivo-punto" data-c="${c.cancha}" data-pid="${c.partidoId ?? ''}" data-lado="${lado}" data-d="1" ${puedo ? '' : 'disabled'} aria-label="Punto ${lado ? 'a la derecha' : 'a la izquierda'}" ${lista ? '' : 'disabled'}>＋</button></div>`;
     return `<section class="cancha-vivo" aria-label="${nombreC(c.cancha)}">
-      <header><b>${nombreC(c.cancha)}</b>${c.minutos != null ? `<span class="poco">⏱ ${c.minutos} min</span>` : libre && !lista ? '<span class="chip chip-libre">faltan jugadores</span>' : ''}</header>
-      <div class="pista-vivo"><div class="lado-vivo arriba">${lugar(0)}${lugar(1)}</div><div class="red-vivo"></div><div class="lado-vivo abajo">${lugar(2)}${lugar(3)}</div></div>
+      <header><b>${nombreC(c.cancha)}</b>${c.minutos != null ? `<span class="poco">⏱ ${c.minutos} min</span>`
+        : !c.lugares.some(Boolean) ? '<span class="chip chip-libre">Libre ahora</span>' : !lista ? '<span class="chip chip-libre">faltan jugadores</span>' : ''}</header>
+      <div class="pista-vivo">${svgPista()}<div class="lados-vivo"><div class="lado-vivo">${lugar(0)}${lugar(1)}</div><div class="lado-vivo">${lugar(2)}${lugar(3)}</div></div></div>
       ${r.marcadores ? `<div class="marcador-vivo">${pt(0)}${pt(1)}</div>` : '<p class="poco" style="text-align:center">Sin marcador: sólo juegan</p>'}
       ${libre && puedo ? `<div class="fila-config"><button class="btn btn-oscuro" data-r="vivo-terminar" data-c="${c.cancha}" ${lista ? '' : 'disabled'}>✔ Terminó el partido</button>
         <button class="btn btn-chico" data-r="vivo-vaciar" data-c="${c.cancha}" ${c.lugares.some(Boolean) ? '' : 'disabled'}>Vaciar</button></div>` : ''}
@@ -450,9 +469,9 @@ function htmlTablero(r, t, { ronda = null }) {
   const dsel = sel ? datosDeJugador(r, sel) : null;
   const enFilaSel = sel && t.fila.includes(sel);
   return `<div class="tablero-vivo" data-ronda="${ronda ?? ''}">
-    ${sel ? `<div class="aviso-vivo"><span><b>${esc(sel)}</b>: toca ${libre ? 'un lugar de una cancha para ponerlo ahí, o ' : ''}a otro jugador para intercambiarlos.</span>
+    ${sel ? `<div class="aviso-vivo"><span><b>${esc(sel)}</b>: toca un lugar libre de cualquier cancha para ponerlo ahí, o a otro jugador para intercambiarlos.</span>
       <span>${libre && enFilaSel ? '<button type="button" data-r="vivo-sigue">⏫ Le toca primero</button>' : ''}
-        ${libre && !enFilaSel ? '<button type="button" data-r="vivo-sacar">A la banca</button>' : ''}
+        ${!enFilaSel ? '<button type="button" data-r="vivo-sacar">A la banca</button>' : ''}
         <button type="button" data-r="vivo-ver">👤 Su ficha</button>
         ${dsel?.j?.cuentaId && !dsel.j.pago ? `<button type="button" data-r="cuenta" data-id="${dsel.j.cuentaId}">Abrir su cuenta</button>` : ''}
         <button type="button" data-r="vivo-soltar">Cancelar</button></span></div>` : ''}
@@ -462,7 +481,8 @@ function htmlTablero(r, t, { ronda = null }) {
         ${libre && puedo ? `<button class="btn btn-chico" data-r="vivo-acomodar" ${t.fila.length ? '' : 'disabled'}>🎲 Que RESTA los acomode</button>` : ''}</div>
       ${t.fila.length ? `<div class="fichas-banca">${t.fila.map((n, k) => ficha(n, libre, k)).join('')}</div>`
         : `<p class="poco">${libre ? 'Todos los que llegaron están en una cancha.' : 'Nadie descansa en esta ronda.'}</p>`}
-      ${libre ? '<p class="poco">El que más lleva esperando va primero. Toca a alguien y «⏫ Le toca primero» si ellos deciden otro orden.</p>' : ''}</div>
+      ${t.fila.length ? `<p class="poco">${libre ? 'El que más lleva esperando va primero. Toca a alguien y «⏫ Le toca primero» si ellos deciden otro orden.'
+        : 'Si una cancha quedó libre, toca a uno que descansa y luego un lugar libre: así juegan todos.'}</p>` : ''}</div>
   </div>`;
 }
 
@@ -561,6 +581,43 @@ async function mandar(ruta, cuerpo, ok) {
   } catch (e) { avisar(e.message, true); return null; }
 }
 
+/**
+ * Los ajustes de una reta ya creada: canchas, máximo, 1 contra 1, marcador.
+ * Antes no había forma de cambiarlos, y «⚙️ Precios y reglas» sólo estaba en
+ * la lista de retas; desde aquí se llega a los dos.
+ */
+async function ajustesVentana(r) {
+  const cfg = config();
+  const valor = await ventana({
+    titulo: `⚙️ Ajustes de «${r.titulo}»`,
+    cuerpo: `<label class="etiqueta-campo">Canchas de la reta</label>
+      <div class="opciones-duracion">${cfg.canchas.map((c, i) => `<label class="check-cancha"><input type="checkbox" value="${i + 1}" data-aj-cancha ${r.canchas.includes(i + 1) ? 'checked' : ''} ${c.activa ? '' : 'disabled'}> ${esc(c.nombre)}${c.activa ? '' : ' (fuera de servicio)'}</label>`).join('')}</div>
+      <p class="poco">Agregar una cancha la aparta en la agenda de ${textoHora(r.inicio)} a ${textoHora(r.fin)}; quitarla la deja libre para rentar.</p>
+      <label class="etiqueta-campo">Máximo de jugadores</label><input class="campo corto" type="number" min="4" max="64" id="aj-max" value="${r.max}">
+      ${r.organiza === 'resta' ? `<label class="interruptor-config"><span>Si sobran jugadores, juegan 1 contra 1 en las canchas libres
+          <small>Así descansa el menos posible: con 7 y 3 canchas, un 2 contra 2 y un 1 contra 1.</small></span>
+          <input type="checkbox" id="aj-singles" ${r.singles ? 'checked' : ''}></label>`
+        : `<label class="interruptor-config"><span>Se llevan marcadores<small>Para la tabla y el ranking.</small></span>
+          <input type="checkbox" id="aj-marcadores" ${r.marcadores ? 'checked' : ''}></label>`}
+      ${r.organiza === 'resta' ? '<p class="poco">Con otras canchas o con 1 contra 1, las rondas que faltan se rehacen solas; las que ya llevan marcador no se tocan.</p>' : ''}`,
+    botones: [
+      ...(puede('ajustes.cambiar') ? [{ texto: '⚙️ Precios y reglas', valor: 'precios' }] : []),
+      { texto: 'Cancelar', valor: null },
+      { texto: 'Guardar', clase: 'btn-ambar', valor: (fondo) => ({
+        canchas: [...fondo.querySelectorAll('[data-aj-cancha]:checked')].map((x) => Number(x.value)),
+        max: Number(fondo.querySelector('#aj-max').value),
+        ...(fondo.querySelector('#aj-singles') ? { singles: fondo.querySelector('#aj-singles').checked } : {}),
+        ...(fondo.querySelector('#aj-marcadores') ? { marcadores: fondo.querySelector('#aj-marcadores').checked } : {}),
+      }) },
+    ],
+  });
+  if (!valor) return;
+  if (valor === 'precios') return irAPrecios();
+  if (!valor.canchas.length) return avisar('Escoge al menos una cancha.', true);
+  const hecho = await mandar(`/api/retas/${r.id}/ajustes`, valor, null);
+  if (hecho) avisar(hecho.aviso ? `Guardado, pero las rondas no se pudieron rehacer: ${hecho.aviso}` : 'Ajustes guardados', Boolean(hecho.aviso));
+}
+
 /** Un toque en las canchas en vivo. */
 async function tocarVivo(que, b, r) {
   const ronda = Number(b.closest('.tablero-vivo')?.dataset.ronda) || null;
@@ -631,7 +688,7 @@ async function alTocar(e) {
     return repintar();
   }
   if (que === 'crear') {
-    const hecho = await mandar('/api/retas', { ...R.borrador, marcadores: R.borrador.marcadores !== 'no' }, 'Reta creada: las canchas quedaron apartadas en la agenda');
+    const hecho = await mandar('/api/retas', { ...R.borrador, marcadores: R.borrador.marcadores !== 'no', singles: R.borrador.singles !== 'no' }, 'Reta creada: las canchas quedaron apartadas en la agenda');
     if (hecho) { R.creando = false; R.paso = 'invitacion'; }
     return repintar();
   }
@@ -687,6 +744,7 @@ async function alTocar(e) {
   }
   if (que === 'empezar') return mandar(`/api/retas/${r.id}/empezar`, {}, r.organiza === 'libre' ? '▶ ¡A jugar! Se organizan entre ellos' : '▶ ¡A jugar! Corre el cronómetro de la primera ronda');
   if (que.startsWith('vivo-')) return tocarVivo(que, b, r);
+  if (que === 'ajustes') return ajustesVentana(r);
   if (que === 'anotar-partido') {
     const v = (x) => $(x).value.trim();
     const hecho = await mandar(`/api/retas/${r.id}/partido`, {

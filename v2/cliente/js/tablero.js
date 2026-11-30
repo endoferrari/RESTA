@@ -89,10 +89,14 @@ function pintarReta(r) {
         ? `${equipo(arriba.length ? arriba : ['—'], r.marcadores === false ? '' : c.p[0], g1)}${equipo(abajo.length ? abajo : ['—'], r.marcadores === false ? '' : c.p[1], g2)}`
         : '<div class="tb-equipo"><span class="tb-nombres">Libre</span><span class="tb-pts"></span></div>'}</div>`;
   }).join('') : null;
-  const canchas = enVivo ?? (ronda ? ronda.partidos.map((p) => {
+  // Todas las canchas de la reta: la que no tiene partido en esta ronda dice «Libre».
+  const canchas = enVivo ?? (ronda ? [...new Set([...Object.keys(r.nombresCanchas).map(Number), ...ronda.partidos.map((p) => p.cancha)])].map((n) => {
+    const p = ronda.partidos.find((x) => x.cancha === n);
+    if (!p) return `<div class="tb-cancha"><div class="tb-cancha-cab"><span>${esc(r.nombresCanchas[n] ?? `Cancha ${n}`)}</span><span>🏓</span></div>
+      <div class="tb-equipo"><span class="tb-nombres">Libre</span><span class="tb-pts"></span></div></div>`;
     const g1 = p.puntos1 != null && p.puntos1 > p.puntos2, g2 = p.puntos2 != null && p.puntos2 > p.puntos1;
     return `<div class="tb-cancha"><div class="tb-cancha-cab"><span>${esc(r.nombresCanchas[p.cancha] ?? `Cancha ${p.cancha}`)}</span><span>🏓</span></div>
-      ${equipo(p.equipo1, p.puntos1, g1)}${equipo(p.equipo2, p.puntos2, g2)}</div>`;
+      ${equipo(p.equipo1.length ? p.equipo1 : ['—'], p.puntos1, g1)}${equipo(p.equipo2.length ? p.equipo2 : ['—'], p.puntos2, g2)}</div>`;
   }).join('') : '');
 
   const sigue = r.vivo

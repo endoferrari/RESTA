@@ -136,8 +136,13 @@ test('con 12 jugadores y 3 canchas, nadie repite pareja en 5 rondas', () => {
   }
 });
 
-test('con menos de 4 presentes no se arma nada', () => {
-  assert.deepEqual(rondasIndividual(['A', 'B', 'C'], 3, 5), []);
+test('con menos de 4 presentes: sin singles no se arma nada; con singles juegan 1 contra 1', () => {
+  assert.deepEqual(rondasIndividual(['A', 'B', 'C'], 3, 5, null, [], { singles: false }), []);
+  // Rosendo, 30-nov-2026: que juegue el que se pueda. Con 3, dos juegan 1 contra 1 y uno descansa (rotando).
+  const r = rondasIndividual(['A', 'B', 'C'], 3, 3);
+  assert.equal(r.length, 3);
+  assert.ok(r.every((x) => x.partidos.length === 1 && x.partidos[0].equipo1.length === 1 && x.descansan.length === 1));
+  assert.equal(new Set(r.map((x) => x.descansan[0])).size, 3, 'descansa cada vez uno distinto');
 });
 
 test('parejas fijas: cada pareja juega una vez contra cada otra', () => {

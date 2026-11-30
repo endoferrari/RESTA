@@ -82,9 +82,13 @@ test('«se fue»: ya no sale en las rondas que faltan, su cuenta no se toca, y p
   assert.ok(!futuras.includes('J1'));
   assert.equal(hecho.reta.jugadores.find((j) => j.nombre === 'J1').cuentaId, j1.cuentaId);
   assert.equal(hecho.reta.llegaron, 5, 'sigue contando como que vino (y paga)');
-  // Se va otro: quedan 3 y ya no alcanza para rehacer; se avisa, no truena.
+  // Se va otro: quedan 3; con 1 contra 1 siguen jugando dos y descansa uno.
   const otro = R.seFue({ id: r.id, jugadorId: x.jugadores.find((j) => j.nombre === 'J2').id, usuario: CAJA });
-  assert.match(otro.aviso, /al menos 4/);
+  assert.equal(otro.aviso, null);
+  assert.ok(otro.reta.rondas.filter((ro) => ro.numero > 1).every((ro) => ro.partidos.length === 1 && ro.partidos[0].equipo1.length === 1));
+  // Sin 1 contra 1, con 3 ya no alcanza para rehacer: se avisa, no truena.
+  const sin = R.ajustarReta({ id: r.id, singles: false, usuario: CAJA });
+  assert.match(sin.aviso, /al menos 4/);
   const vuelve = R.seFue({ id: r.id, jugadorId: j1.id, regreso: true, usuario: CAJA });
   assert.equal(vuelve.reta.jugadores.find((j) => j.nombre === 'J1').seFue, false);
 });
@@ -412,4 +416,42 @@ test('canchas en vivo en una reta con rondas: marcador con ＋ y cambiar a un ju
   x = R.moverVivo({ id: r.id, accion: 'punto', partidoId: p.id, lado: 1, delta: 1, ronda: 1, usuario: CAJA }).reta;
   assert.deepEqual([x.rondas[0].partidos[0].puntos1, x.rondas[0].partidos[0].puntos2], [0, 1]);
   assert.throws(() => R.moverVivo({ id: r.id, accion: 'terminar', cancha: 1, usuario: CAJA }), /lo demás lo arma RESTA/);
+});
+
+/* ── Que jueguen todos: 3 canchas, 1 contra 1 y ajustes (30-nov-2026) ──── */
+
+test('reta de 7 con 3 canchas: un 2 contra 2 y un 1 contra 1; se mete al que descansa en la cancha libre', () => {
+  const r = R.crearReta({ fecha: '2026-12-18', inicio: h(8), fin: h(10), canchas: [1, 2, 3], max: 18, precio: 15000, usuario: CAJA, ahora: a(1, 10) });
+  let x = R.guardarLista({ id: r.id, texto: chat(['S1: yo', 'S2: yo', 'S3: yo', 'S4: yo', 'S5: yo', 'S6: yo', 'S7: yo']), usuario: CAJA }).reta;
+  for (const j of x.jugadores) R.llego({ id: r.id, jugadorId: j.id, usuario: CAJA });
+  x = R.armarRondas({ id: r.id, usuario: CAJA });
+  const ronda1 = x.rondas[0];
+  assert.deepEqual(ronda1.partidos.map((p) => `${p.equipo1.length}v${p.equipo2.length}`), ['2v2', '1v1']);
+  assert.equal(ronda1.descansan.length, 1);
+  // La cancha 3 quedó libre: caja mete al que descansa (contra nadie todavía) y lo regresa a la banca.
+  const quien = ronda1.descansan[0];
+  x = R.moverVivo({ id: r.id, accion: 'poner', nombre: quien, cancha: 3, lugar: 0, ronda: 1, usuario: CAJA }).reta;
+  assert.deepEqual(x.rondas[0].partidos.find((p) => p.cancha === 3).equipo1, [quien]);
+  assert.deepEqual(x.rondas[0].descansan, []);
+  assert.throws(() => R.moverVivo({ id: r.id, accion: 'punto', partidoId: x.rondas[0].partidos.find((p) => p.cancha === 3).id, lado: 0, delta: 1, ronda: 1, usuario: CAJA }), /Falta gente/);
+  x = R.moverVivo({ id: r.id, accion: 'sacar', nombre: quien, ronda: 1, usuario: CAJA }).reta;
+  assert.equal(x.rondas[0].partidos.find((p) => p.cancha === 3), undefined, 'el partido vacío se quita');
+  assert.deepEqual(x.rondas[0].descansan, [quien]);
+  // Sin 1 contra 1: un solo partido y descansan tres.
+  x = R.ajustarReta({ id: r.id, singles: false, usuario: CAJA }).reta;
+  assert.equal(x.rondas[0].partidos.length, 1);
+  assert.equal(x.rondas[0].descansan.length, 3);
+});
+
+test('ajustes de la reta: agregar y quitar canchas mueve lo apartado en la agenda', () => {
+  const r = R.crearReta({ fecha: '2026-12-19', inicio: h(8), fin: h(10), canchas: [1], max: 18, usuario: CAJA, ahora: a(1, 10) });
+  C.crearReserva({ fecha: '2026-12-19', cancha: 3, inicio: h(9), fin: h(10), nombre: 'Ocupa la 3', usuario: CAJA, ahora: a(1, 10) });
+  assert.throws(() => R.ajustarReta({ id: r.id, canchas: [1, 3], usuario: CAJA }), /Ocupa la 3/);
+  let x = R.ajustarReta({ id: r.id, canchas: [1, 2], max: 10, usuario: CAJA }).reta;
+  assert.deepEqual(x.canchas, [1, 2]);
+  assert.equal(x.max, 10);
+  const apartadas = () => C.reservasDelDia('2026-12-19', a(1, 10)).filter((q) => q.retaId === r.id && q.estado === 'reservada').map((q) => q.cancha).sort();
+  assert.deepEqual(apartadas(), [1, 2]);
+  x = R.ajustarReta({ id: r.id, canchas: [2], usuario: CAJA }).reta;
+  assert.deepEqual(apartadas(), [2], 'la cancha 1 quedó libre para rentar');
 });

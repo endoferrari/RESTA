@@ -193,7 +193,7 @@ const clave = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
  * —así nadie descansa dos veces seguidas si se puede evitar— y se buscan
  * parejas y rivales que todavía no se hayan tocado.
  */
-export function rondasIndividual(nombres, canchas, cuantas, niveles = null, previos = []) {
+export function rondasIndividual(nombres, canchas, cuantas, niveles = null, previos = [], { singles = true } = {}) {
   // Con el ranking, además de no repetir pareja, se buscan partidos parejos:
   // cada 50 puntos de diferencia entre las dos parejas pesan como un rival
   // repetido. Sin niveles, todo queda como antes.
@@ -204,7 +204,11 @@ export function rondasIndividual(nombres, canchas, cuantas, niveles = null, prev
   const juntos = {}, contra = {};
   const rondas = [];
   const porCancha = Math.min(canchas, Math.floor(n / 4));
-  if (!porCancha) return rondas;
+  // Las canchas que sobran se usan con 1 contra 1, para que descanse el menos
+  // posible: con 7 y 3 canchas, un 2 contra 2 y un 1 contra 1 (antes, uno solo
+  // y dos canchas vacías). Se puede apagar por reta.
+  const sencillos = singles ? Math.min(canchas - porCancha, Math.floor((n - porCancha * 4) / 2)) : 0;
+  if (!porCancha && !sencillos) return rondas;
   let descansoAnterior = new Set();
 
   // Lo que ya se jugó cuenta: al rehacer las rondas (llegó alguien tarde) no
@@ -229,7 +233,8 @@ export function rondasIndividual(nombres, canchas, cuantas, niveles = null, prev
       || (descansoAnterior.has(b) ? 1 : 0) - (descansoAnterior.has(a) ? 1 : 0)
       || ((a + r * 5) % n) - ((b + r * 5) % n));
     const juegan = orden.slice(0, porCancha * 4);
-    const descansan = orden.slice(porCancha * 4);
+    const enSingles = orden.slice(porCancha * 4, porCancha * 4 + sencillos * 2);
+    const descansan = orden.slice(porCancha * 4 + sencillos * 2);
 
     // Se prueban varias maneras de juntarlos y se queda la que menos repite
     // pareja (pesa mucho) y rival (pesa poco). Con números fijos, no al
@@ -271,9 +276,24 @@ export function rondasIndividual(nombres, canchas, cuantas, niveles = null, prev
       for (const x of [a, b]) for (const y of [c, d]) contra[clave(x, y)] = (contra[clave(x, y)] ?? 0) + 1;
       for (const x of [a, b, c, d]) jugados[x]++;
     }
+    // Los de 1 contra 1: cada quien contra el que menos ha enfrentado.
+    const uno = [];
+    const libresS = [...enSingles];
+    while (libresS.length >= 2) {
+      const a = libresS.shift();
+      let bi = 0, cb = Infinity;
+      libresS.forEach((b, i) => { const c = contra[clave(a, b)] ?? 0; if (c < cb) { cb = c; bi = i; } });
+      const b = libresS.splice(bi, 1)[0];
+      contra[clave(a, b)] = (contra[clave(a, b)] ?? 0) + 1;
+      jugados[a]++; jugados[b]++;
+      uno.push([a, b]);
+    }
     descansoAnterior = new Set(descansan);
     rondas.push({
-      partidos: mejor.map(([a, b, c, d]) => ({ equipo1: [nombres[a], nombres[b]], equipo2: [nombres[c], nombres[d]] })),
+      partidos: [
+        ...mejor.map(([a, b, c, d]) => ({ equipo1: [nombres[a], nombres[b]], equipo2: [nombres[c], nombres[d]] })),
+        ...uno.map(([a, b]) => ({ equipo1: [nombres[a]], equipo2: [nombres[b]] })),
+      ],
       descansan: descansan.map((i) => nombres[i]),
     });
   }
