@@ -13,7 +13,7 @@
 import {
   leerConfig, guardarConfig, canchasActivas, cambiarCanchasActivas,
   reservasDelDia, buscarReserva, reservaDeCuenta, marcasDeCuentas,
-  crearReserva, empezar, jugarAhora, prestar, devolver, alargar, mover,
+  crearReserva, empezar, jugarAhora, prestar, devolver, alargar, mover, reprogramar,
   ponerPromo, terminar, noLlego, cancelar, clientePorTelefono, semana,
   resumenCanchas, mensajeConfirmacion, hoyCanchas, minutoDelDia, revisarRelojes, sinTelefono,
 } from '../../datos/repos/canchas.js';
@@ -134,6 +134,7 @@ export function registrarRutasCanchas(app) {
   accion('/api/canchas/:id/devolver', (c) => devolver(c));
   accion('/api/canchas/:id/alargar', (c) => alargar(c));
   accion('/api/canchas/:id/mover', (c) => mover(c));
+  accion('/api/canchas/:id/reprogramar', (c) => reprogramar(c));
   accion('/api/canchas/:id/promo', (c) => ponerPromo(c));
   accion('/api/canchas/:id/terminar', (c) => terminar(c));
   accion('/api/canchas/:id/no-llego', (c) => noLlego(c));

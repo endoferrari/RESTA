@@ -47,7 +47,7 @@ function partidosDeRetas(desde) {
 
 function partidosDeTorneos(desde) {
   return base().prepare(`
-    SELECT p.*, t.nombre AS torneo, t.fecha1, t.fecha2, t.tipo, t.liga_cada,
+    SELECT p.*, t.nombre AS torneo, t.fecha1, t.fecha2, t.tipo, t.liga_cada, t.liga_pausas,
            (SELECT MAX(x.dia) FROM torneos_partidos x WHERE x.torneo_id = t.id AND x.fase = 'grupos') AS jornadas,
            a.jugador1 AS a1, a.jugador2 AS a2, b.jugador1 AS b1, b.jugador2 AS b2
       FROM torneos_partidos p
@@ -55,6 +55,8 @@ function partidosDeTorneos(desde) {
       JOIN torneos_parejas a ON a.id = p.pareja_a
       JOIN torneos_parejas b ON b.id = p.pareja_b
      WHERE t.estado <> 'cancelado' AND p.puntos_a IS NOT NULL AND p.puntos_b IS NOT NULL
+       -- Un partido regalado porque el rival se retiró no se jugó: no le sube ni le baja el nivel a nadie.
+       AND p.wo = 0
   `).all().map((p) => ({
     fecha: fechaDePartido(p),
     orden: (p.dia ?? 1) * 1000 + (p.turno ?? 0) * 10 + (p.cancha ?? 0),
@@ -62,8 +64,16 @@ function partidosDeTorneos(desde) {
     etapa: p.tipo === 'liga'
       ? (p.fase === 'grupos' ? `jornada ${p.dia ?? 1}` : `liguilla · ${NOMBRE_RONDA[p.ronda] ?? p.ronda}`)
       : p.fase === 'grupos' ? `grupo ${String.fromCharCode(64 + (p.llave ?? 1))}` : `${NOMBRE_COPA[p.fase]} · ${NOMBRE_RONDA[p.ronda] ?? p.ronda}`,
-    equipoA: [p.a1, p.a2], equipoB: [p.b1, p.b2], puntosA: p.puntos_a, puntosB: p.puntos_b,
+    // Quien lo jugó de verdad (guardado con el marcador); si es de antes de
+    // que se guardara, los nombres de la pareja como está hoy.
+    equipoA: nombresGuardados(p.nombres_a) ?? [p.a1, p.a2], equipoB: nombresGuardados(p.nombres_b) ?? [p.b1, p.b2],
+    puntosA: p.puntos_a, puntosB: p.puntos_b,
   })).filter((p) => p.fecha >= desde);
+}
+
+function nombresGuardados(texto) {
+  if (!texto) return null;
+  try { const l = JSON.parse(texto); return Array.isArray(l) && l.length ? l : null; } catch { return null; }
 }
 
 function sumarDias(fecha, dias) {
@@ -79,8 +89,12 @@ function sumarDias(fecha, dias) {
  */
 function fechaDePartido(p) {
   if (p.tipo === 'liga') {
-    if (p.fase === 'grupos') return sumarDias(p.fecha1, ((p.dia ?? 1) - 1) * (p.liga_cada ?? 7));
-    return p.fecha2 || sumarDias(p.fecha1, (p.jornadas ?? 1) * (p.liga_cada ?? 7));
+    // Las jornadas pospuestas recorren a las que siguen (igual que en torneos.js).
+    let pausas = [];
+    try { pausas = JSON.parse(p.liga_pausas ?? '[]'); } catch { pausas = []; }
+    const de = (j) => sumarDias(p.fecha1, ((j - 1) + pausas.filter((x) => x <= j).length) * (p.liga_cada ?? 7));
+    if (p.fase === 'grupos') return de(p.dia ?? 1);
+    return p.fecha2 || de((p.jornadas ?? 1) + 1);
   }
   return p.dia === 2 ? (p.fecha2 || p.fecha1) : p.fecha1;
 }
@@ -95,16 +109,32 @@ function extras(desde) {
        AND r.fecha >= ?`).all(desde)) {
     out.push({ fecha: j.fecha, nombre: j.nombre, puntos: PUNTOS.reta, motivo: `Fue a ${j.titulo}`, tipo: 'reta' });
   }
+  const yaContado = new Set();
   for (const p of base().prepare(`
-    SELECT p.jugador1, p.jugador2, t.nombre, t.fecha1, t.tipo FROM torneos_parejas p JOIN torneos t ON t.id = p.torneo_id
+    SELECT p.torneo_id, p.jugador1, p.jugador2, t.nombre, t.fecha1, t.tipo FROM torneos_parejas p JOIN torneos t ON t.id = p.torneo_id
      WHERE p.estado = 'inscrita' AND t.estado IN ('grupos','copas','cerrado') AND t.fecha1 >= ?`).all(desde)) {
     for (const n of [p.jugador1, p.jugador2].filter(Boolean)) {
+      yaContado.add(`${p.torneo_id}|${plano(n)}`);
+      out.push({ fecha: p.fecha1, nombre: n, puntos: PUNTOS.torneo, motivo: `Jugó ${p.tipo === 'liga' ? 'la liga' : 'el torneo'} ${p.nombre}`, tipo: 'torneo' });
+    }
+  }
+  // A quien jugó y después lo sustituyeron (se lesionó) también le cuenta
+  // haber jugado el torneo: su nombre ya no está en la pareja, pero sí en
+  // los partidos que jugó.
+  for (const p of base().prepare(`
+    SELECT p.torneo_id, p.nombres_a, p.nombres_b, t.nombre, t.fecha1, t.tipo FROM torneos_partidos p JOIN torneos t ON t.id = p.torneo_id
+     WHERE p.wo = 0 AND p.puntos_a IS NOT NULL AND (p.nombres_a IS NOT NULL OR p.nombres_b IS NOT NULL)
+       AND t.estado IN ('grupos','copas','cerrado') AND t.fecha1 >= ?`).all(desde)) {
+    for (const n of [...(nombresGuardados(p.nombres_a) ?? []), ...(nombresGuardados(p.nombres_b) ?? [])]) {
+      const k = `${p.torneo_id}|${plano(n)}`;
+      if (yaContado.has(k)) continue;
+      yaContado.add(k);
       out.push({ fecha: p.fecha1, nombre: n, puntos: PUNTOS.torneo, motivo: `Jugó ${p.tipo === 'liga' ? 'la liga' : 'el torneo'} ${p.nombre}`, tipo: 'torneo' });
     }
   }
   // Campeones y subcampeones de cada copa: las finales con marcador.
   for (const f of base().prepare(`
-    SELECT p.fase, p.puntos_a, p.puntos_b, p.dia, t.nombre, t.fecha1, t.fecha2, t.tipo, t.liga_cada,
+    SELECT p.fase, p.puntos_a, p.puntos_b, p.dia, t.nombre, t.fecha1, t.fecha2, t.tipo, t.liga_cada, t.liga_pausas,
            (SELECT MAX(x.dia) FROM torneos_partidos x WHERE x.torneo_id = t.id AND x.fase = 'grupos') AS jornadas,
            a.jugador1 AS a1, a.jugador2 AS a2, b.jugador1 AS b1, b.jugador2 AS b2
       FROM torneos_partidos p JOIN torneos t ON t.id = p.torneo_id

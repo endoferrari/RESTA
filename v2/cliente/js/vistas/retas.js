@@ -337,11 +337,12 @@ function htmlLlegadas(r) {
     <p class="poco">Cada jugador queda con su cuenta en Mesas («Reta · Carlos Luna») con la reta a ${formatear(r.precioPorPersona)}${r.cobro === 'repartir' ? ' (la renta repartida entre los que van llegando)' : ''}${r.bebida ? ' y su bebida de cortesía' : ''}. Lo que pida aparte se suma ahí. Se paga al llegar o al irse.</p>
     ${r.sobraSinPareja ? `<p class="nota-roja">${esc(r.sobraSinPareja)} llegó sin pareja: en parejas fijas no puede jugar hasta que llegue alguien más.</p>` : ''}
     <div class="jugadores-reta">${anotados.map((j) => `<div class="jug-reta${j.llego ? ' llego' : ''}">
-      <div class="top"><b>${esc(j.nombre)}${r.formato === 'parejas' && j.pareja ? ` 🤝 ${esc(j.pareja)}` : ''}</b>${j.cuentaCancelada ? '<span class="chip chip-pala">cuenta cancelada</span>' : j.pago ? '<span class="chip chip-juego">pagó</span>' : j.llego ? '<span class="chip chip-termino">por pagar</span>' : j.estado === 'espera' ? '<span class="chip chip-fin">en espera</span>' : '<span class="chip chip-libre">no ha llegado</span>'}</div>
+      <div class="top"><b>${esc(j.nombre)}${r.formato === 'parejas' && j.pareja ? ` 🤝 ${esc(j.pareja)}` : ''}</b>${j.seFue ? '<span class="chip chip-fin">se fue</span>' : ''}${j.cuentaCancelada ? '<span class="chip chip-pala">cuenta cancelada</span>' : j.pago ? '<span class="chip chip-juego">pagó</span>' : j.llego ? '<span class="chip chip-termino">por pagar</span>' : j.estado === 'espera' ? '<span class="chip chip-fin">en espera</span>' : '<span class="chip chip-libre">no ha llegado</span>'}</div>
       ${j.cuentaCancelada ? '<span class="poco">Su cuenta se canceló en Mesas: no juega ni paga. Si fue un error, toca «Llegó» y se le abre otra.</span>'
         : j.llego ? `<span class="poco">⛓ Reta · ${esc(j.nombre)}${j.precio != null ? ` — ${j.cortesia ? 'de cortesía' : formatear(j.precio)}` : ''}</span>` : ''}
       <div class="acc">${(!j.llego || j.cuentaCancelada) && operar() ? `<button class="btn btn-oscuro" data-r="llego" data-id="${j.id}">Llegó</button>`
-        : j.llego && !j.pago ? `<button class="btn" data-r="cuenta" data-id="${j.cuentaId}">Abrir su cuenta</button>` : ''}</div></div>`).join('')}</div>
+        : j.llego && !j.pago ? `<button class="btn" data-r="cuenta" data-id="${j.cuentaId}">Abrir su cuenta</button>` : ''}
+        ${j.llego && !j.cuentaCancelada && operar() && r.estado !== 'cerrada' ? `<button class="btn btn-chico" data-r="${j.seFue ? 'regreso' : 'se-fue'}" data-id="${j.id}">${j.seFue ? '↩ Regresó' : 'Se fue'}</button>` : ''}</div></div>`).join('')}</div>
     ${!anotados.length ? '<p class="poco">Primero arma la lista en el paso 2.</p>' : ''}
     ${operar() && r.puedeArmar ? `<button class="btn btn-ambar" data-r="armar">Armar las rondas con los ${r.llegaron} que llegaron →</button>` : ''}
   </div>`;
@@ -491,6 +492,18 @@ async function alTocar(e) {
     }
     return;
   }
+  if (que === 'se-fue' || que === 'regreso') {
+    const j = r.jugadores.find((x) => x.id === id);
+    const regreso = que === 'regreso';
+    if (!regreso && !(await confirmar(`${esc(j.nombre)} se fue`,
+      `Ya no sale en las rondas que faltan${r.estado === 'jugando' ? ', que se rehacen solas' : ''}. Su cuenta y su pago quedan como están. Si regresa, toca «↩ Regresó».`, 'Se fue'))) return;
+    try {
+      const hecho = await api.enviar(`/api/retas/${r.id}/se-fue`, { jugadorId: id, regreso });
+      R.reta = hecho.reta;
+      avisar(hecho.aviso ? `Anotado, pero las rondas no se pudieron rehacer: ${hecho.aviso}` : regreso ? `${j.nombre} regresó: entra en las rondas que faltan` : `${j.nombre} ya no sale en las rondas que faltan`, Boolean(hecho.aviso));
+    } catch (err) { avisar(err.message, true); }
+    return repintar();
+  }
   if (que === 'llego') return llegoVentana(r, id);
   if (que === 'cuenta') {
     try { const { cuenta } = await api.cuenta(id); alAbrirCuenta?.(cuenta); } catch (err) { avisar(err.message, true); }
@@ -547,7 +560,10 @@ async function llegoVentana(r, jugadorId) {
     // almacén sepa qué se fue, aunque no se cobre.
     // Sólo las que no cuestan más que la reta (el servidor también lo revisa):
     // así no se va de cortesía una botella de vino.
-    const bebidas = estado.menu.productos.filter((p) => ['Bebidas', 'Refrescos'].includes(p.familia) && (r.cobro !== 'fijo' || p.precio <= r.precio));
+    // Si en ⚙️ Precios y reglas se escogió cuáles entran, sólo ésas.
+    const escogidas = config().bebidasReta ?? [];
+    const bebidas = estado.menu.productos.filter((p) => (escogidas.length ? escogidas.includes(p.id) : ['Bebidas', 'Refrescos'].includes(p.familia))
+      && (r.cobro !== 'fijo' || p.precio <= r.precio));
     productoId = await ventana({
       titulo: `${j.nombre} llegó · ¿qué bebida de cortesía?`,
       cuerpo: `<p class="poco">Se anota de cortesía en su cuenta. Lo demás que pida se cobra normal.</p>

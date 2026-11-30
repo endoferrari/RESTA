@@ -371,7 +371,7 @@ function htmlInscripcion(t) {
         <thead><tr><th>#</th><th>Pareja</th><th>Nivel</th><th>${t.tipo === 'liga' ? 'División' : 'Grupo'}</th><th>Inscripción</th><th></th></tr></thead>
         <tbody>${inscritas.map((p, i) => `<tr>
           <td>${i + 1}</td>
-          <td>${operar() ? `<button class="enlace" data-t="renombrar" data-id="${p.id}">${esc(p.nombre)}</button>` : esc(p.nombre)}</td>
+          <td>${operar() ? `<button class="enlace" data-t="renombrar" data-id="${p.id}">${esc(p.nombre)}</button>` : esc(p.nombre)}${p.retirada ? ' <span class="chip chip-pala">se retiró</span>' : ''}</td>
           <td><select class="campo mini" data-nivel="${p.id}" ${operar() ? '' : 'disabled'}>${[1, 2, 3, 4, 5].map((k) =>
             `<option value="${k}" ${p.nivel === k ? 'selected' : ''}>${'★'.repeat(k)}</option>`).join('')}</select></td>
           <td>${nGrupos ? `<select class="campo mini" data-grupo="${p.id}" ${enIns ? '' : 'disabled'}>
@@ -380,7 +380,9 @@ function htmlInscripcion(t) {
           <td>${p.pago ? '<span class="chip chip-juego">pagó</span>'
             : p.cuentaId && !p.cuentaCancelada && p.precio != null ? `<button class="btn btn-chico" data-t="cuenta" data-id="${p.cuentaId}">⛓ Ver su cuenta · ${formatear(p.precio ?? t.cuota)}</button>`
             : operar() ? `<button class="btn btn-chico btn-verde" data-t="cobrar" data-id="${p.id}">Cobrar ${formatear(t.cuota)}</button>` : '<span class="poco">sin cuenta</span>'}</td>
-          <td>${enIns && !p.pago ? `<button class="btn btn-chico" data-t="baja" data-id="${p.id}" aria-label="Dar de baja">✕</button>` : ''}</td>
+          <td>${enIns && !p.pago ? `<button class="btn btn-chico" data-t="baja" data-id="${p.id}" aria-label="Dar de baja">✕</button>` : ''}
+            ${!enIns && operar() && ['grupos', 'copas'].includes(t.estado) ? `<button class="btn btn-chico" data-t="suplente" data-id="${p.id}">🔁 Suplente</button>
+              <button class="btn btn-chico" data-t="${p.retirada ? 'regreso-pareja' : 'retirar'}" data-id="${p.id}">${p.retirada ? '↩ Regresó' : 'Se retiró'}</button>` : ''}</td>
         </tr>`).join('')}</tbody></table></div>`
         : '<p class="poco">Todavía no hay parejas. Pégalas a la derecha, una por renglón.</p>'}
       ${bajas.length ? `<p class="poco">Dadas de baja: ${bajas.map((p) => esc(p.nombre)).join(' · ')}</p>` : ''}
@@ -600,6 +602,31 @@ async function alTocar(e) {
     if (!nuevo) return;
     const [j1, ...resto] = nuevo.split(/\s+y\s+|\s*\/\s*/i);
     return mandar(`/api/torneos/${t.id}/pareja`, { parejaId: id, jugador1: j1, jugador2: resto.join(' ') }, 'Nombres corregidos');
+  }
+  if (que === 'suplente') {
+    const p = t.parejas.find((x) => x.id === id);
+    const nuevo = await pedirTexto(`Suplente en «${p.nombre}»`,
+      'Escribe cómo queda la pareja, con «y» en medio. Lo que ya jugaron se queda a nombre de quien lo jugó; lo que falta lo juega la pareja nueva.', { valor: p.nombre });
+    if (!nuevo || nuevo.trim() === p.nombre) return;
+    const [j1, ...resto] = nuevo.split(/\s+y\s+|\s*\/\s*/i);
+    return mandar(`/api/torneos/${t.id}/pareja`, { parejaId: id, jugador1: j1, jugador2: resto.join(' '), suplente: true }, 'Suplente anotado: lo ya jugado no cambia de dueño');
+  }
+  if (que === 'retirar' || que === 'regreso-pareja') {
+    const p = t.parejas.find((x) => x.id === id);
+    if (que === 'regreso-pareja') return mandar(`/api/torneos/${t.id}/retirar`, { parejaId: id, regreso: true }, `${p.nombre} regresó: sus partidos vuelven a quedar pendientes`);
+    if (await confirmar(`${esc(p.nombre)} se retira`,
+      `Los partidos que le faltan se dan por ganados al rival <b>11–0</b> (cuentan para la tabla, no para el ranking), y ya no clasifica a ${t.tipo === 'liga' ? 'la liguilla' : 'las copas'}. Lo que ya jugó se queda. Su cuenta no se toca.<br><br>Si sólo falta uno de los dos, mejor usa «🔁 Suplente».`, 'Se retira')) {
+      return mandar(`/api/torneos/${t.id}/retirar`, { parejaId: id }, `${p.nombre} se retiró`);
+    }
+    return;
+  }
+  if (que === 'posponer') {
+    const j = Number(b.dataset.v);
+    if (await confirmar(`Posponer la jornada ${j}`,
+      `La jornada ${j} y todas las que siguen${t.ligaLiguilla ? ' (y la liguilla)' : ''} se recorren ${t.ligaCada === 7 ? 'una semana' : `${t.ligaCada} días`}. Las canchas de las fechas viejas quedan libres y se apartan las nuevas.`, 'Posponer')) {
+      return mandar(`/api/torneos/${t.id}/posponer`, { jornada: j }, `Jornada ${j} pospuesta: revisa las fechas nuevas y avisa en el grupo`);
+    }
+    return;
   }
   if (que === 'baja') {
     const p = t.parejas.find((x) => x.id === id);
@@ -899,7 +926,7 @@ function htmlMarcador(p) {
   const lado = (l, nombre, puntos, gano) => `<div class="lado-marcador ${gano ? 'gano' : ''}"><span>${esc(nombre)}</span>
     <input class="campo puntos" inputmode="numeric" data-marcador="${p.id}" data-lado="${l}" value="${puntos ?? ''}" ${edita ? '' : 'disabled'} aria-label="Puntos de ${esc(nombre)}"></div>`;
   return `<div class="marcador-torneo ${p.jugado ? 'jugado' : ''}">
-    <div class="marcador-cabeza"><b>${nombreCancha(p.cancha)}</b><span class="chip chip-res">${esc(p.etiqueta)}</span>${p.jugado ? '<span class="chip chip-juego">✔</span>' : ''}</div>
+    <div class="marcador-cabeza"><b>${nombreCancha(p.cancha)}</b><span class="chip chip-res">${esc(p.etiqueta)}</span>${p.wo ? '<span class="chip chip-pala">no se jugó · retiro</span>' : p.jugado ? '<span class="chip chip-juego">✔</span>' : ''}</div>
     ${lado('a', p.nombreA, p.puntosA, p.jugado && p.puntosA > p.puntosB)}
     ${lado('b', p.nombreB, p.puntosB, p.jugado && p.puntosB > p.puntosA)}
   </div>`;
@@ -1162,7 +1189,9 @@ function htmlCalendarioLiga(t, r, enIns, vivo, sel, ultimo) {
   let jornada = 0;
   const filas = r.lista.map((k) => {
     const cabeza = k.jornada !== jornada
-      ? `<tr class="jornada-liga"><th colspan="${t.canchas.length + 1}">Jornada ${k.jornada} · ${esc(k.fechaTexto)}</th></tr>` : '';
+      ? `<tr class="jornada-liga"><th colspan="${t.canchas.length + 1}">Jornada ${k.jornada} · ${esc(k.fechaTexto)}
+          ${operar() && t.estado !== 'copas' && !r.partidos.some((x) => x.jornada >= k.jornada && x.jugado && !x.wo)
+            ? ` <button class="btn btn-chico" data-t="posponer" data-v="${k.jornada}">⏭ Posponer</button>` : ''}</th></tr>` : '';
     jornada = k.jornada;
     return cabeza + filaRol(t, k);
   }).join('');
