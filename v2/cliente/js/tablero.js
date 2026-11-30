@@ -95,11 +95,11 @@ function pintarReta(r) {
   const tabla = r.tabla.length
     ? `<table><thead><tr><th>#</th><th>${r.formato === 'parejas' ? 'Pareja' : 'Jugador'}</th><th>PJ</th><th>Dif</th><th style="text-align:right">G</th></tr></thead><tbody>${
       r.tabla.slice(0, 10).map((x, i) => `<tr class="p${i + 1}"><td class="n">${i + 1}</td><td>${esc(x.nombre)}</td><td>${x.jugados}</td><td>${x.diferencia > 0 ? '+' : ''}${x.diferencia}</td><td class="g">${x.ganados}</td></tr>`).join('')}</tbody></table>`
-    : `<p class="tb-descansan">La tabla aparece con los primeros marcadores. ${r.jugadores} jugadores anotados.</p>`;
+    : `<p class="tb-descansan">${r.marcadores === false ? 'Hoy se juega sin marcadores.' : 'La tabla aparece con los primeros marcadores.'} ${r.jugadores} jugadores anotados.</p>`;
 
   $('tb-cuerpo').innerHTML = `
-    <div class="tb-ronda"><div class="tb-ronda-num"><small>${r.partido === 'tiempo' ? `partidos de ${r.minutos} min` : `partidos a ${r.puntos} puntos`}</small>
-      ${r.estado === 'jugando' ? `Ronda ${r.rondaActual} de ${r.totalRondas}` : r.estado === 'abierta' ? `${hora(r.inicio)} a ${hora(r.fin)}` : 'Resultados'}</div>${cronoHtml}</div>
+    <div class="tb-ronda"><div class="tb-ronda-num"><small>${r.organiza === 'libre' ? (r.ronda ? 'últimos partidos' : 'organícense entre ustedes') : r.partido === 'tiempo' ? `partidos de ${r.minutos} min` : `partidos a ${r.puntos} puntos`}</small>
+      ${r.estado === 'jugando' ? (r.organiza === 'libre' ? 'Juego libre' : `Ronda ${r.rondaActual} de ${r.totalRondas}`) : r.estado === 'abierta' ? `${hora(r.inicio)} a ${hora(r.fin)}` : 'Resultados'}</div>${cronoHtml}</div>
     <div class="tb-grid"><div class="tb-izq">
       ${canchas ? `<div class="tb-canchas" style="--n:${n}">${canchas}</div>` : ''}
       ${sigue}

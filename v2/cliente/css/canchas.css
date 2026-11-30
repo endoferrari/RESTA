@@ -580,3 +580,11 @@ input[type="date"].campo.corto { min-width: 160px; }
 @media (max-width: 1200px) { .dos-cajas.cuentas-torneo { grid-template-columns: 1fr; } }
 /* Los otros nombres de un jugador (uniones) se guardan en minúsculas. */
 .ficha-ranking [data-k="separar"] { text-transform: capitalize; }
+
+/* Reta libre: anotar un partido que los jugadores armaron solos. */
+.partido-libre { display: grid; gap: 8px; margin: 10px 0; }
+.lado-libre { display: grid; grid-template-columns: 1fr 1fr 72px; gap: 8px; align-items: center; }
+.lado-libre .pts { width: 100%; min-height: 46px; text-align: center; font-weight: 800; font-size: 1.1rem;
+  border: 1px solid var(--linea); border-radius: 10px; background: var(--tarjeta); color: var(--tinta); }
+.partido-reta .pcab { display: flex; justify-content: space-between; align-items: center; }
+@media (max-width: 560px) { .lado-libre { grid-template-columns: 1fr 72px; } .lado-libre select:nth-child(2) { grid-column: 1; } }
