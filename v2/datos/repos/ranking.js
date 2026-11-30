@@ -10,6 +10,7 @@ import { base, enTransaccion } from '../conexion.js';
 import { anotarEvento } from './eventos.js';
 import { plano } from '../../nucleo/retas.js';
 import { calcularRanking, claveDe, PUNTOS } from '../../nucleo/ranking.js';
+import { tablaDeGrupo, podioDeLiga } from '../../nucleo/torneos.js';
 
 function alto(mensaje) {
   const e = new Error(mensaje);
@@ -109,23 +110,22 @@ function extras(desde) {
        AND r.fecha >= ?`).all(desde)) {
     out.push({ fecha: j.fecha, nombre: j.nombre, puntos: PUNTOS.reta, motivo: `Fue a ${j.titulo}`, tipo: 'reta' });
   }
+  // «Jugó el torneo»: a quien jugó al menos un partido de verdad (con
+  // marcador, no regalado por un retiro). Los nombres salen de lo guardado
+  // con cada marcador; los partidos de antes de que se guardaran, con la
+  // pareja como está hoy. Antes se le daban a toda pareja inscrita, y un
+  // suplente anotado después de jugarlo todo se llevaba los 5 puntos sin
+  // haber pisado la cancha. El lesionado al que sustituyó sí los conserva.
   const yaContado = new Set();
   for (const p of base().prepare(`
-    SELECT p.torneo_id, p.jugador1, p.jugador2, t.nombre, t.fecha1, t.tipo FROM torneos_parejas p JOIN torneos t ON t.id = p.torneo_id
-     WHERE p.estado = 'inscrita' AND t.estado IN ('grupos','copas','cerrado') AND t.fecha1 >= ?`).all(desde)) {
-    for (const n of [p.jugador1, p.jugador2].filter(Boolean)) {
-      yaContado.add(`${p.torneo_id}|${plano(n)}`);
-      out.push({ fecha: p.fecha1, nombre: n, puntos: PUNTOS.torneo, motivo: `Jugó ${p.tipo === 'liga' ? 'la liga' : 'el torneo'} ${p.nombre}`, tipo: 'torneo' });
-    }
-  }
-  // A quien jugó y después lo sustituyeron (se lesionó) también le cuenta
-  // haber jugado el torneo: su nombre ya no está en la pareja, pero sí en
-  // los partidos que jugó.
-  for (const p of base().prepare(`
-    SELECT p.torneo_id, p.nombres_a, p.nombres_b, t.nombre, t.fecha1, t.tipo FROM torneos_partidos p JOIN torneos t ON t.id = p.torneo_id
-     WHERE p.wo = 0 AND p.puntos_a IS NOT NULL AND (p.nombres_a IS NOT NULL OR p.nombres_b IS NOT NULL)
-       AND t.estado IN ('grupos','copas','cerrado') AND t.fecha1 >= ?`).all(desde)) {
-    for (const n of [...(nombresGuardados(p.nombres_a) ?? []), ...(nombresGuardados(p.nombres_b) ?? [])]) {
+    SELECT p.torneo_id, p.nombres_a, p.nombres_b, t.nombre, t.fecha1, t.tipo,
+           a.jugador1 AS a1, a.jugador2 AS a2, b.jugador1 AS b1, b.jugador2 AS b2
+      FROM torneos_partidos p JOIN torneos t ON t.id = p.torneo_id
+      JOIN torneos_parejas a ON a.id = p.pareja_a JOIN torneos_parejas b ON b.id = p.pareja_b
+     WHERE p.wo = 0 AND p.puntos_a IS NOT NULL AND p.puntos_b IS NOT NULL
+       AND t.estado IN ('grupos','copas','cerrado') AND t.fecha1 >= ?
+     ORDER BY p.id`).all(desde)) {
+    for (const n of [...(nombresGuardados(p.nombres_a) ?? [p.a1, p.a2]), ...(nombresGuardados(p.nombres_b) ?? [p.b1, p.b2])].filter(Boolean)) {
       const k = `${p.torneo_id}|${plano(n)}`;
       if (yaContado.has(k)) continue;
       yaContado.add(k);
@@ -150,6 +150,65 @@ function extras(desde) {
     const copa = f.tipo === 'liga' ? 'de la liga' : NOMBRE_COPA[f.fase];
     for (const n of campeon.filter(Boolean)) out.push({ fecha: f.fecha, nombre: n, puntos: pc, motivo: `🏆 Campeón ${copa} · ${f.nombre}`, trofeo: true, tipo: 'torneo' });
     for (const n of sub.filter(Boolean)) out.push({ fecha: f.fecha, nombre: n, puntos: ps, motivo: `🥈 Subcampeón ${copa} · ${f.nombre}`, tipo: 'torneo' });
+  }
+  out.push(...campeonesDeLiga(desde));
+  return out;
+}
+
+/**
+ * «Es liga, no liguilla» (Rosendo): una liga que se cerró sin liguilla tiene
+ * campeón, el 1.º de la tabla, con los mismos puntos que una copa. Con
+ * divisiones, la A paga como Oro, la B como Plata y la C en adelante como
+ * Bronce (`copaDeDivision()`). La tabla se arma aquí cada vez desde los
+ * marcadores, como todo el ranking: nada se apunta aparte, así corregir un
+ * marcador cambia al campeón solo.
+ *
+ * El trofeo es de quien jugó con esa pareja al menos un partido de la liga
+ * (nombres guardados con cada marcador), no de un suplente que se anotó
+ * cuando ya no quedaba nada por jugar.
+ */
+function campeonesDeLiga(desde) {
+  const out = [];
+  const ligas = base().prepare(`
+    SELECT t.* FROM torneos t
+     WHERE t.tipo = 'liga' AND t.estado = 'cerrado'
+       AND NOT EXISTS (SELECT 1 FROM torneos_partidos x WHERE x.torneo_id = t.id AND x.fase <> 'grupos')`).all();
+  for (const t of ligas) {
+    const parejas = base().prepare("SELECT * FROM torneos_parejas WHERE torneo_id = ? AND estado = 'inscrita' AND grupo IS NOT NULL").all(t.id);
+    const partidos = base().prepare("SELECT * FROM torneos_partidos WHERE torneo_id = ? AND fase = 'grupos'").all(t.id);
+    if (!parejas.length || !partidos.length) continue;
+    // El día del campeón es el de la última jornada que se jugó.
+    const fecha = partidos.map((p) => fechaDePartido({ ...p, tipo: 'liga', fecha1: t.fecha1, liga_cada: t.liga_cada, liga_pausas: t.liga_pausas }))
+      .sort().at(-1);
+    if (fecha < desde) continue;
+    const numeros = [...new Set(parejas.map((p) => p.grupo))].sort((x, y) => x - y);
+    const tablas = numeros.map((numero) => ({
+      numero,
+      filas: tablaDeGrupo(
+        parejas.filter((p) => p.grupo === numero).map((p) => ({ id: p.id, nombre: p.jugador1, desempate: p.desempate })),
+        partidos.filter((p) => p.llave === numero).map((p) => ({ a: p.pareja_a, b: p.pareja_b, puntosA: p.puntos_a, puntosB: p.puntos_b })),
+      ),
+    }));
+    const retiradas = new Set(parejas.filter((p) => p.retirada).map((p) => p.id));
+    const porId = new Map(parejas.map((p) => [p.id, p]));
+    // Quién jugó con cada pareja: de lo guardado con los marcadores.
+    const jugaron = (id) => {
+      const nombres = new Map();
+      for (const p of partidos.filter((x) => !x.wo && x.puntos_a != null && (x.pareja_a === id || x.pareja_b === id))) {
+        const q = porId.get(id);
+        const suyos = nombresGuardados(p.pareja_a === id ? p.nombres_a : p.nombres_b) ?? [q.jugador1, q.jugador2];
+        for (const n of suyos.filter(Boolean)) if (!nombres.has(plano(n))) nombres.set(plano(n), n);
+      }
+      if (!nombres.size) return [porId.get(id).jugador1, porId.get(id).jugador2].filter(Boolean);
+      return [...nombres.values()];
+    };
+    const varias = tablas.length > 1;
+    for (const d of podioDeLiga(tablas, retiradas)) {
+      const [pc, ps] = PUNTOS.copa[d.copa];
+      const cual = varias ? `de la División ${String.fromCharCode(64 + d.numero)}` : 'de la liga';
+      if (d.campeon) for (const n of jugaron(d.campeon.id)) out.push({ fecha, nombre: n, puntos: pc, motivo: `🏆 Campeón ${cual} · ${t.nombre}`, trofeo: true, tipo: 'torneo' });
+      if (d.subcampeon) for (const n of jugaron(d.subcampeon.id)) out.push({ fecha, nombre: n, puntos: ps, motivo: `🥈 Subcampeón ${cual} · ${t.nombre}`, tipo: 'torneo' });
+    }
   }
   return out;
 }

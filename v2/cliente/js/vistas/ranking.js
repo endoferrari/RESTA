@@ -73,7 +73,7 @@ function htmlInterior() {
       <input id="ranking-buscar" class="campo" placeholder="Buscar jugador…" value="${esc(K.buscar)}">
       ${operar() ? '<button class="btn" data-k="alta">＋ Jugador nuevo con su nivel</button>' : ''}
     </div>
-    <p class="poco"><b>Puntos</b> (lo que se presume): ganar 3 · perder 1 · ir a una reta 2 · jugar un torneo 5 · campeón de Oro 30, Plata 20, Bronce 12 (subcampeón 20, 12, 6). Nunca bajan.
+    <p class="poco"><b>Puntos</b> (lo que se presume): ganar 3 · perder 1 · ir a una reta 2 · jugar un torneo o liga 5 (con al menos un partido jugado) · campeón de Oro 30, Plata 20, Bronce 12 (subcampeón 20, 12, 6). En una liga sin liguilla gana el 1.º de la tabla: la división A cuenta como Oro, la B como Plata y la C como Bronce. Nunca bajan.
       <b>Nivel ★</b> (para armar canchas parejas): sube al ganar y baja al perder; sube más si le ganas a alguien mejor. Con menos de 5 partidos todavía es «nuevo».</p>
     <div class="ranking-cuerpo"><div id="ranking-tabla">${htmlTabla()}</div><aside class="ficha-ranking">${htmlFicha()}</aside></div>`;
 }

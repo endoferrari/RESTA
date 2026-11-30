@@ -150,9 +150,13 @@ export function cuentasDelTorneo(t) {
   const porPareja = sumar((t.incluye ?? []).map((x) => (x.costo ?? 0) * (x.por === 'pareja' ? 1 : 2)));
   const incluido = porPareja * n;
   // Sólo los premios de las copas que de verdad se juegan con esas parejas
-  // (con 12 no hay Bronce y no se paga su premio).
+  // (con 12 no hay Bronce y no se paga su premio). En una liga sin liguilla
+  // (`veces`), cada lista se paga tantas veces como divisiones la usan: con 4
+  // divisiones la de Bronce va a la C y a la D.
   const copas = t.copas ?? { oro: 1, plata: 1, bronce: 1 };
-  const premios = sumar(Object.entries(t.premios ?? {}).filter(([c]) => c === 'oro' || copas[c]).flatMap(([, l]) => l).map((x) => x.monto ?? 0));
+  const premios = t.veces
+    ? sumar(Object.entries(t.premios ?? {}).map(([c, l]) => sumar(l.map((x) => x.monto ?? 0)) * (t.veces[c] ?? 0)))
+    : sumar(Object.entries(t.premios ?? {}).filter(([c]) => c === 'oro' || copas[c]).flatMap(([, l]) => l).map((x) => x.monto ?? 0));
   const otros = sumar((t.otros ?? []).map((x) => x.monto ?? 0));
   const renta = Math.max(0, Math.trunc(t.renta ?? 0));
   const costos = incluido + premios + otros + renta;
@@ -179,26 +183,65 @@ export function cuentasDelTorneo(t) {
  * $100 para no andar dando monedas; lo que se pierda en el redondeo se le
  * suma al campeón de Oro, para que la bolsa anunciada sea exacta.
  */
-export function premiosPorPorcentaje(ingresos, pct, copas = { oro: 8, plata: 8, bronce: 4 }) {
+export function premiosPorPorcentaje(ingresos, pct, copas = { oro: 8, plata: 8, bronce: 4 }, veces = null) {
   const bolsa = Math.round((ingresos * pct) / 100);
   const cien = (c) => Math.floor(c / 10000) * 10000;
+  // `veces`: en una liga sin liguilla, cuántas divisiones cobran cada lista
+  // (`premiosPorDivision()`). Sin él, una por copa que se juegue.
+  const cuantas = (copa) => (veces ? veces[copa] ?? 0 : copa === 'oro' || copas[copa] ? 1 : 0);
   const reparto = [
     ['oro', '1.º', 35], ['oro', '2.º', 20],
     ['plata', '1.º', 20], ['plata', '2.º', 12],
     ['bronce', '1.º', 13],
   // Oro siempre: en una liga sin liguilla no hay copas (oro: 0) y sus premios
   // son los lugares de la tabla. Antes el atajo daba $0 a todos.
-  ].filter(([copa]) => copa === 'oro' || copas[copa]);
-  const totalPct = reparto.reduce((s, [, , p]) => s + p, 0);
+  ].filter(([copa]) => copa === 'oro' || cuantas(copa) > 0);
+  const totalPct = reparto.reduce((s, [copa, , p]) => s + p * Math.max(1, cuantas(copa)), 0);
   const premios = { oro: [], plata: [], bronce: [] };
   let repartido = 0;
   for (const [copa, lugar, p] of reparto) {
     const monto = cien((bolsa * p) / totalPct);
     premios[copa].push({ lugar, monto });
-    repartido += monto;
+    repartido += monto * Math.max(1, cuantas(copa));
   }
   if (premios.oro[0]) premios.oro[0].monto += cien(bolsa) - repartido;
   return premios;
+}
+
+/* ── La liga sin liguilla: cada división es su copa ───────────────────── */
+
+/**
+ * En una liga que se cierra sin liguilla no hay final: el campeón es el 1.º
+ * de la tabla («es liga, no liguilla», Rosendo). Con varias divisiones cada
+ * una es «su copa», con la misma escalera que las copas de un torneo: la A
+ * se lleva los premios y los puntos de Oro, la B los de Plata, y la C y las
+ * que sigan los de Bronce. Así nadie de una división de abajo gana más que
+ * uno de arriba. (La liguilla no tiene equivalencia por división: junta a
+ * los mejores de todas en una sola llave, que paga como Oro.)
+ */
+export function copaDeDivision(numero) {
+  return numero <= 1 ? 'oro' : numero === 2 ? 'plata' : 'bronce';
+}
+
+/** Cuántas divisiones cobran cada lista de premios en una liga sin liguilla de n divisiones. */
+export function premiosPorDivision(divisiones) {
+  const n = Math.max(1, Math.trunc(divisiones ?? 1));
+  return { oro: 1, plata: n >= 2 ? 1 : 0, bronce: Math.max(0, n - 2) };
+}
+
+/**
+ * Campeón y subcampeón de cada división: el 1.º y el 2.º de su tabla, sin
+ * contar a las que se retiraron (no terminaron la liga, igual que no
+ * clasifican a una liguilla aunque sus primeros partidos las dejen arriba).
+ *
+ * `tablas` = [{ numero, filas }] ya ordenadas (`tablaDeGrupo()`)
+ * `retiradas` = Set con los ids de las parejas retiradas
+ */
+export function podioDeLiga(tablas, retiradas = new Set()) {
+  return tablas.map((g) => {
+    const filas = g.filas.filter((f) => !retiradas.has(f.id));
+    return { numero: g.numero, copa: copaDeDivision(g.numero), campeon: filas[0] ?? null, subcampeon: filas[1] ?? null, filas };
+  });
 }
 
 /* ── El rol: quién juega en qué turno y en qué cancha ────────────────────── */
