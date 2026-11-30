@@ -80,13 +80,25 @@ function pintarReta(r) {
     : r.estado === 'abierta' ? `<div class="tb-crono">Empieza a las ${hora(r.inicio)}</div>`
     : '<div class="tb-crono">¡Terminó!</div>';
 
-  const canchas = ronda ? ronda.partidos.map((p) => {
+  // Reta libre: las canchas como van AHORA (quién está en cada lado y cuánto llevan).
+  const enVivo = r.vivo ? r.vivo.canchas.map((c) => {
+    const arriba = c.lugares.slice(0, 2).filter(Boolean), abajo = c.lugares.slice(2).filter(Boolean);
+    const g1 = c.p[0] > c.p[1], g2 = c.p[1] > c.p[0];
+    return `<div class="tb-cancha"><div class="tb-cancha-cab"><span>${esc(r.nombresCanchas[c.cancha] ?? `Cancha ${c.cancha}`)}</span><span>${c.minutos != null ? `${c.minutos} min` : '🏓'}</span></div>
+      ${arriba.length || abajo.length
+        ? `${equipo(arriba.length ? arriba : ['—'], r.marcadores === false ? '' : c.p[0], g1)}${equipo(abajo.length ? abajo : ['—'], r.marcadores === false ? '' : c.p[1], g2)}`
+        : '<div class="tb-equipo"><span class="tb-nombres">Libre</span><span class="tb-pts"></span></div>'}</div>`;
+  }).join('') : null;
+  const canchas = enVivo ?? (ronda ? ronda.partidos.map((p) => {
     const g1 = p.puntos1 != null && p.puntos1 > p.puntos2, g2 = p.puntos2 != null && p.puntos2 > p.puntos1;
     return `<div class="tb-cancha"><div class="tb-cancha-cab"><span>${esc(r.nombresCanchas[p.cancha] ?? `Cancha ${p.cancha}`)}</span><span>🏓</span></div>
       ${equipo(p.equipo1, p.puntos1, g1)}${equipo(p.equipo2, p.puntos2, g2)}</div>`;
-  }).join('') : '';
+  }).join('') : '');
 
-  const sigue = r.siguiente
+  const sigue = r.vivo
+    ? (r.vivo.fila.length ? `<div class="tb-sigue" style="--n:${n}"><h3>Siguen</h3><ul>${r.vivo.fila.map((x, k) => `<li>${k + 1}. ${esc(x)}</li>`).join('')}</ul>
+      ${r.vivo.esperan > r.vivo.fila.length ? `<div class="tb-descansan">y ${r.vivo.esperan - r.vivo.fila.length} más esperando</div>` : ''}</div>` : '')
+    : r.siguiente
     ? `<div class="tb-sigue" style="--n:${n}"><h3>${r.estado === 'abierta' ? 'Primera ronda' : 'Siguiente ronda'}</h3><ul>${r.siguiente.partidos.map((p) =>
       `<li>${esc(p.equipo1.join(' y '))}<small>contra ${esc(p.equipo2.join(' y '))} · ${esc(r.nombresCanchas[p.cancha] ?? '')}</small></li>`).join('')}</ul>
       ${r.siguiente.descansan?.length ? `<div class="tb-descansan">🪑 Descansan: ${r.siguiente.descansan.map(esc).join(', ')}</div>` : ''}</div>`
@@ -95,11 +107,11 @@ function pintarReta(r) {
   const tabla = r.tabla.length
     ? `<table><thead><tr><th>#</th><th>${r.formato === 'parejas' ? 'Pareja' : 'Jugador'}</th><th>PJ</th><th>Dif</th><th style="text-align:right">G</th></tr></thead><tbody>${
       r.tabla.slice(0, 10).map((x, i) => `<tr class="p${i + 1}"><td class="n">${i + 1}</td><td>${esc(x.nombre)}</td><td>${x.jugados}</td><td>${x.diferencia > 0 ? '+' : ''}${x.diferencia}</td><td class="g">${x.ganados}</td></tr>`).join('')}</tbody></table>`
-    : `<p class="tb-descansan">La tabla aparece con los primeros marcadores. ${r.jugadores} jugadores anotados.</p>`;
+    : `<p class="tb-descansan">${r.marcadores === false ? 'Hoy se juega sin marcadores.' : 'La tabla aparece con los primeros marcadores.'} ${r.jugadores} jugadores anotados.</p>`;
 
   $('tb-cuerpo').innerHTML = `
-    <div class="tb-ronda"><div class="tb-ronda-num"><small>${r.partido === 'tiempo' ? `partidos de ${r.minutos} min` : `partidos a ${r.puntos} puntos`}</small>
-      ${r.estado === 'jugando' ? `Ronda ${r.rondaActual} de ${r.totalRondas}` : r.estado === 'abierta' ? `${hora(r.inicio)} a ${hora(r.fin)}` : 'Resultados'}</div>${cronoHtml}</div>
+    <div class="tb-ronda"><div class="tb-ronda-num"><small>${r.organiza === 'libre' ? 'todos contra todos' : r.partido === 'tiempo' ? `partidos de ${r.minutos} min` : `partidos a ${r.puntos} puntos`}</small>
+      ${r.estado === 'jugando' ? (r.organiza === 'libre' ? 'Juego libre' : `Ronda ${r.rondaActual} de ${r.totalRondas}`) : r.estado === 'abierta' ? `${hora(r.inicio)} a ${hora(r.fin)}` : 'Resultados'}</div>${cronoHtml}</div>
     <div class="tb-grid"><div class="tb-izq">
       ${canchas ? `<div class="tb-canchas" style="--n:${n}">${canchas}</div>` : ''}
       ${sigue}

@@ -303,3 +303,113 @@ test('si el bar cierra de madrugada, un torneo puede acabar después de la media
   assert.ok(res.some((q) => q.fin > 24 * 60), 'y sus canchas quedan apartadas hasta esa hora, en la misma noche');
   C.guardarConfig({ config: { ...C.leerConfig(), cierra: 24 * 60 }, usuario: CAJA });
 });
+
+/* ── Retas donde se organizan solos (30-nov-2026) ──────────────────────── */
+
+test('reta libre: no lleva rondas, empieza con quien llegó, y los partidos se anotan cuando los dictan', () => {
+  const r = R.crearReta({ fecha: '2026-12-13', inicio: h(8), fin: h(10), canchas: [1, 2], max: 12, precio: 15000,
+    organiza: 'libre', marcadores: true, usuario: CAJA, ahora: a(1, 10) });
+  assert.equal(r.organiza, 'libre');
+  assert.match(r.textos.invitacion, /Juego libre/);
+  let x = R.guardarLista({ id: r.id, texto: chat(['Ana: yo', 'Beto: yo', 'Caro: yo', 'Dani: yo']), usuario: CAJA }).reta;
+  assert.throws(() => R.empezarReta({ id: r.id, usuario: CAJA }), /no llega nadie/);
+  for (const j of x.jugadores) R.llego({ id: r.id, jugadorId: j.id, usuario: CAJA });
+  assert.throws(() => R.armarRondas({ id: r.id, usuario: CAJA }), /se organizan solos/);
+  x = R.empezarReta({ id: r.id, usuario: CAJA, ahora: a(13, 8) });
+  assert.equal(x.estado, 'jugando');
+  assert.equal(x.llegaron, 4, 'las cuentas se abrieron igual que siempre');
+  assert.equal(R.buscarReta(r.id, a(13, 8, 10)).cronometro.segundos, 600);
+  x = R.anotarPartido({ id: r.id, equipo1: ['Ana', 'Beto'], equipo2: ['Caro', 'Dani'], puntos1: 11, puntos2: 7, cancha: 2, usuario: CAJA });
+  assert.equal(x.partidosLibres.length, 1);
+  assert.equal(x.tabla.find((f) => f.nombre === 'Ana').ganados, 1);
+  assert.throws(() => R.anotarPartido({ id: r.id, equipo1: ['Ana'], equipo2: ['Fantasma'], puntos1: 11, puntos2: 2, usuario: CAJA }), /no está en la lista/);
+  assert.throws(() => R.anotarPartido({ id: r.id, equipo1: ['Ana', 'Beto'], equipo2: ['Ana', 'Dani'], puntos1: 11, puntos2: 2, usuario: CAJA }), /dos veces/);
+  // La tele enseña «juego libre» con el último partido, sin dinero.
+  const tele = R.tablero(a(13, 8, 20)).reta;
+  assert.equal(tele.organiza, 'libre');
+  assert.equal(tele.ronda.partidos.length, 1);
+  assert.equal(tele.siguiente, null);
+  x = R.quitarPartido({ id: r.id, partidoId: x.partidosLibres[0].id, usuario: CAJA });
+  assert.equal(x.partidosLibres.length, 0);
+  assert.equal(R.cerrarReta({ id: r.id, usuario: CAJA }).estado, 'cerrada');
+});
+
+test('reta libre sin marcadores: sólo lista, llegadas y cuentas', () => {
+  const r = R.crearReta({ fecha: '2026-12-14', inicio: h(8), fin: h(10), canchas: [1], max: 12, precio: 10000,
+    organiza: 'libre', marcadores: false, usuario: CAJA, ahora: a(1, 10) });
+  let x = R.guardarLista({ id: r.id, texto: chat(['Uno: yo', 'Dos: yo']), usuario: CAJA }).reta;
+  for (const j of x.jugadores) x = R.llego({ id: r.id, jugadorId: j.id, usuario: CAJA });
+  x = R.empezarReta({ id: r.id, usuario: CAJA });
+  assert.equal(x.marcadores, false);
+  assert.throws(() => R.anotarPartido({ id: r.id, equipo1: ['Uno'], equipo2: ['Dos'], puntos1: 11, puntos2: 2, usuario: CAJA }), /sin marcadores/);
+  assert.ok(x.jugadores.every((j) => j.cuentaId && j.precio === 10000));
+});
+
+test('una reta normal sigue igual, y la raya de una lista pegada no queda en el nombre', () => {
+  const r = R.crearReta({ fecha: '2026-12-15', inicio: h(8), fin: h(10), canchas: [1], max: 12, usuario: CAJA, ahora: a(1, 10) });
+  assert.equal(r.organiza, 'resta');
+  assert.equal(r.marcadores, true);
+  const x = R.guardarLista({ id: r.id, texto: '1. - Oscar González\n2. - Carlos Ruiz.\n3. • Jesus R.', usuario: CAJA }).reta;
+  assert.deepEqual(x.jugadores.map((j) => j.nombre), ['Oscar González', 'Carlos Ruiz', 'Jesus R.']);
+});
+
+/* ── Las canchas en vivo de una reta (30-nov-2026) ─────────────────────── */
+
+test('canchas en vivo: poner, intercambiar, puntos con − y ＋, terminar y decidir quién se queda', () => {
+  const r = R.crearReta({ fecha: '2026-12-16', inicio: h(8), fin: h(10), canchas: [1, 2], max: 12, precio: 15000,
+    organiza: 'libre', marcadores: true, usuario: CAJA, ahora: a(1, 10) });
+  let x = R.guardarLista({ id: r.id, texto: chat(['V1: yo', 'V2: yo', 'V3: yo', 'V4: yo', 'V5: yo', 'V6: yo']), usuario: CAJA }).reta;
+  for (const j of x.jugadores) R.llego({ id: r.id, jugadorId: j.id, usuario: CAJA });
+  x = R.empezarReta({ id: r.id, usuario: CAJA, ahora: a(16, 8) });
+  assert.deepEqual(x.vivo.fila, ['V1', 'V2', 'V3', 'V4', 'V5', 'V6'], 'todos esperan, por orden de llegada');
+  const mover = (c) => R.moverVivo({ id: r.id, usuario: CAJA, ahora: a(16, 8, 5), ...c }).reta;
+  x = mover({ accion: 'acomodar' });
+  assert.deepEqual(x.vivo.canchas[0].lugares, ['V1', 'V2', 'V3', 'V4']);
+  assert.deepEqual(x.vivo.canchas[1].lugares, ['V5', 'V6', null, null]);
+  // Intercambiar a dos de canchas distintas, y poner a uno en un lugar libre.
+  x = mover({ accion: 'cambiar', a: 'V4', b: 'V5' });
+  assert.equal(x.vivo.canchas[0].lugares[3], 'V5');
+  assert.equal(x.vivo.canchas[1].lugares[0], 'V4');
+  x = mover({ accion: 'poner', nombre: 'V6', cancha: 2, lugar: 2 });
+  assert.deepEqual(x.vivo.canchas[1].lugares, ['V4', null, 'V6', null]);
+  // Puntos: no bajan de cero.
+  x = mover({ accion: 'punto', cancha: 1, lado: 0, delta: -1 });
+  assert.deepEqual(x.vivo.canchas[0].p, [0, 0]);
+  for (let i = 0; i < 11; i++) x = mover({ accion: 'punto', cancha: 1, lado: 0, delta: 1 });
+  for (let i = 0; i < 6; i++) x = mover({ accion: 'punto', cancha: 1, lado: 1, delta: 1 });
+  assert.deepEqual(x.vivo.canchas[0].p, [11, 6]);
+  // Termina: se anota el partido y se quedan los que ganaron (V1 y V2).
+  x = mover({ accion: 'terminar', cancha: 1, quedan: 'ganadores' });
+  assert.deepEqual(x.vivo.canchas[0].lugares, ['V1', 'V2', null, null]);
+  assert.deepEqual(x.vivo.canchas[0].p, [0, 0]);
+  assert.deepEqual(x.vivo.fila, ['V3', 'V5'], 'los que perdieron pasan al final de la fila');
+  assert.equal(x.partidosLibres.length, 1);
+  assert.equal(x.tabla.find((f) => f.nombre === 'V1').ganados, 1);
+  // «Le toca primero»: ellos deciden el orden.
+  x = mover({ accion: 'sigue', nombre: 'V5' });
+  assert.deepEqual(x.vivo.fila, ['V5', 'V3']);
+  // Quien se va deja su lugar solo; la tele ve las canchas y quién sigue, sin dinero.
+  R.seFue({ id: r.id, jugadorId: x.jugadores.find((j) => j.nombre === 'V2').id, usuario: CAJA });
+  x = R.buscarReta(r.id);
+  assert.deepEqual(x.vivo.canchas[0].lugares, ['V1', null, null, null]);
+  const tele = R.tablero(a(16, 8, 30)).reta;
+  assert.equal(tele.vivo.canchas.length, 2);
+  assert.deepEqual(tele.vivo.fila, ['V5', 'V3']);
+  assert.ok(!JSON.stringify(tele).includes('precio') && !JSON.stringify(tele).includes('cuenta'));
+  assert.throws(() => mover({ accion: 'poner', nombre: 'Colado', cancha: 1, lugar: 1 }), /no está en la reta/);
+});
+
+test('canchas en vivo en una reta con rondas: marcador con ＋ y cambiar a un jugador por el que descansa', () => {
+  const r = R.crearReta({ fecha: '2026-12-17', inicio: h(8), fin: h(10), canchas: [1], max: 12, precio: 15000, usuario: CAJA, ahora: a(1, 10) });
+  let x = R.guardarLista({ id: r.id, texto: chat(['R1: yo', 'R2: yo', 'R3: yo', 'R4: yo', 'R5: yo']), usuario: CAJA }).reta;
+  for (const j of x.jugadores) R.llego({ id: r.id, jugadorId: j.id, usuario: CAJA });
+  R.armarRondas({ id: r.id, usuario: CAJA });
+  x = R.empezarReta({ id: r.id, usuario: CAJA, ahora: a(17, 8) });
+  const p = x.rondas[0].partidos[0], descansa = x.rondas[0].descansan[0], sale = p.equipo1[0];
+  x = R.moverVivo({ id: r.id, accion: 'cambiar', a: sale, b: descansa, ronda: 1, usuario: CAJA }).reta;
+  assert.equal(x.rondas[0].partidos[0].equipo1[0], descansa);
+  assert.deepEqual(x.rondas[0].descansan, [sale]);
+  x = R.moverVivo({ id: r.id, accion: 'punto', partidoId: p.id, lado: 1, delta: 1, ronda: 1, usuario: CAJA }).reta;
+  assert.deepEqual([x.rondas[0].partidos[0].puntos1, x.rondas[0].partidos[0].puntos2], [0, 1]);
+  assert.throws(() => R.moverVivo({ id: r.id, accion: 'terminar', cancha: 1, usuario: CAJA }), /lo demás lo arma RESTA/);
+});

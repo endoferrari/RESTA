@@ -69,7 +69,8 @@ export function leerChat(texto, { formato = 'individual', max = 18, ignorar = []
   const res = { dentro: [], espera: [], bajas: [], repetidos: [], dudas: [], personas: 0 };
 
   const alta = (nombre, pareja, origen) => {
-    nombre = String(nombre).replace(/\s*\(con [^)]*\)\s*$/i, '').trim();
+    // «- Oscar González» o «• Ana»: la raya de una lista pegada no es parte del nombre.
+    nombre = String(nombre).replace(/^[\s\-–—•*·]+/, '').replace(/\s*\(con [^)]*\)\s*$/i, '').replace(/[\s,;]+$/, '').replace(/(?<=\p{L}{3})\.$/u, '').trim();
     const k = plano(nombre);
     if (!k) return;
     if (porClave.has(k)) {
@@ -395,7 +396,9 @@ export function textoInvitacion(reta, { negocio, fechaTexto, formatear }) {
     '',
     `📅 ${fechaTexto}`,
     `🕑 ${hora(reta.inicio)} a ${hora(reta.fin)} · ${reta.canchas.length} ${reta.canchas.length === 1 ? 'cancha' : 'canchas'}`,
-    `🎾 ${textoFormato(reta)}, ${textoPartido(reta)}`,
+    reta.organiza === 'libre'
+      ? `🎾 Juego libre: nos organizamos entre nosotros${reta.marcadores === false ? '' : ', con marcador'}`
+      : `🎾 ${textoFormato(reta)}, ${textoPartido(reta)}`,
     `💵 ${textoCobro(reta, formatear)}`,
     `👥 Máximo ${reta.max} jugadores`,
     '',
