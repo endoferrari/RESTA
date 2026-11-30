@@ -207,14 +207,23 @@ export function importeSeleccion(items, seleccionados) {
  * producto, la suma de los pagos NO da el total y la caja no cuadra.
  */
 export function totalDeSeleccion(cuenta, seleccionados) {
-  const { consumo, descuento, propina, total } = calcularCuenta(cuenta);
+  const { consumo, descuento, propina, total, restante } = calcularCuenta(cuenta);
   if (consumo === 0) return 0;
 
-  const parte = importeSeleccion(cuenta.items ?? [], seleccionados);
+  const items = cuenta.items ?? [];
+  const parte = importeSeleccion(items, seleccionados);
   if (parte === 0) return 0;
 
   // Si eligieron todo, devolvemos el total exacto y evitamos redondeos.
   if (parte === consumo) return total;
+
+  // Si con esto se cobra lo ÚLTIMO que quedaba pendiente, se cobra lo que
+  // falta, al centavo. Cada parte se redondea por su lado, y con $35 + $45 y
+  // $10 de descuento salían $30.62 + $39.37 = $69.99 de una cuenta de $70:
+  // la mesa se quedaba abierta debiendo un centavo y no dejaba cerrar la caja.
+  const ids = seleccionados instanceof Set ? seleccionados : new Set(seleccionados);
+  const pendientes = items.filter((i) => !i.cortesia && !i.pagado && importeLinea(i) > 0);
+  if (pendientes.length && pendientes.every((i) => ids.has(i.id))) return Math.max(0, restante);
 
   const proporcion   = parte / consumo;
   const suDescuento  = redondear(descuento * proporcion);

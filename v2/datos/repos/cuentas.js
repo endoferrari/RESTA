@@ -20,6 +20,7 @@
 
 import { base, enTransaccion } from '../conexion.js';
 import { calcularCuenta } from '../../nucleo/cuenta.js';
+import { MAXIMO_CENTAVOS, esValido, formatear } from '../../nucleo/dinero.js';
 import { anotarEvento } from './eventos.js';
 import { descontarPorCancelacion } from './almacen.js';
 import { leerAjuste } from './ajustes.js';
@@ -185,6 +186,29 @@ export function exigirAbierta(cuentaId) {
 }
 
 /**
+ * Si ya entró dinero a la cuenta, lo que se debe no puede quedar por DEBAJO
+ * de lo pagado: el bar terminaría debiéndole al cliente y la mesa no habría
+ * forma de cerrarla —no hay nada que cobrar, y «cerrar de cortesía» no aplica
+ * porque sí entró dinero—, así que tampoco se podría cerrar la caja.
+ *
+ * Pasaba con un descuento, una cortesía o un renglón quitado DESPUÉS de un
+ * pago parcial. Se llama al final del cambio, dentro de su transacción: si no
+ * cuadra, se deshace el cambio completo y se explica qué hacer.
+ */
+function cuidarLoPagado(cuentaId) {
+  const cuenta = buscarCuenta(cuentaId);
+  const { pagado, total } = cuenta.totales;
+  if (pagado > 0 && total < pagado) {
+    throw new Error(
+      `Ya se pagaron ${formatear(pagado)} y con este cambio la cuenta quedaría en ` +
+      `${formatear(total)}: se le estaría debiendo dinero al cliente. Primero deshaz ` +
+      'el último pago (Cobrar → Deshacer el último pago) y vuelve a cobrar.'
+    );
+  }
+  return cuenta;
+}
+
+/**
  * Anota un producto en la cuenta.
  *
  * El precio y el nombre se COPIAN del producto en este momento y ya no
@@ -205,7 +229,13 @@ export function anotarLinea({ cuentaId, productoId, detalle = '', cant = 1, usua
     if (!p) throw new Error('Ese producto ya no está en la carta.');
 
     const piezas = Math.trunc(cant);
-    if (!Number.isInteger(piezas) || piezas < 1) throw new Error('La cantidad no es válida.');
+    if (!Number.isSafeInteger(piezas) || piezas < 1) throw new Error('La cantidad no es válida.');
+    // Un renglón de más de $1,000,000 es un dedazo, no un pedido. Sin este
+    // freno se anotaban mil billones de cervezas y los totales dejaban de ser
+    // números exactos: ni el ticket ni el corte habrían cuadrado nunca.
+    if (!esValido(p.precio * piezas)) {
+      throw new Error(`¿${piezas} × ${p.nombre}? Esa cantidad no es razonable; revísala.`);
+    }
 
     // Con la comanda activa, un renglón que YA salió completo a barra/cocina
     // no se toca: lo nuevo se anota aparte hasta que se mande.
@@ -225,6 +255,9 @@ export function anotarLinea({ cuentaId, productoId, detalle = '', cant = 1, usua
     `).get(cuentaId, productoId, detalle ?? '', p.precio);
 
     if (igual) {
+      if (!esValido(p.precio * (igual.cant + piezas))) {
+        throw new Error(`¿${igual.cant + piezas} × ${p.nombre}? Esa cantidad no es razonable; revísala.`);
+      }
       base().prepare('UPDATE lineas SET cant = cant + ? WHERE id = ?').run(piezas, igual.id);
     } else {
       base().prepare(`
@@ -280,7 +313,12 @@ export function quitarLinea({ cuentaId, lineaId, cant = null, motivo = null, usu
     }
 
     const quitar = cant === null ? l.cant : Math.trunc(cant);
-    if (quitar < 1 || quitar > l.cant) throw new Error('La cantidad a quitar no es válida.');
+    // `!Number.isInteger`: un «dos» en vez de 2 pasaba las dos comparaciones
+    // (NaN no es menor ni mayor que nada) y tronaba en la base con un error
+    // que nadie en la caja entiende.
+    if (!Number.isInteger(quitar) || quitar < 1 || quitar > l.cant) {
+      throw new Error('La cantidad a quitar no es válida.');
+    }
 
     if (quitar === l.cant) {
       base().prepare('DELETE FROM lineas WHERE id = ?').run(lineaId);
@@ -294,6 +332,9 @@ export function quitarLinea({ cuentaId, lineaId, cant = null, motivo = null, usu
     }
 
     tocar(cuentaId);
+    // Desde Canchas (cancelar la reta, la baja del torneo) no se frena: aquí
+    // tumbaría la cancelación de TODA la reta por un solo jugador que ya abonó.
+    if (!desdeCanchas) cuidarLoPagado(cuentaId);
 
     // Aquí es donde queda el rastro: la línea desaparece de la cuenta, pero
     // no de la historia.
@@ -362,6 +403,18 @@ export function cancelarCuenta({ cuentaId, motivo, seConsumio = false, usuario }
     if (!motivo?.trim()) throw new Error('Escribe por qué se cancela la cuenta.');
 
     const cuenta = armar(fila);
+
+    // Con dinero ya cobrado, cancelar lo hacía desaparecer: el corte sólo
+    // cuenta los pagos de cuentas con ticket, así que esos pesos entraban al
+    // cajón y el corte nunca se enteraba (salía «sobran», o nadie notaba si
+    // alguien se los llevaba). Además la lista de canceladas decía «no se
+    // cobró» el total completo, aunque una parte sí se cobró.
+    if (cuenta.totales.pagado > 0) {
+      throw new Error(
+        `Esta cuenta ya tiene ${formatear(cuenta.totales.pagado)} cobrados. ` +
+        'Primero deshaz esos pagos (Cobrar → Deshacer el último pago) o cobra lo que falta.'
+      );
+    }
 
     // ── ¿Se lo tomaron o no? ──
     //
@@ -441,6 +494,7 @@ export function ponerCortesia({ cuentaId, lineaId, esCortesia, motivo = null, us
     );
 
     tocar(cuentaId);
+    cuidarLoPagado(cuentaId);
     anotarEvento({
       tipo: esCortesia ? 'linea.cortesia' : 'linea.cortesia.quitar',
       referencia: cuentaId, usuario,
@@ -467,6 +521,11 @@ export function ponerDescuento({ cuentaId, tipo, valor, motivo = null, usuario }
     exigirAbierta(cuentaId);
 
     const cantidad = Math.trunc(valor ?? 0);
+    // Un texto («diez») daba NaN, pasaba todas las comparaciones y tronaba en
+    // la base. Una cantidad de más de $1,000,000 es un dedazo.
+    if (!Number.isInteger(cantidad) || cantidad > MAXIMO_CENTAVOS) {
+      throw new Error('El descuento no es una cantidad válida.');
+    }
     if (cantidad < 0) throw new Error('El descuento no puede ser negativo.');
     if (cantidad > 0 && !['porcentaje', 'monto'].includes(tipo)) {
       throw new Error('El descuento tiene que ser por porcentaje o por cantidad.');
@@ -480,7 +539,7 @@ export function ponerDescuento({ cuentaId, tipo, valor, motivo = null, usuario }
        WHERE id = ?
     `).run(cantidad > 0 ? tipo : null, cantidad, cuentaId);
 
-    const cuenta = buscarCuenta(cuentaId);
+    const cuenta = cuidarLoPagado(cuentaId);
     anotarEvento({
       tipo: cantidad > 0 ? 'cuenta.descuento' : 'cuenta.descuento.quitar',
       referencia: cuentaId, usuario,
@@ -500,6 +559,10 @@ export function ponerPropina({ cuentaId, tipo, valor, usuario }) {
     exigirAbierta(cuentaId);
 
     const cantidad = Math.trunc(valor ?? 0);
+    // Igual que en el descuento: un texto daba NaN y tronaba en la base.
+    if (!Number.isInteger(cantidad) || cantidad > MAXIMO_CENTAVOS) {
+      throw new Error('La propina no es una cantidad válida.');
+    }
     if (cantidad < 0) throw new Error('La propina no puede ser negativa.');
     if (cantidad > 0 && !['porcentaje', 'monto'].includes(tipo)) {
       throw new Error('La propina tiene que ser por porcentaje o por cantidad.');
@@ -510,7 +573,9 @@ export function ponerPropina({ cuentaId, tipo, valor, usuario }) {
        WHERE id = ?
     `).run(cantidad > 0 ? tipo : null, cantidad, cuentaId);
 
-    const cuenta = buscarCuenta(cuentaId);
+    // Quitar la propina después de un pago también puede dejar lo pagado por
+    // encima de lo que se debe.
+    const cuenta = cuidarLoPagado(cuentaId);
     anotarEvento({
       tipo: 'cuenta.propina', referencia: cuentaId, usuario,
       detalle: { tipo: cantidad > 0 ? tipo : null, valor: cantidad, propina: cuenta.totales.propina },

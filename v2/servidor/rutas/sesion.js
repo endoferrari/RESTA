@@ -16,6 +16,9 @@ import { anotarEvento, refUsuario } from '../../datos/repos/eventos.js';
 import { permisosDe, pinValido } from '../../nucleo/permisos.js';
 import { usuarioDe, exigir, frenoActivo, anotarIntentoFallido, limpiarIntentos } from '../auth.js';
 
+/** Cuántas personas activas puede haber: máximo 10, normalmente 2. */
+const MAXIMO_PERSONAS = 10;
+
 /** Error con mensaje que se le puede enseñar tal cual a la persona. */
 function alto(mensaje, codigo = 400) {
   const e = new Error(mensaje);
@@ -112,6 +115,16 @@ export function registrarRutasSesion(app) {
     if (!nombre?.trim()) throw alto('Escribe el nombre de la persona.');
     if (!pinValido(pin)) throw alto('El PIN son 4 números.');
     if (!['admin', 'caja', 'mesero'].includes(rol)) throw alto('Elige si es mesero, caja o administrador.');
+
+    // Máximo 10 personas activas. No es capricho: para reconocer un PIN se
+    // le saca la huella contra CADA persona activa, a propósito lenta (~30 ms
+    // cada una), y mientras tanto el servidor no atiende a nadie más. Con 10
+    // son 0.3 s por entrada; sin tope, cada alta de más vuelve más lenta la
+    // entrada de todas las tablets.
+    if (listarUsuarios().length >= MAXIMO_PERSONAS) {
+      throw alto(`Ya hay ${MAXIMO_PERSONAS} personas que pueden entrar, que es el máximo. ` +
+        'Da de baja a quien ya no trabaje aquí y luego da de alta a la nueva.');
+    }
 
     // Dos personas con el mismo PIN sería imposible de auditar después.
     if (pinYaUsado(pin)) throw alto('Ese PIN ya es de otra persona. Pon otro.');

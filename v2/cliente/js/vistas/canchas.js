@@ -80,10 +80,32 @@ export async function cargarEstadoCanchas() {
     C.config = r.config;
   } catch { C.activo = false; }
   $('arranque-canchas').hidden = !C.activo || !puede('canchas.ver');
-  if (C.activo && puede('canchas.ver')) await cargarCanchas(C.fecha);
+  if (C.activo && puede('canchas.ver')) await cargarCanchas(fechaASeguir());
 }
 
 export function canchasActivas() { return C.activo && puede('canchas.ver'); }
+
+/**
+ * Qué día volver a pedir al refrescar. Si se está mirando HOY, se pide «hoy»
+ * otra vez (sin fecha) para que lo decida la laptop: RESTA pasa días prendida
+ * en la caja y, al cambiar de día (o al pasar la hora de cierre), la pantalla
+ * se quedaba en el día de ayer — sin «Jugar ahora» y con los foquitos viejos —
+ * hasta que alguien tocaba la fecha. Si se está mirando otro día a propósito,
+ * se respeta.
+ */
+function fechaASeguir() {
+  return C.fecha && C.fecha !== C.hoy ? C.fecha : null;
+}
+
+/**
+ * Para los avisos de otras pantallas («alguien reservó»): vuelve a pedir el
+ * día que se está mirando. Antes se pedía siempre hoy, y quien estaba
+ * acomodando la agenda del sábado brincaba a hoy cada vez que otra tablet
+ * tocaba algo.
+ */
+export function refrescarCanchas() {
+  return cargarCanchas(fechaASeguir());
+}
 
 export async function cargarCanchas(fecha = null) {
   if (!C.activo) return;
@@ -124,16 +146,16 @@ function sumarDias(fecha, n) {
 export function alEntrarACanchas() {
   clearInterval(temporizador);
   temporizador = setInterval(() => {
-    if (estado.vista === 'canchas') cargarCanchas(C.fecha);
+    if (estado.vista === 'canchas') cargarCanchas(fechaASeguir());
     else clearInterval(temporizador);
   }, 30_000);
-  cargarCanchas(C.fecha);
+  cargarCanchas(fechaASeguir());
 }
 
 /** Un aviso del reloj que mandó la laptop: sale en TODAS las pantallas. */
 export function alAvisoDelReloj(a) {
   avisar(`⏱ ${nombreCancha(a.cancha)} · ${a.nombre} cumplió ${textoDuracion(a.minutos)} jugando`);
-  cargarCanchas(C.fecha);
+  cargarCanchas(fechaASeguir());
 }
 
 /* ── Los foquitos del botón de arranque ────────────────────────────────── */
@@ -636,7 +658,8 @@ async function guardarConfig() {
     C.config = r.config;
     C.borrador = null;
     avisar('Listo: las canchas ya cobran con lo nuevo.');
-    await cargarCanchas(C.fecha);
+    // Cambiar la hora de cierre puede cambiar qué día es «hoy» (de madrugada).
+    await cargarCanchas(fechaASeguir());
   } catch (e) { avisar(e.message, true); }
 }
 

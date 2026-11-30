@@ -220,7 +220,12 @@ export function cobroDeCancha(cfg, uso) {
     porQue = unidades > base
       ? `lo reservado + ${textoDuracion(extra)} extra`
       : 'lo reservado';
-    desde = uso.inicio;
+    // Si se cobra lo JUGADO (se pasaron de lo reservado), las fracciones se
+    // cuentan desde que de verdad empezaron, igual que en «sólo lo jugado».
+    // Contadas desde la hora reservada, quien empezó a las 17:30 una reserva
+    // de 18:00 a 19:00 pagaba «18:00 y 19:00» —dos horas de tarde, una que
+    // nunca existió— en vez de 17:30 (mañana) y 18:30 (tarde).
+    desde = unidades > base ? empezo : uso.inicio;
   }
 
   // Cada fracción paga la tarifa de SU momento: un juego de 14:30 a 16:30
@@ -360,15 +365,24 @@ export function pelotasFuera(r) {
  * solo: RESTA no tiene internet ni WhatsApp. Se copia y se pega.
  */
 export function textoConfirmacion({ negocio, cancha, fecha, inicio, fin, nombre }) {
-  const [, m, d] = String(fecha).split('-').map(Number);
+  const [a, m, d] = String(fecha).split('-').map(Number);
   const meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio',
     'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
   const dia = DIAS[diaDeLaSemana(fecha)].toLowerCase();
   const horario = fin == null ? `desde las ${textoHora(inicio)}` : `de ${textoHora(inicio)} a ${textoHora(fin)}`;
+  // Una reserva de la 1:00 de la madrugada vive en la agenda de la NOCHE
+  // ANTERIOR (minuto 1500 del sábado), pero el cliente lee el calendario:
+  // «sábado 12, de 1:00 a 2:00» lo hacía llegar la madrugada del sábado,
+  // 24 horas antes. Se le dice el día de verdad y de qué noche es.
+  let cuando = `${dia} ${d} de ${meses[m - 1]}`;
+  if (inicio >= 24 * 60) {
+    const real = new Date(Date.UTC(a, m - 1, d + 1));
+    cuando = `${DIAS[(real.getUTCDay() + 6) % 7].toLowerCase()} ${real.getUTCDate()} de ${meses[real.getUTCMonth()]}, de madrugada (la noche del ${dia} ${d})`;
+  }
   return [
     `🏓 *${negocio}*`,
     `Hola ${nombre}, tu cancha quedó apartada:`,
-    `📅 ${dia} ${d} de ${meses[m - 1]}`,
+    `📅 ${cuando}`,
     `🕒 ${horario}`,
     `📍 ${cancha}`,
     'Si no vas a poder llegar, avísanos para liberarla. ¡Te esperamos!',

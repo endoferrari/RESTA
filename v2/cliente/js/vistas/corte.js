@@ -17,7 +17,9 @@ import { api } from '../api.js';
 import { estado, puede } from '../estado.js';
 import { $, esc, avisar, confirmar, ventana } from '../ui.js';
 import { pedirComprobante } from '../comprobante.js';
-import { formatear } from '/nucleo/dinero.js';
+// Con otro nombre: aquí ya existe un aCentavos() que lee el teclado de la caja
+// (1 0 0 0 son $10.00), y lo escrito en pesos se lee distinto.
+import { formatear, aCentavos as aCentavosEscritos } from '/nucleo/dinero.js';
 
 let alVolver = null;
 let alAbrirCaja = null;
@@ -276,8 +278,13 @@ async function abrirCaja() {
       {
         texto: 'Abrir la caja', clase: 'btn-ambar',
         valor: (fondo) => {
-          const pesos = Number(String(fondo.querySelector('#campo-fondo').value).replace(/[^\d]/g, ''));
-          return Number.isFinite(pesos) ? pesos * 100 : undefined;
+          // aCentavos y no «quitar todo lo que no sea número»: un fondo de
+          // «1000.50» se guardaba como $100,050 y al cerrar el corte decía que
+          // faltaban casi cien mil pesos. Vacío sigue siendo abrir sin fondo.
+          const escrito = String(fondo.querySelector('#campo-fondo').value).trim();
+          if (!escrito) return 0;
+          const centavos = aCentavosEscritos(escrito);
+          return centavos === null ? undefined : centavos;
         },
       },
     ],

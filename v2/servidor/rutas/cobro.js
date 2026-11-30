@@ -13,12 +13,14 @@
  */
 
 import { buscarCuenta, ponerCortesia, ponerDescuento, ponerPropina } from '../../datos/repos/cuentas.js';
-import { registrarCobro, cerrarSinCobro, anularUltimoPago, buscarTicket } from '../../datos/repos/cobro.js';
+import {
+  registrarCobro, cerrarSinCobro, anularUltimoPago, buscarTicket, cerrarSiQuedoPagada,
+} from '../../datos/repos/cobro.js';
 import { dividirRestante } from '../../nucleo/cuenta.js';
 import { exigir } from '../auth.js';
 import { conFolio } from '../idempotencia.js';
 import { avisarATodos } from '../tiempo-real.js';
-import { imprimirTicket } from '../../impresion/index.js';
+import { imprimirTicket, abrirCajonDePago } from '../../impresion/index.js';
 import { antesDeCobrar, despuesDeCobrar, despuesDeAnularPago } from '../../datos/repos/canchas.js';
 
 function alto(mensaje, codigo = 400) {
@@ -45,6 +47,32 @@ function traerCuenta(id, version) {
   return cuenta;
 }
 
+/**
+ * Después de una cortesía, un descuento, una propina o un renglón quitado:
+ * si lo que ya pagaron cubre todo lo que se debe, la cuenta se cierra con su
+ * ticket, igual que cuando entra el último pago. Sin esto la mesa se quedaba
+ * abierta en $0 —sin nada que cobrar— y no dejaba cerrar la caja.
+ *
+ * Va DENTRO del folio de la acción, para que la repetición devuelva lo mismo.
+ * Devuelve { cuenta, ticket } (ticket null si no tocaba cerrar).
+ */
+export function cerrarSiYaQuedoPagada(cuentaId, usuario) {
+  // Una cancha que sigue en juego todavía suma renta: esa no se cierra sola.
+  try { antesDeCobrar(cuentaId); } catch { return { cuenta: buscarCuenta(cuentaId), ticket: null }; }
+  const ticket = cerrarSiQuedoPagada({ cuentaId, usuario });
+  if (ticket) despuesDeCobrar(cuentaId);
+  return { cuenta: buscarCuenta(cuentaId), ticket };
+}
+
+/** Lo que se hace al salir, cuando la acción dejó la cuenta cerrada. */
+export function avisarSiSeCerro(r, cuentaId) {
+  if (!r.ticket) return null;
+  avisarATodos('cuentas.cambio', { cerro: cuentaId });
+  avisarATodos('canchas.cambio', {});
+  // Una repetición del mismo folio no vuelve a sacar el papel.
+  return r.repetida ? null : imprimirTicket({ ticket: r.ticket, cuenta: r.cuenta });
+}
+
 export function registrarRutasCobro(app) {
 
   /* ── Cortesía ────────────────────────────────────────────────────────── */
@@ -54,14 +82,17 @@ export function registrarRutasCobro(app) {
     const cuentaId = Number(peticion.params.id);
     const { lineaId, esCortesia = true, motivo = null, version } = peticion.body ?? {};
 
-    traerCuenta(cuentaId, version);
     if (!lineaId) throw alto('Falta decir qué renglón se regala.');
 
-    const cuenta = conFolio(peticion, '/api/cuentas/:id/cortesia', () =>
-      ponerCortesia({ cuentaId, lineaId: Number(lineaId), esCortesia, motivo, usuario }));
+    const r = conFolio(peticion, '/api/cuentas/:id/cortesia', () => {
+      traerCuenta(cuentaId, version);
+      ponerCortesia({ cuentaId, lineaId: Number(lineaId), esCortesia, motivo, usuario });
+      return cerrarSiYaQuedoPagada(cuentaId, usuario);
+    });
 
-    avisarATodos('cuenta.cambio', { cuentaId, version: cuenta.version });
-    return { ok: true, cuenta };
+    avisarATodos('cuenta.cambio', { cuentaId, version: r.cuenta.version });
+    const impresion = avisarSiSeCerro(r, cuentaId);
+    return { ok: true, cuenta: r.cuenta, ticket: r.ticket, impresion };
   });
 
   /* ── Descuento ───────────────────────────────────────────────────────── */
@@ -71,13 +102,15 @@ export function registrarRutasCobro(app) {
     const cuentaId = Number(peticion.params.id);
     const { tipo, valor, motivo = null, version } = peticion.body ?? {};
 
-    traerCuenta(cuentaId, version);
+    const r = conFolio(peticion, '/api/cuentas/:id/descuento', () => {
+      traerCuenta(cuentaId, version);
+      ponerDescuento({ cuentaId, tipo, valor, motivo, usuario });
+      return cerrarSiYaQuedoPagada(cuentaId, usuario);
+    });
 
-    const cuenta = conFolio(peticion, '/api/cuentas/:id/descuento', () =>
-      ponerDescuento({ cuentaId, tipo, valor, motivo, usuario }));
-
-    avisarATodos('cuenta.cambio', { cuentaId, version: cuenta.version });
-    return { ok: true, cuenta };
+    avisarATodos('cuenta.cambio', { cuentaId, version: r.cuenta.version });
+    const impresion = avisarSiSeCerro(r, cuentaId);
+    return { ok: true, cuenta: r.cuenta, ticket: r.ticket, impresion };
   });
 
   /* ── Propina ─────────────────────────────────────────────────────────── */
@@ -87,13 +120,15 @@ export function registrarRutasCobro(app) {
     const cuentaId = Number(peticion.params.id);
     const { tipo, valor, version } = peticion.body ?? {};
 
-    traerCuenta(cuentaId, version);
+    const r = conFolio(peticion, '/api/cuentas/:id/propina', () => {
+      traerCuenta(cuentaId, version);
+      ponerPropina({ cuentaId, tipo, valor, usuario });
+      return cerrarSiYaQuedoPagada(cuentaId, usuario);
+    });
 
-    const cuenta = conFolio(peticion, '/api/cuentas/:id/propina', () =>
-      ponerPropina({ cuentaId, tipo, valor, usuario }));
-
-    avisarATodos('cuenta.cambio', { cuentaId, version: cuenta.version });
-    return { ok: true, cuenta };
+    avisarATodos('cuenta.cambio', { cuentaId, version: r.cuenta.version });
+    const impresion = avisarSiSeCerro(r, cuentaId);
+    return { ok: true, cuenta: r.cuenta, ticket: r.ticket, impresion };
   });
 
   /* ── Dividir entre personas ──────────────────────────────────────────── */
@@ -132,9 +167,13 @@ export function registrarRutasCobro(app) {
     // (alguien movió los precios), la caja ve «esta cuenta cambió» y revisa
     // el total nuevo en vez de cobrar el viejo.
     try { antesDeCobrar(cuentaId); } catch (e) { throw alto(e.message); }
-    traerCuenta(cuentaId, version);
 
     const r = conFolio(peticion, '/api/cuentas/:id/cobrar', () => {
+      // La versión se revisa DENTRO del folio: si este mismo cobro llega
+      // repetido, la cuenta ya cambió (por el propio cobro) y la repetición
+      // contestaba «esta cuenta cambió» en vez del cobro guardado, con su
+      // cambio para el cliente.
+      traerCuenta(cuentaId, version);
       const hecho = registrarCobro({ cuentaId, metodo, monto, recibido, lineas, referencia, usuario });
       despuesDeCobrar(cuentaId);
       return hecho;
@@ -143,11 +182,18 @@ export function registrarRutasCobro(app) {
     avisarATodos('cuenta.cambio', { cuentaId, version: r.cuenta.version });
 
     let impresion = null;
-    if (r.ticket) {
+    // `repetida`: la tablet volvió a mandar el MISMO cobro (tocaron dos veces o
+    // el WiFi parpadeó). El cobro no se repite, y el papel tampoco: antes salía
+    // un segundo ticket con el mismo folio y al cuadrar a mano se contaba doble.
+    if (r.ticket && !r.repetida) {
       avisarATodos('cuentas.cambio', { cerro: cuentaId });
       // El ticket sale sólo cuando la cuenta quedó liquidada. Un pago parcial
       // no imprime nada: el cliente todavía no se va.
       impresion = imprimirTicket({ ticket: r.ticket, cuenta: r.cuenta });
+    } else if (!r.ticket && !r.repetida && r.pago?.metodo === 'efectivo') {
+      // Pago parcial en efectivo: no sale papel, pero el cajón sí se abre
+      // para guardar el billete y dar el cambio.
+      impresion = abrirCajonDePago({ cuenta: r.cuenta });
     }
 
     return { ok: true, ...r, impresion };
@@ -167,9 +213,9 @@ export function registrarRutasCobro(app) {
     // traiga su precio final. Cerrar así con el reloj corriendo dejaba el
     // ticket con una hora regalada y la cancha «ocupada» para siempre.
     try { antesDeCobrar(cuentaId); } catch (e) { throw alto(e.message); }
-    traerCuenta(cuentaId, version);
 
     const r = conFolio(peticion, '/api/cuentas/:id/cerrar-cortesia', () => {
+      traerCuenta(cuentaId, version);
       const hecho = cerrarSinCobro({ cuentaId, motivo, usuario });
       despuesDeCobrar(cuentaId);
       return hecho;
@@ -179,7 +225,9 @@ export function registrarRutasCobro(app) {
     avisarATodos('cuenta.cambio', { cuentaId, version: r.cuenta.version });
     avisarATodos('cuentas.cambio', { cerro: cuentaId });
 
-    return { ok: true, ...r, impresion: imprimirTicket({ ticket: r.ticket, cuenta: r.cuenta }) };
+    // Repetida = el mismo toque que llegó dos veces: no sale otro papel.
+    const impresion = r.repetida ? null : imprimirTicket({ ticket: r.ticket, cuenta: r.cuenta });
+    return { ok: true, ...r, impresion };
   });
 
   /** Deshacer el último pago (se tecleó mal, o se cobró en la mesa equivocada). */
@@ -188,9 +236,8 @@ export function registrarRutasCobro(app) {
     const cuentaId = Number(peticion.params.id);
     const { motivo, version } = peticion.body ?? {};
 
-    traerCuenta(cuentaId, version);
-
     const cuenta = conFolio(peticion, '/api/cuentas/:id/anular-pago', () => {
+      traerCuenta(cuentaId, version);
       const hecho = anularUltimoPago({ cuentaId, motivo, usuario });
       despuesDeAnularPago(cuentaId);
       return hecho;

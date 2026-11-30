@@ -16,7 +16,11 @@ import { api } from '../api.js';
 import { estado, puede } from '../estado.js';
 import { $, esc, avisar, confirmar, pedirTexto, ventana } from '../ui.js';
 import { pedirComprobante } from '../comprobante.js';
-import { formatear } from '/nucleo/dinero.js';
+import { formatear, aCentavos } from '/nucleo/dinero.js';
+// La misma cuenta que hace el servidor al cobrar «sólo unos productos». Una
+// copia a mano aquí se quedó atrás el día que el último renglón empezó a
+// cobrar lo que falta al centavo: la pantalla habría dicho un centavo menos.
+import { totalDeSeleccion } from '/nucleo/cuenta.js';
 
 let alVolver = null;
 let alCerrarCuenta = null;
@@ -27,6 +31,15 @@ let montoParte = 0;             // centavos, cuando modo = 'parte'
 let seleccion = new Set();      // ids de renglones, cuando modo = 'renglones'
 let metodo = 'efectivo';
 let recibido = '';              // lo que teclea la caja, como texto
+let ultimaFueBillete = false;   // para que $500 + $100 sumen $600
+// La división en curso: { cuentaId, personas, cobradas }. Se recuerda para
+// que «Dividir» con la 2.ª persona ofrezca su parte de una vez. Antes volvía
+// a preguntar «¿entre cuántas?», la caja tocaba 3 otra vez (lo natural) y a
+// la 2.ª persona le tocaba un tercio de lo que FALTABA: $64.45 en vez de
+// $96.67 de una cuenta de $290. Nadie perdía dinero, pero las partes salían
+// disparejas y el último pagaba de menos.
+let division = null;
+let parteDeDivision = false;    // el pago que se va a hacer es una de esas partes
 
 const MOTIVOS_CORTESIA = [
   'Se tardó mucho', 'Cumpleaños', 'Vino mal preparado',
@@ -104,16 +117,7 @@ function aCobrar() {
 
   if (modo === 'parte') return Math.min(montoParte, c.totales.restante);
 
-  if (modo === 'renglones') {
-    const t = c.totales;
-    if (t.consumo === 0) return 0;
-    const parte = c.items
-      .filter((i) => seleccion.has(i.id) && !i.cortesia)
-      .reduce((n, i) => n + i.precio * i.cant, 0);
-    if (parte === 0) return 0;
-    if (parte === t.consumo) return t.total;
-    return Math.round(parte - t.descuento * (parte / t.consumo) + t.propina * (parte / t.consumo));
-  }
+  if (modo === 'renglones') return totalDeSeleccion(c, seleccion);
 
   return c.totales.restante;
 }
@@ -343,9 +347,17 @@ function meterTecla(t) {
   if (t === 'borrar') recibido = recibido.slice(0, -1);
   else if (t === 'limpiar') recibido = '';
   else if (t === 'exacto') recibido = String(aCobrar());       // pagó justo
-  else if (t.startsWith('billete')) recibido = String(Number(t.split(':')[1]));
+  else if (t.startsWith('billete')) {
+    // Los billetes se SUMAN: si pagan $593.90 con uno de $500 y uno de $100,
+    // la caja toca $500 y $100 y ve $600. Antes el segundo reemplazaba al
+    // primero ($100, «Faltan $493.90») y había que borrar y teclear todo.
+    // Si lo último fue teclear a mano, el billete empieza de cero.
+    const previo = ultimaFueBillete ? aCentavosDelTeclado(recibido) : 0;
+    recibido = String(previo + Number(t.split(':')[1]));
+  }
   else if (recibido.length < 8) recibido += t;
 
+  ultimaFueBillete = t.startsWith('billete');
   pintarCobro();
 }
 
@@ -358,6 +370,7 @@ async function alTocarModo(e) {
   if (b.dataset.modo === 'dividir') return preguntarDivision();
 
   modo = b.dataset.modo;
+  parteDeDivision = false;
   seleccion = new Set();
   recibido = '';
 
@@ -397,6 +410,17 @@ async function alTocarRenglon(e) {
   pintarCobro();
 }
 
+/**
+ * Si con la cortesía, el descuento o la propina lo ya pagado cubrió todo, el
+ * servidor cerró la cuenta con su ticket: aquí ya no queda nada que cobrar.
+ */
+function seCerroSola(r) {
+  if (!r.ticket) return false;
+  avisar(`${r.cuenta.nombre} quedó pagada · ticket ${r.ticket.folio}`);
+  alCerrarCuenta?.();
+  return true;
+}
+
 /* ── Cortesía ──────────────────────────────────────────────────────────── */
 
 async function alternarCortesia(lineaId) {
@@ -425,6 +449,7 @@ async function alternarCortesia(lineaId) {
   try {
     const r = await api.cortesia(c.id, lineaId, !linea.cortesia, motivo, c.version);
     estado.cuenta = r.cuenta;
+    if (seCerroSola(r)) return;
     pintarCobro();
     avisar(linea.cortesia ? 'Cortesía quitada' : 'Renglón regalado');
   } catch (err) {
@@ -452,6 +477,7 @@ function preguntarDescuento() {
         const c = estado.cuenta;
         const r = await api.descuento(c.id, tipo, valor, motivo, c.version);
         estado.cuenta = r.cuenta;
+        if (seCerroSola(r)) return;
         pintarCobro();
         avisar(valor > 0 ? 'Descuento aplicado' : 'Descuento quitado');
       } catch (err) {
@@ -472,6 +498,7 @@ function preguntarPropina() {
         const c = estado.cuenta;
         const r = await api.propina(c.id, tipo, valor, c.version);
         estado.cuenta = r.cuenta;
+        if (seCerroSola(r)) return;
         pintarCobro();
         avisar(valor > 0 ? 'Propina agregada' : 'Propina quitada');
       } catch (err) {
@@ -504,9 +531,12 @@ function preguntarPorcentajeOMonto({ titulo, explica, porcentajes, alElegir }) {
         texto: 'Aplicar cantidad',
         clase: 'btn-ambar',
         valor: (fondo) => {
-          const pesos = Number(String(fondo.querySelector('#campo-monto').value).replace(/[^\d]/g, ''));
-          if (!pesos) return undefined;
-          alElegir('monto', pesos * 100);
+          // aCentavos y no «quitar todo lo que no sea número»: así «50.50»
+          // eran 5050 PESOS, y un descuento de $50.50 regalaba la cuenta entera
+          // (o una propina de $20.50 le sumaba $2,050 al cliente).
+          const centavos = aCentavos(fondo.querySelector('#campo-monto').value);
+          if (!centavos) return undefined;
+          alElegir('monto', centavos);
           return true;
         },
       },
@@ -529,6 +559,15 @@ function preguntarPorcentajeOMonto({ titulo, explica, porcentajes, alElegir }) {
 /* ── Dividir entre N ───────────────────────────────────────────────────── */
 
 async function preguntarDivision() {
+  const c = estado.cuenta;
+  const enCurso = division && division.cuentaId === c.id
+    && division.cobradas > 0 && division.cobradas < division.personas
+    && c.totales.restante > 0;
+  if (enCurso) {
+    const r = await elegirParte(division.personas, division.cobradas);
+    if (r !== 'otra') return;
+  }
+
   const personas = await ventana({
     titulo: 'Dividir la cuenta',
     cuerpo: `
@@ -547,26 +586,45 @@ async function preguntarDivision() {
   });
 
   if (!personas) return;
+  division = { cuentaId: c.id, personas, cobradas: 0 };
+  await elegirParte(personas, 0);
+}
 
+/**
+ * Enseña las partes que faltan de una división y deja lista la que se toque.
+ * Lo que falta se reparte entre los que faltan: con 3 personas y una ya
+ * pagada, lo que queda entre 2 da las mismas partes que al principio.
+ * Devuelve 'otra' si la caja quiere dividir de otra forma.
+ */
+async function elegirParte(personas, cobradas) {
   try {
     // El reparto lo hace el servidor: los centavos sobrantes se reparten
     // siempre igual y la suma da exacto.
-    const r = await api.dividir(estado.cuenta.id, personas);
+    const faltan = personas - cobradas;
+    // A la última persona le toca justo lo que falta: no hay nada que
+    // repartir (y el servidor sólo divide entre 2 o más).
+    const r = faltan > 1
+      ? await api.dividir(estado.cuenta.id, faltan)
+      : { partes: [estado.cuenta.totales.restante] };
 
     const elegida = await ventana({
-      titulo: `Entre ${personas}`,
+      titulo: cobradas ? `Entre ${personas} · ya pagaron ${cobradas}` : `Entre ${personas}`,
       cuerpo: `
         <p class="texto-ventana">
-          A cada quien le toca esto. Toca la parte que vas a cobrar ahora;
-          las demás se cobran una por una.
+          ${cobradas
+            ? `Lo que falta, entre ${faltan === 1 ? 'la última persona' : `las ${faltan} que faltan`}.`
+            : 'A cada quien le toca esto. Toca la parte que vas a cobrar ahora; las demás se cobran una por una.'}
         </p>
         <div class="grupo-botones" id="partes">
           ${r.partes.map((p, i) =>
             `<button type="button" class="op" data-parte="${p}">
-               ${i + 1}ª · ${formatear(p)}
+               ${cobradas + i + 1}ª · ${formatear(p)}
              </button>`).join('')}
         </div>`,
-      botones: [{ texto: 'Cancelar', valor: null }],
+      botones: [
+        ...(cobradas ? [{ texto: 'Dividir distinto', valor: 'otra' }] : []),
+        { texto: 'Cancelar', valor: null },
+      ],
       alAbrir(fondo, terminar) {
         fondo.querySelector('#partes').addEventListener('click', (e) => {
           const b = e.target.closest('[data-parte]');
@@ -575,22 +633,29 @@ async function preguntarDivision() {
       },
     });
 
-    if (!elegida) return;
+    if (elegida === 'otra') return 'otra';
+    if (!elegida) return null;
 
     modo = 'parte';
     montoParte = elegida;
+    parteDeDivision = true;
     recibido = '';
     pintarCobro();
+    return elegida;
   } catch (e) {
     avisar(e.message, true);
+    return null;
   }
 }
 
 async function preguntarCantidad() {
   const texto = await pedirTexto('¿Cuánto se cobra?', 'La cantidad en pesos');
   if (!texto) return null;
-  const pesos = Number(String(texto).replace(/[^\d]/g, ''));
-  return pesos ? pesos * 100 : null;
+  // Con «150.50» salían $15,050: el servidor lo ajustaba a todo lo que faltaba
+  // y la mesa entera quedaba cobrada con UNA forma de pago, aunque el resto
+  // fuera a pagarse en efectivo. El corte ya no cuadraba por método.
+  const centavos = aCentavos(texto);
+  return centavos ? centavos : null;
 }
 
 /* ── Cobrar ────────────────────────────────────────────────────────────── */
@@ -613,7 +678,12 @@ async function cobrar() {
   }
 
   if (metodo === 'tarjeta') {
-    const ref = await pedirTexto('Tarjeta', 'Últimos 4 números (opcional, para aclaraciones)');
+    // Antes el campo «opcional» no dejaba seguir vacío, y «Cancelar» cobraba
+    // de todas formas: quien tocaba Cancelar para arrepentirse de la tarjeta
+    // dejaba la cuenta cobrada con tarjeta. Ahora vacío se acepta y Cancelar
+    // no cobra nada.
+    const ref = await pedirTexto('Tarjeta', 'Últimos 4 números (opcional, para aclaraciones)', { opcional: true });
+    if (ref === null) return;
     if (ref) cuerpo.referencia = ref;
   }
 
@@ -673,9 +743,16 @@ async function cobrar() {
     }
 
     if (r.ticket) {
+      division = null;
+      parteDeDivision = false;
       alCerrarCuenta?.();
       return;
     }
+
+    // Una parte de la división quedó pagada: la próxima vez que toquen
+    // «Dividir» sale directo la parte de la siguiente persona.
+    if (parteDeDivision && division?.cuentaId === r.cuenta.id) division.cobradas += 1;
+    parteDeDivision = false;
 
     // Pago parcial: se sigue cobrando lo que falta.
     modo = 'todo';
@@ -703,6 +780,9 @@ async function anularPago() {
     const c = estado.cuenta;
     const r = await api.anularPago(c.id, motivo, c.version);
     estado.cuenta = r.cuenta;
+    // Con un pago deshecho ya no se sabe quién de la división falta:
+    // la próxima vez «Dividir» vuelve a preguntar entre cuántos.
+    division = null;
     pintarCobro();
     avisar('Pago deshecho. Queda registrado.');
   } catch (err) {

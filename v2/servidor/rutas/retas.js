@@ -38,10 +38,15 @@ export function registrarRutasRetas(app) {
   const accion = (ruta, hacer) => app.post(ruta, async (peticion) => {
     const usuario = exigir(peticion, 'canchas.operar');
     const id = peticion.params.id ? Number(peticion.params.id) : null;
+    // La hora la pone SIEMPRE la laptop. Los repos aceptan `ahora` para las
+    // pruebas; si una tablet con el reloj mal (o una pantalla vieja) lo
+    // mandaba en el cuerpo, la llegada, el inicio de la reta y el tablero
+    // quedaban con SU hora. Igual que en las rutas de canchas.
+    const { ahora: _ahora, ...cuerpo } = peticion.body ?? {};
     let r;
     try {
       r = conFolio(peticion, ruta, () => {
-        const hecho = hacer({ ...(peticion.body ?? {}), id, usuario });
+        const hecho = hacer({ ...cuerpo, id, usuario });
         return hecho.reta ? hecho : { reta: hecho };
       });
     } catch (e) {

@@ -438,10 +438,15 @@ Write-Output "OK"
   await writeFile(archivoGuion, `﻿${guion}`, 'utf8');
 
   try {
+    // 70 segundos: más que lo que el guion puede tardar por su cuenta
+    // (12 s abriendo + 20 escribiendo + 20 vaciando + el arranque de
+    // PowerShell ≈ 55 s). Con 45 s, Node lo mataba a media espera del
+    // vaciado: los bytes ya iban en la radio, el ticket SÍ salía, pero la
+    // cola lo daba por fallido y lo volvía a mandar — dos tickets iguales.
     await ejecutar('powershell.exe', [
       '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
       '-File', archivoGuion,
-    ], { timeout: 45_000 });
+    ], { timeout: 70_000 });
   } catch (e) {
     throw new Error(mensajeDePowerShell(e));
   } finally {

@@ -247,7 +247,8 @@ function htmlTorneo(t) {
     rol: htmlRol, vivo: htmlVivo, grupos: htmlGrupos, copas: htmlCopas, tele: htmlTele, ranking: htmlRankingTorneo,
   }[T.paso]?.(t) ?? htmlProximamente();
   const nombres = t.canchas.map((c) => esc(config().canchas[c - 1]?.nombre ?? c)).join(', ');
-  const porCobrar = (t.inscritas - t.pagaron) * t.cuota;
+  // El cliente no calcula dinero: «por cobrar» lo manda el servidor.
+  const porCobrar = t.porCobrar ?? 0;
   return `<div class="reta-cabeza">
       <button class="btn btn-chico" data-t="volver">← Torneos</button>
       <div><h2>🏅 ${esc(t.nombre)}${t.categoria ? ` · ${esc(t.categoria)}` : ''} <span class="chip ${ESTADO[t.estado][1]}">${ESTADO[t.estado][0]}</span></h2>
@@ -441,8 +442,11 @@ function htmlPremios(t) {
       <button class="btn btn-chico" data-t="agregar-incluye">＋</button></div>` : ''}
   </div>`;
 
+  // Oro siempre: en una liga sin liguilla no hay copas y sus premios son los
+  // lugares de la tabla; sin esto la caja de premios salía vacía, sin dónde escribirlos.
+  const copasConPremio = COPAS.filter(([c]) => c === 'oro' || !est || est.copas[c] || t.premios[c].length);
   const cajaPremios = `<div class="caja-config"><h3>🏆 Premios en efectivo</h3>
-    ${COPAS.filter(([c]) => !est || est.copas[c] || t.premios[c].length).map(([c, nombre]) => `
+    ${copasConPremio.map(([c, nombre]) => `
       <span class="chip copa-${c}">${t.tipo === 'liga' ? (t.ligaLiguilla ? '🏆 Liguilla' : '🏆 La liga (lugar en la tabla)') : nombre}</span>
       ${t.premios[c].map((p, k) => `<div class="fila-config"><span>${esc(p.lugar)} lugar</span>
         ${dinero(`premio:${c}:${k}`, p.monto, dis)}${quita(`premio:${c}`, k)}</div>`).join('')}

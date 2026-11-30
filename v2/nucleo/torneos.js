@@ -186,7 +186,9 @@ export function premiosPorPorcentaje(ingresos, pct, copas = { oro: 8, plata: 8, 
     ['oro', '1.º', 35], ['oro', '2.º', 20],
     ['plata', '1.º', 20], ['plata', '2.º', 12],
     ['bronce', '1.º', 13],
-  ].filter(([copa]) => copas[copa]);
+  // Oro siempre: en una liga sin liguilla no hay copas (oro: 0) y sus premios
+  // son los lugares de la tabla. Antes el atajo daba $0 a todos.
+  ].filter(([copa]) => copa === 'oro' || copas[copa]);
   const totalPct = reparto.reduce((s, [, , p]) => s + p, 0);
   const premios = { oro: [], plata: [], bronce: [] };
   let repartido = 0;
@@ -400,7 +402,14 @@ const ORDEN_SEMILLAS = { 2: [1, 2], 4: [1, 4, 2, 3], 8: [1, 8, 4, 5, 2, 7, 3, 6]
  */
 export function clasificar(tablas, copas) {
   const todas = tablas.flatMap((g) => g.filas.map((f) => ({ ...f, grupo: g.numero })));
-  todas.sort((x, y) => x.lugar - y.lugar || y.ganados - x.ganados || y.dif - x.dif || y.pf - x.pf || x.grupo - y.grupo);
+  // Entre grupos de distinto tamaño (14 parejas: 5, 5 y 4) se compara POR
+  // PARTIDO JUGADO: el de un grupo de 5 jugó uno más y a secas siempre suma
+  // más ganados y más diferencia. Antes un 2–2 del grupo grande le quitaba el
+  // lugar en Oro a un 2–1 del chico. Se multiplica en cruz para no usar
+  // decimales; con grupos iguales da exactamente el mismo orden que antes.
+  const jug = (f) => Math.max(1, f.jugados ?? 1);
+  const mejor = (k) => (x, y) => y[k] * jug(x) - x[k] * jug(y);
+  todas.sort((x, y) => x.lugar - y.lugar || mejor('ganados')(x, y) || mejor('dif')(x, y) || mejor('pf')(x, y) || x.grupo - y.grupo);
   const out = { oro: [], plata: [], bronce: [] };
   let i = 0;
   for (const copa of ['oro', 'plata', 'bronce']) {

@@ -275,7 +275,8 @@ async function alTocar(e) {
   if (que === 'ficha') return abrirFicha(Number(v));
   if (que === 'avisar') return ventanaAviso();
   if (que === 'limpiar') { K.sel.clear(); return pintarLista(); }
-  if (que === 'chat') return abrirChat(K.ficha.telefono, `¡Hola ${K.ficha.nombreSolo.split(' ')[0]}! `);
+  // Con `personalizar`, igual que los avisos: a quien sólo tiene su número no le llega «¡Hola 55!».
+  if (que === 'chat') return abrirChat(K.ficha.telefono, personalizar('¡Hola {nombre}! ', { nombre: K.ficha.nombreSolo }));
   if (que === 'archivar') {
     if (v === '1' && !(await confirmar('Archivar', `«${esc(K.ficha.nombre)}» deja de salir en la lista y en las búsquedas. No se borra nada.`, 'Archivar'))) return;
     return guardar({ archivado: v === '1' }, v === '1' ? 'Archivado' : 'De vuelta en la lista');

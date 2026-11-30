@@ -123,11 +123,39 @@ export function aQuienDescuenta(productoId) {
 
 /* ── Existencias ───────────────────────────────────────────────────────── */
 
-export function existenciaDe(productoId) {
+/**
+ * Lo que hay de un producto. Con `hasta` (el id de un movimiento), lo que
+ * había justo después de ese movimiento: es lo que decía la hoja de Excel
+ * que se bajó en ese momento.
+ */
+export function existenciaDe(productoId, { hasta = null } = {}) {
   const { total } = base()
-    .prepare('SELECT COALESCE(sum(cantidad), 0) AS total FROM movimientos_stock WHERE producto_id = ?')
-    .get(productoId);
+    .prepare(`
+      SELECT COALESCE(sum(cantidad), 0) AS total FROM movimientos_stock
+       WHERE producto_id = ? AND (? IS NULL OR id <= ?)`)
+    .get(productoId, hasta, hasta);
   return total;
+}
+
+/**
+ * ¿Alguien ha dicho alguna vez cuánto hay de este producto?
+ *
+ * Con el inventario apagado, lo que ya se controla sigue anotando sus
+ * ventas por dentro (para que la proyección aprenda), así que su existencia
+ * baja de cero sin que nadie lo haya contado nunca: −3 botellas de vino.
+ * Ese número no es de nadie. Sólo un conteo (arqueo, conteo o la hoja) o un
+ * pedido que alguien recibió dicen algo de lo que hay en la bodega.
+ */
+export function seSabeCuantoHay(productoId) {
+  return !!base().prepare(`
+    SELECT 1 FROM movimientos_stock
+     WHERE producto_id = ? AND tipo IN ('conteo', 'compra') LIMIT 1
+  `).get(productoId);
+}
+
+/** El último movimiento del almacén, para marcar hasta dónde va una hoja. */
+export function ultimoMovimiento() {
+  return base().prepare('SELECT COALESCE(max(id), 0) AS n FROM movimientos_stock').get().n;
 }
 
 /**
@@ -150,15 +178,22 @@ function ventasPorFecha(productoId, dias) {
   // La ventana empieza cuando empezó a moverse este producto, no hace ocho
   // semanas: uno que se controla desde ayer no se puede promediar sobre
   // ocho sábados que nadie miró.
-  const { primera } = base().prepare(`
-    SELECT min(fecha) AS primera
+  //
+  // Pero el primer movimiento se busca en TODA la historia, no sólo dentro
+  // de las ocho semanas. Antes se buscaba adentro, y en un licor que se
+  // lleva desde hace meses y sólo vendió dos copas hace dos días, la ventana
+  // empezaba en esa venta: la proyección creía que se venden dos copas CADA
+  // semana y la lista de compras pedía de más. La ventana es lo más tarde
+  // entre «cuando empezó a llevarse» y «hace `dias` días».
+  const { desde } = base().prepare(`
+    SELECT max(min(fecha), date('now','localtime', ?)) AS desde
       FROM movimientos_stock
-     WHERE producto_id = ? AND fecha >= date('now','localtime', ?)
-  `).get(productoId, `-${dias} days`);
+     WHERE producto_id = ?
+  `).get(`-${dias} days`, productoId);
 
   return {
     ventas: Object.fromEntries(filas.map((f) => [f.fecha, f.vendido])),
-    ventana: primera ? { desde: primera, hasta: hoy() } : {},
+    ventana: desde ? { desde, hasta: hoy() } : {},
   };
 }
 
@@ -174,6 +209,27 @@ export function existencias({ diasACubrir = null } = {}) {
   return productosControlados().map((p) => {
     const existencia = existenciaDe(p.id);
     const { ventas, ventana } = ventasPorFecha(p.id, historia);
+
+    // Lo que nunca se ha contado NO «se acabó»: no se sabe cuánto hay. Antes
+    // salía en rojo («-3 botellas · se acabó») y en la lista de compras, justo
+    // lo que el arqueo promete que no pasa con lo que se deja en blanco. Se
+    // pinta gris, como lo que todavía no tiene ventas, hasta que alguien lo
+    // cuente. Las ventas sí se guardan: el día que se cuente, la proyección
+    // ya sabe cuánto se vende.
+    if (!seSabeCuantoHay(p.id)) {
+      return {
+        ...p,
+        existencia,
+        enEnvases: enEnvases(existencia, p.porcionesPorEnvase),
+        texto: 'sin contar',
+        dias: null,
+        semaforo: { color: 'gris', texto: 'sin contar todavía' },
+        sinContar: true,
+        ventasPorFecha: ventas,
+        ventana,
+      };
+    }
+
     const dias = diasDeCobertura(existencia, ventas, diaHoy, ventana);
 
     return {
@@ -183,6 +239,7 @@ export function existencias({ diasACubrir = null } = {}) {
       texto: textoEnvases(existencia, p),
       dias: dias === Infinity ? null : dias,
       semaforo: semaforo(dias, cubrir),
+      sinContar: false,
       ventasPorFecha: ventas,
       ventana,
     };
@@ -195,7 +252,9 @@ export function queComprar({ diasACubrir = null } = {}) {
 
   return {
     diasACubrir: cubrir,
-    lista: listaDeCompra(existencias({ diasACubrir: cubrir }), {
+    // Sin saber cuánto hay no se puede decir cuánto falta: lo que nunca se
+    // ha contado no se pide (sale en gris en «Qué hay», para contarlo).
+    lista: listaDeCompra(existencias({ diasACubrir: cubrir }).filter((p) => !p.sinContar), {
       diasACubrir: cubrir,
       desdeDiaSemana: new Date().getDay(),
     }),
@@ -317,12 +376,16 @@ export function registrarConteo({ conteos, usuario }) {
         porcionesPorEnvase: p.porciones_por_envase,
       });
 
-      if (!r.cuadra) {
+      // Un conteo que cuadra no inventa movimientos… salvo el primero: ése
+      // deja dicho que alguien contó, y desde ahí el producto tiene números.
+      if (!r.cuadra || !seSabeCuantoHay(productoId)) {
         anotarMovimiento({
           productoId, tipo: 'conteo', cantidad: r.diferencia,
-          motivo: r.falta
-            ? `Faltaron ${Math.abs(r.diferencia)} al contar`
-            : `Sobraron ${r.diferencia} al contar`,
+          motivo: r.cuadra
+            ? 'Primer conteo: cuadró con lo que decía el sistema'
+            : r.falta
+              ? `Faltaron ${Math.abs(r.diferencia)} al contar`
+              : `Sobraron ${r.diferencia} al contar`,
           usuario,
         });
       }
@@ -353,11 +416,16 @@ export function registrarConteo({ conteos, usuario }) {
  * «hay 84», y los dos tienen que dejar registrado de dónde salió ese 84 para
  * que después se pueda contestar «¿y por qué hay 84?».
  */
-export function fijarExistencia({ productoId, contado, motivo, usuario = null }) {
+export function fijarExistencia({ productoId, contado, motivo, usuario = null, esConteo = false }) {
   const antes = existenciaDe(productoId);
   const diferencia = Math.trunc(contado) - antes;
 
-  if (diferencia !== 0) {
+  // En el arqueo (`esConteo`), el PRIMER conteo queda anotado aunque cuadre:
+  // contar 0 de algo que nunca se vendió no deja diferencia, pero sí deja
+  // dicho que alguien lo contó; sin ese renglón seguiría «sin contar». La
+  // hoja de Excel NO lo pide: su columna Existencia viene llena de fábrica
+  // con lo que decía RESTA, y subirla sin tocar no es contar.
+  if (diferencia !== 0 || (esConteo && !seSabeCuantoHay(productoId))) {
     anotarMovimiento({ productoId, tipo: 'conteo', cantidad: diferencia, motivo, usuario });
   }
 
@@ -415,7 +483,7 @@ export function arqueoInicial({ conteos, usuario }) {
       // en un conteo normal. Con el almacén recién encendido eso es todo lo
       // que había: la existencia queda exactamente en lo que se contó.
       const { antes, diferencia } = fijarExistencia({
-        productoId, contado: cuantos, motivo: 'Arqueo inicial', usuario,
+        productoId, contado: cuantos, motivo: 'Arqueo inicial', usuario, esConteo: true,
       });
 
       resultado.push({ producto: p.nombre, contado: cuantos, antes, diferencia, eraNuevo });
@@ -467,6 +535,50 @@ export function descontarVenta({ cuenta, folio, usuario }) {
   }
 
   return movidos;
+}
+
+/**
+ * SE ANULÓ EL TICKET: lo que descontó regresa al almacén.
+ *
+ * Anular el último pago de una cuenta ya cobrada anula su ticket y REABRE la
+ * cuenta para cobrarla bien. Al volver a cobrarla, `descontarVenta` corre
+ * otra vez. Sin esto las mismas dos cervezas salían dos veces del
+ * refrigerador: el inventario quedaba debiendo lo que nunca se fue, y la
+ * proyección creía que ese día se vendió el doble.
+ *
+ * Se regresa como «venta» en positivo, con la MISMA fecha y la misma
+ * referencia del ticket: así lo vendido de ese día queda como si no se
+ * hubiera cobrado, y el ticket anulado suma cero en el almacén. Nada se
+ * borra: el renglón original sigue ahí, con su contraparte al lado.
+ */
+export function devolverVenta({ folio, motivo = null, usuario }) {
+  const referencia = `ticket:${folio}`;
+
+  // Por producto y por día, lo que el ticket dejó fuera. Si ya se había
+  // regresado (suma cero), no se vuelve a regresar.
+  const pendientes = base().prepare(`
+    SELECT producto_id, fecha, sum(cantidad) AS neto
+      FROM movimientos_stock
+     WHERE referencia = ? AND tipo = 'venta'
+     GROUP BY producto_id, fecha
+    HAVING neto <> 0
+  `).all(referencia);
+
+  const regresar = base().prepare(`
+    INSERT INTO movimientos_stock
+      (producto_id, tipo, cantidad, motivo, referencia, usuario_id, usuario_nom, fecha)
+    VALUES (?, 'venta', ?, ?, ?, ?, ?, ?)
+  `);
+
+  for (const m of pendientes) {
+    regresar.run(
+      m.producto_id, -m.neto,
+      `Ticket ${folio} anulado${motivo ? ` · ${motivo}` : ''}`,
+      referencia, usuario?.id ?? null, usuario?.nombre ?? null, m.fecha,
+    );
+  }
+
+  return pendientes.map((m) => ({ productoId: m.producto_id, cant: -m.neto }));
 }
 
 /**
@@ -522,6 +634,9 @@ export function vendidoHoy(fecha = null) {
       JOIN productos p ON p.id = m.producto_id
      WHERE m.tipo = 'venta' AND m.fecha = ?
      GROUP BY m.producto_id
+    -- Lo de un ticket anulado regresa como venta en positivo: si eso fue todo
+    -- lo de ese producto, no se enseña un «0 ×».
+    HAVING piezas <> 0
      ORDER BY piezas DESC
   `).all(fecha ?? hoy());
 }

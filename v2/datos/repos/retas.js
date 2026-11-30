@@ -22,6 +22,7 @@ import {
 } from '../../nucleo/retas.js';
 import { cobroDeCancha, diaDeLaSemana, choqueCon, textoHora, DIAS } from '../../nucleo/canchas.js';
 import { formatear, repartir } from '../../nucleo/dinero.js';
+import { esTelefono, normalizarTelefono, taparTelefonos } from '../../nucleo/clientes.js';
 
 export const FAMILIA_RETA = 'retas';
 
@@ -52,6 +53,16 @@ function horaTexto(ms) {
   const d = new Date(ms);
   const h = d.getHours();
   return `${h % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')} ${h < 12 ? 'a.m.' : 'p.m.'}`;
+}
+
+/**
+ * El minuto de ahora si la reta es de hoy (como lo cuentan las canchas), para
+ * saber hasta dónde ocupa una cancha que juega en «tiempo libre». Sin él,
+ * `choqueCon` la daba por terminada a la hora de haber empezado: a las 14:30,
+ * un juego libre de las 13:00 no frenaba a una reta de 14:30 en esa cancha.
+ */
+function minutoSiEsHoy(fecha, ahora) {
+  return fecha === hoyCanchas(ahora) ? minutoDelDia(ahora) : null;
 }
 
 /* ── Leer ──────────────────────────────────────────────────────────────── */
@@ -318,6 +329,10 @@ export function moverVivo({ id, accion, usuario, ahora = Date.now(), ...d }) {
     // cancha, la reta está en juego (la tele y la lista lo dicen así).
     if (r.organiza === 'libre' && f.estado === 'abierta' && accion !== 'sigue') {
       base().prepare("UPDATE retas SET estado = 'jugando', ronda_actual = 1, ronda_inicio_ms = ? WHERE id = ?").run(ahora, r.id);
+      // Ya empezó: la renta repartida es sólo entre los que SÍ vinieron, igual
+      // que con «▶ Empezar». Sin esto, 8 anotados y 3 llegados seguían con
+      // 1/8 de la renta en su cuenta (la pantalla decía 1/3) y el bar ponía el resto.
+      repartirRenta(r.id);
     }
     return r.organiza === 'libre' ? vivoLibre(r, f, accion, d, usuario, ahora) : vivoRondas(r, accion, d, usuario, ahora);
   });
@@ -342,11 +357,27 @@ function vivoLibre(r, f, accion, d, usuario, ahora) {
   const alFinal = (n) => { v.fila[plano(n)] = ++v.turno; };
   const desde = { ...Object.fromEntries(r.canchas.map((n) => [n, v.canchas[n]?.desde ?? null])) };
   const tocada = (c) => { desde[c.cancha] = ahora; };
+  // Dos pantallas a la vez (la caja y una tablet): lo que se toca se tocó
+  // mirando la cancha como estaba en ESA pantalla. Si en la otra ya cambió,
+  // no se hace a ciegas: un «Terminó el partido» atrasado terminaba el partido
+  // NUEVO y mandaba a la banca a los que acababan de entrar; un lugar «Libre»
+  // que otro ya había llenado sacaba a ése sin que nadie lo viera.
+  // `esperado` (los 4 lugares) y `habia` (quién había en ese lugar) los manda
+  // la pantalla; sin ellos se hace como antes.
+  const comoSeVeia = (c) => {
+    if (!Array.isArray(d.esperado)) return;
+    if (![0, 1, 2, 3].every((i) => plano(d.esperado[i] ?? '') === plano(c.lugares[i] ?? ''))) {
+      throw alto('Esa cancha cambió en otra pantalla: revisa cómo quedó y vuelve a tocar.');
+    }
+  };
   let extra = {};
 
   if (accion === 'poner') {
     const n = quien(d.nombre), c = canchaDe(d.cancha), i = Math.trunc(Number(d.lugar));
     if (!(i >= 0 && i <= 3)) throw alto('Ese lugar no existe.');
+    if (Object.hasOwn(d, 'habia') && plano(d.habia ?? '') !== plano(c.lugares[i] ?? '')) {
+      throw alto(`Ese lugar ya lo ocupó ${c.lugares[i] ?? 'nadie'} en otra pantalla: revisa cómo quedó y vuelve a tocar.`);
+    }
     const antes = donde(n), otro = c.lugares[i];
     if (antes) antes.c.lugares[antes.i] = otro && plano(otro) !== plano(n) ? otro : null;
     else if (otro) alFinal(otro);
@@ -358,7 +389,17 @@ function vivoLibre(r, f, accion, d, usuario, ahora) {
     const da = donde(a), db = donde(b);
     if (da) da.c.lugares[da.i] = b;
     if (db) db.c.lugares[db.i] = a;
-    if (!da && !db) { const x = v.fila[plano(a)] ?? 0; v.fila[plano(a)] = v.fila[plano(b)] ?? 0; v.fila[plano(b)] = x; }
+    if (!da && !db) {
+      // Los dos esperan: se cambian de lugar en la fila. Quien nunca ha
+      // esperado no tiene número propio (va por orden de llegada, como en
+      // `tableroVivo`); antes se le daba 0, quedaba detrás de los recién
+      // llegados y el cambio salía al revés de lo que se tocó.
+      const enCancha = new Set(t.canchas.flatMap((c) => c.lugares.filter(Boolean).map(plano)));
+      const esperan = nombresPresentes(jugadores).filter((n) => !enCancha.has(plano(n)));
+      const turno = (n) => v.fila[plano(n)] ?? esperan.findIndex((x) => plano(x) === plano(n)) - 1000;
+      const [ta, tb] = [turno(a), turno(b)];
+      v.fila[plano(a)] = tb; v.fila[plano(b)] = ta;
+    }
     else { if (da && !db) alFinal(a); if (db && !da) alFinal(b); }
     for (const x of [da, db]) if (x) tocada(x.c);
   } else if (accion === 'sacar') {
@@ -371,9 +412,16 @@ function vivoLibre(r, f, accion, d, usuario, ahora) {
   } else if (accion === 'punto') {
     if (!r.marcadores) throw alto('Esta reta se juega sin marcadores.');
     const c = canchaDe(d.cancha), lado = Number(d.lado) === 1 ? 1 : 0;
+    comoSeVeia(c);
     c.p[lado] = Math.max(0, Math.min(99, c.p[lado] + (Number(d.delta) < 0 ? -1 : 1)));
   } else if (accion === 'terminar') {
     const c = canchaDe(d.cancha);
+    comoSeVeia(c);
+    // Con «se quedan los cuatro» los lugares no cambian, pero el marcador sí
+    // vuelve a 0–0: así un segundo «Terminó» atrasado no anota otra vez el partido.
+    if (Array.isArray(d.puntos) && (Math.trunc(d.puntos[0]) !== c.p[0] || Math.trunc(d.puntos[1]) !== c.p[1])) {
+      throw alto('Ese partido ya se terminó en otra pantalla: revisa cómo quedó la cancha.');
+    }
     const arriba = c.lugares.slice(0, 2).filter(Boolean), abajo = c.lugares.slice(2).filter(Boolean);
     if (!arriba.length || arriba.length !== abajo.length) throw alto('Para terminar un partido tiene que haber los mismos jugadores de cada lado de la red.');
     // El marcador es decisión de ellos: si no usaron ＋, el partido queda en
@@ -413,6 +461,9 @@ function vivoLibre(r, f, accion, d, usuario, ahora) {
       // No alcanza para 2 contra 2: uno de cada lado, si hay con quién.
       const izq = c.lugares[0] || c.lugares[1], der = c.lugares[2] || c.lugares[3];
       if (hay === 0 && fila.length < 2) continue;
+      // Dos ya de un lado (los que ganaron se quedaron) y uno esperando: meterlo
+      // dejaba 2 contra 1. Mejor que esperen a que llegue otro.
+      if (c.lugares.slice(0, 2).filter(Boolean).length === 2 || c.lugares.slice(2).filter(Boolean).length === 2) continue;
       if (!izq) poner(c, c.lugares[0] ? 1 : 0);
       if (!der) poner(c, c.lugares[2] ? 3 : 2);
     }
@@ -518,7 +569,7 @@ export function ajustarReta({ id, canchas, max, singles, marcadores, usuario, ah
         const otras = base().prepare(
           "SELECT * FROM reservas_cancha WHERE fecha = ? AND cancha = ? AND estado IN ('reservada','jugando') AND COALESCE(reta_id, 0) <> ?"
         ).all(r.fecha, c, r.id);
-        const choque = choqueCon({ cancha: c, inicio: r.inicio, fin: r.fin }, otras);
+        const choque = choqueCon({ cancha: c, inicio: r.inicio, fin: r.fin }, otras, minutoSiEsHoy(r.fecha, ahora));
         if (choque) throw alto(`${cfg.canchas[c - 1].nombre} ya está apartada por ${choque.nombre} de ${textoHora(choque.inicio)} a ${choque.fin == null ? 'tiempo libre' : textoHora(choque.fin)}.`);
         base().prepare(`
           INSERT INTO reservas_cancha (fecha, cancha, inicio, fin, nombre, reta_id, creada_por, creada_nom)
@@ -537,12 +588,20 @@ export function ajustarReta({ id, canchas, max, singles, marcadores, usuario, ah
       if (!(m >= 4 && m <= 64)) throw alto('El máximo de jugadores va de 4 a 64.');
       base().prepare('UPDATE retas SET max = ? WHERE id = ?').run(m, r.id);
       cambios.max = m;
+      // Más lugares: sube la lista de espera. (Con menos, nadie que ya estaba
+      // dentro se baja solo: eso lo decide caja.)
+      subirDeLaEspera(r.id);
     }
     if (singles !== undefined) { base().prepare('UPDATE retas SET singles = ? WHERE id = ?').run(singles ? 1 : 0, r.id); cambios.singles = !!singles; }
     if (marcadores !== undefined && r.organiza === 'libre') {
       base().prepare('UPDATE retas SET marcadores = ? WHERE id = ?').run(marcadores ? 1 : 0, r.id);
       cambios.marcadores = !!marcadores;
     }
+    // Otra cancha cambia lo que cuesta la renta, y otro máximo quiénes la
+    // pagan: las cuentas que no han pagado se ponen al día. Antes, al agregar
+    // la 3.ª cancha a una reta de renta repartida, todos seguían pagando la
+    // renta de dos y la tercera la ponía el bar.
+    if (cambios.canchas || cambios.max !== undefined) repartirRenta(r.id);
     // Con otras canchas (o 1 contra 1 sí/no), las rondas que faltan se rehacen
     // solas. Las que ya llevan marcador no se tocan.
     let aviso = null;
@@ -624,7 +683,7 @@ export function crearReta({
       const otras = base().prepare(
         "SELECT * FROM reservas_cancha WHERE fecha = ? AND cancha = ? AND estado IN ('reservada','jugando')"
       ).all(fecha, c);
-      const choque = choqueCon({ cancha: c, inicio, fin }, otras);
+      const choque = choqueCon({ cancha: c, inicio, fin }, otras, minutoSiEsHoy(fecha, ahora));
       if (choque) {
         throw alto(`${cfg.canchas[c - 1].nombre} ya está apartada por ${choque.nombre} de ${textoHora(choque.inicio)} a ${choque.fin == null ? 'tiempo libre' : textoHora(choque.fin)}.`);
       }
@@ -700,6 +759,11 @@ export function guardarLista({ id, texto, usuario, ahora = Date.now() }) {
   return enTransaccion(() => {
     const ya = new Map(base().prepare('SELECT * FROM retas_jugadores WHERE reta_id = ?').all(id)
       .map((j) => [j.nombre_clave, j]));
+    // La pareja que el chat no menciona se conserva (la pudo poner caja a
+    // mano), salvo que la pareja se haya bajado en el chat («Ana: ya no voy»):
+    // antes volvía de la base y a Carlos le cobraban dos entradas viniendo solo.
+    // A quien ya llegó no se le quita: su cuenta ya se abrió con su pareja.
+    const parejaDe = (j, antes) => (j.sinPareja && !antes?.llego ? null : (j.pareja ?? antes?.pareja ?? null));
     const vistos = new Set();
     const poner = (j, estado, orden) => {
       const k = plano(j.nombre);
@@ -709,7 +773,7 @@ export function guardarLista({ id, texto, usuario, ahora = Date.now() }) {
         // Si caja lo quitó a mano, el chat no lo regresa.
         const nuevoEstado = antes.llego ? 'dentro' : antes.baja_manual ? 'baja' : estado;
         base().prepare('UPDATE retas_jugadores SET estado = ?, orden = ?, pareja = ?, invitado_por = ? WHERE id = ?')
-          .run(nuevoEstado, orden, j.pareja ?? antes.pareja, j.invitadoPor ?? antes.invitado_por, antes.id);
+          .run(nuevoEstado, orden, parejaDe(j, antes), j.invitadoPor ?? antes.invitado_por, antes.id);
       } else {
         base().prepare(`
           INSERT INTO retas_jugadores (reta_id, nombre, nombre_clave, pareja, invitado_por, orden, estado)
@@ -739,7 +803,7 @@ export function guardarLista({ id, texto, usuario, ahora = Date.now() }) {
     for (const j of delChat) {
       const antes = ya.get(plano(j.nombre));
       if (antes?.baja_manual && !antes.llego) { poner(j, 'baja', antes.orden); continue; }
-      const cuanto = ocupa({ pareja: j.pareja ?? antes?.pareja });
+      const cuanto = ocupa({ pareja: parejaDe(j, antes) });
       if (antes?.llego || usados + cuanto <= r.max) {
         usados += cuanto; leido.dentro.push(j); poner(j, 'dentro', ++nDentro);
       } else { leido.espera.push(j); poner(j, 'espera', 1000 + nEspera++); }
@@ -785,6 +849,27 @@ export function agregarJugador({ id, nombre, pareja = null, usuario, ahora = Dat
   return buscarReta(id, ahora);
 }
 
+/**
+ * Los de la lista de espera suben, en orden, mientras quepan. Antes subía
+ * sólo UNO al darse de baja alguien: si se iba una pareja (2 lugares), el
+ * segundo de la espera se quedaba esperando con un lugar vacío. Y al subir el
+ * máximo en ⚙️ Ajustes no subía nadie: la lista para el grupo decía «Quedan 2
+ * lugares» con dos personas en espera.
+ */
+function subirDeLaEspera(id) {
+  const f = filaReta(id);
+  let personas = base().prepare(
+    "SELECT COALESCE(SUM(1 + (pareja IS NOT NULL)), 0) AS n FROM retas_jugadores WHERE reta_id = ? AND estado = 'dentro'"
+  ).get(id).n;
+  // Igual que al leer el chat: quien no cabe (una pareja) no le tapa el lugar al siguiente que sí.
+  for (const s of base().prepare("SELECT * FROM retas_jugadores WHERE reta_id = ? AND estado = 'espera' ORDER BY orden, id").all(id)) {
+    const ocupa = s.pareja ? 2 : 1;
+    if (personas + ocupa > f.max) continue;
+    base().prepare("UPDATE retas_jugadores SET estado = 'dentro' WHERE id = ?").run(s.id);
+    personas += ocupa;
+  }
+}
+
 export function darDeBaja({ id, jugadorId, usuario, ahora = Date.now() }) {
   exigirReta(id, ['abierta', 'jugando']);
   const j = base().prepare('SELECT * FROM retas_jugadores WHERE id = ? AND reta_id = ?').get(jugadorId, id);
@@ -793,15 +878,7 @@ export function darDeBaja({ id, jugadorId, usuario, ahora = Date.now() }) {
   if (j.llego && cuenta?.estado !== 'cancelada') throw alto(`${j.nombre} ya llegó y tiene su cuenta (${cuenta?.estado === 'cobrada' ? 'ya pagó' : 'abierta'}): no se puede dar de baja aquí.`);
   // Quitado a mano: volver a pegar el chat no lo regresa.
   base().prepare("UPDATE retas_jugadores SET estado = 'baja', baja_manual = 1 WHERE id = ?").run(jugadorId);
-  // El primero de la lista de espera sube.
-  const f = filaReta(id);
-  const personas = base().prepare(
-    "SELECT COALESCE(SUM(1 + (pareja IS NOT NULL)), 0) AS n FROM retas_jugadores WHERE reta_id = ? AND estado = 'dentro'"
-  ).get(id).n;
-  const sigue = base().prepare("SELECT * FROM retas_jugadores WHERE reta_id = ? AND estado = 'espera' ORDER BY orden, id LIMIT 1").get(id);
-  if (sigue && personas + (sigue.pareja ? 2 : 1) <= f.max) {
-    base().prepare("UPDATE retas_jugadores SET estado = 'dentro' WHERE id = ?").run(sigue.id);
-  }
+  subirDeLaEspera(id);
   // Con uno menos, a los demás les toca más de la renta. Sólo se recalculaba
   // si el que se iba ya había llegado: la pantalla decía $200 por persona y
   // en las cuentas seguían $100.
@@ -845,7 +922,12 @@ export function llego({ id, jugadorId, productoId = null, detalle = '', usuario,
       }
       if (r.cobro === 'fijo' && prod.precio > r.precio) throw alto(`${prod.nombre} cuesta más que la reta: escoge una bebida de hasta ${formatear(r.precio)}.`);
     }
-    const { cuenta } = abrirCuenta({ nombre: `Reta · ${enPareja ? `${j.nombre} y ${j.pareja}` : j.nombre}`, usuario });
+    // El nombre de la cuenta lo ven todos en Mesas, meseros incluidos: un
+    // jugador que llegó del chat con su número queda «Reta · …2222», como los
+    // clientes que sólo tienen teléfono. En la lista de la reta (caja) sigue
+    // el número completo.
+    const enMesas = (n) => (esTelefono(n) ? `…${normalizarTelefono(n).slice(-4)}` : n);
+    const { cuenta } = abrirCuenta({ nombre: `Reta · ${enPareja ? `${enMesas(j.nombre)} y ${enMesas(j.pareja)}` : enMesas(j.nombre)}`, usuario });
     const l = base().prepare(`
       INSERT INTO lineas (cuenta_id, producto_id, nombre, icono, familia, detalle, precio, cant, comandada_cant, anotada_por, anotada_nom)
       VALUES (?, NULL, ?, '🏆', ?, ?, ?, ?, ?, ?, ?)
@@ -920,7 +1002,10 @@ export function seFue({ id, jugadorId, regreso = false, usuario, ahora = Date.no
     anotarEvento({ tipo: regreso ? 'reta.regreso' : 'reta.se-fue', referencia: `reta:${id}`, usuario, detalle: { nombre: j.nombre } });
     const hayRondas = base().prepare('SELECT COUNT(*) AS n FROM retas_partidos WHERE reta_id = ?').get(id).n;
     let aviso = null;
-    if (hayRondas) {
+    // Sólo una reta con rondas tiene rondas que rehacer. En la de canchas en
+    // vivo, los partidos ya jugados también están en `retas_partidos`, y tras el
+    // primero «Se fue» salía en rojo «las rondas no se pudieron rehacer».
+    if (hayRondas && f.organiza !== 'libre') {
       // Las rondas que faltan se rehacen sin él. Si ya no alcanzan los
       // jugadores, se dice y las rondas se quedan como estaban.
       try { armarRondas({ id, usuario, ahora }); } catch (e) { aviso = e.message; }
@@ -1032,11 +1117,17 @@ export function anotarPartido({ id, equipo1 = [], equipo2 = [], puntos1, puntos2
   const r = comoReta(f);
   if (r.organiza !== 'libre') throw alto('En esta reta las rondas las arma RESTA: el marcador se anota en su partido.');
   if (!r.marcadores) throw alto('Esta reta se juega sin marcadores.');
+  // Sólo quien llegó (aunque ya se haya ido) y no tiene la cuenta cancelada,
+  // como en la pantalla. Antes valía cualquiera de la lista, también uno en
+  // espera o dado de baja: el partido le contaba en la tabla y el ranking sin
+  // haber venido (pasaba con una tablet que tenía la lista vieja).
   const conocidos = new Map();
-  for (const j of jugadoresDe(id)) for (const n of [j.nombre, j.pareja].filter(Boolean)) conocidos.set(plano(n), n);
+  for (const j of jugadoresDe(id).filter((x) => x.llego && !x.cuentaCancelada)) {
+    for (const n of [j.nombre, j.pareja].filter(Boolean)) conocidos.set(plano(n), n);
+  }
   const limpiar = (lista) => (Array.isArray(lista) ? lista : []).map((n) => conocidos.get(plano(n))).filter(Boolean);
   const a = limpiar(equipo1), b = limpiar(equipo2);
-  if (a.length !== (equipo1?.length ?? 0) || b.length !== (equipo2?.length ?? 0)) throw alto('Alguno de esos jugadores no está en la lista de la reta.');
+  if (a.length !== (equipo1?.length ?? 0) || b.length !== (equipo2?.length ?? 0)) throw alto('Alguno de esos jugadores no está en la lista de los que llegaron a la reta.');
   if (!a.length || a.length > 2 || a.length !== b.length) throw alto('Escoge quién jugó: uno contra uno, o dos contra dos.');
   if (new Set([...a, ...b].map(plano)).size !== a.length + b.length) throw alto('Un jugador no puede estar dos veces en el mismo partido.');
   const pts = (v) => {
@@ -1114,6 +1205,14 @@ export function tablero(ahora = Date.now(), retaId = null) {
     "SELECT * FROM retas WHERE fecha = ? AND estado = 'cerrada' ORDER BY fin DESC LIMIT 1"
   ).get(hoy);
   const fila = porId ?? deHoy ?? enJuego ?? cerradaHoy;
+  // Quien escribió en el grupo sin estar guardado en el teléfono entra a la
+  // lista con su número («+52 55 1111 2222»). En caja está bien, pero la tele
+  // la ve todo el bar: ahí sale «Jugador ···2222», que él se reconoce y nadie
+  // más puede copiar. Antes el número completo salía en la tabla, las canchas
+  // y «Siguen». En parejas el nombre viene junto («Ana / +52…»): se revisa cada uno.
+  const tele = taparTelefonos;
+  const partidoTele = (p) => ({ ...p, equipo1: p.equipo1.map(tele), equipo2: p.equipo2.map(tele) });
+  const rondaTele = (x) => (x ? { ...x, partidos: x.partidos.map(partidoTele), descansan: (x.descansan ?? []).map(tele) } : x);
   let reta = null;
   if (fila) {
     const r = armar(fila, ahora);
@@ -1122,15 +1221,18 @@ export function tablero(ahora = Date.now(), retaId = null) {
       partido: r.partido, minutos: r.minutos, puntos: r.puntos,
       organiza: r.organiza, marcadores: r.marcadores,
       // Las canchas en vivo y quién sigue (sólo nombres y puntos).
-      vivo: r.vivo ? { canchas: r.vivo.canchas, fila: r.vivo.fila.slice(0, 16), esperan: r.vivo.fila.length } : null,
+      vivo: r.vivo ? {
+        canchas: r.vivo.canchas.map((c) => ({ ...c, lugares: c.lugares.map(tele) })),
+        fila: r.vivo.fila.slice(0, 16).map(tele), esperan: r.vivo.fila.length,
+      } : null,
       rondaActual: r.rondaActual, totalRondas: r.totalRondas, cronometro: r.cronometro,
       // En una reta libre no hay «ronda»: se enseñan los últimos partidos anotados.
-      ronda: r.organiza === 'libre'
+      ronda: rondaTele(r.organiza === 'libre'
         ? (r.partidosLibres.length ? { numero: 0, partidos: r.partidosLibres.slice(0, r.canchas.length), descansan: [] } : null)
-        : r.rondas.find((x) => x.numero === r.rondaActual) ?? null,
-      siguiente: r.estado === 'cerrada' || r.organiza === 'libre' ? null
-        : r.rondas.find((x) => x.numero === r.rondaActual + 1) ?? (r.estado === 'abierta' ? r.rondas[0] ?? null : null),
-      tabla: r.tabla.slice(0, 20).map(({ nombre, jugados, ganados, diferencia }) => ({ nombre, jugados, ganados, diferencia })),
+        : r.rondas.find((x) => x.numero === r.rondaActual) ?? null),
+      siguiente: rondaTele(r.estado === 'cerrada' || r.organiza === 'libre' ? null
+        : r.rondas.find((x) => x.numero === r.rondaActual + 1) ?? (r.estado === 'abierta' ? r.rondas[0] ?? null : null)),
+      tabla: r.tabla.slice(0, 20).map(({ nombre, jugados, ganados, diferencia }) => ({ nombre: tele(nombre), jugados, ganados, diferencia })),
       nombresCanchas: Object.fromEntries(r.canchas.map((c) => [c, cfg.canchas[c - 1]?.nombre ?? `Cancha ${c}`])),
       jugadores: r.jugadores.filter((j) => j.estado === 'dentro').length,
     };
@@ -1144,8 +1246,8 @@ export function tablero(ahora = Date.now(), retaId = null) {
       .sort((a, b) => a.inicio - b.inicio)[0];
     return {
       numero: n, nombre: c.nombre, activa: c.activa,
-      juega: juega ? { nombre: juega.nombre, inicio: juega.inicio, fin: juega.fin, reloj: juega.reloj, jugados: juega.jugados, esReta: Boolean(juega.retaId) } : null,
-      sigue: sigue ? { nombre: sigue.nombre, inicio: sigue.inicio } : null,
+      juega: juega ? { nombre: tele(juega.nombre), inicio: juega.inicio, fin: juega.fin, reloj: juega.reloj, jugados: juega.jugados, esReta: Boolean(juega.retaId) } : null,
+      sigue: sigue ? { nombre: tele(sigue.nombre), inicio: sigue.inicio } : null,
     };
   });
   return { negocio: negocio(), ahora, minuto, reta, canchas };

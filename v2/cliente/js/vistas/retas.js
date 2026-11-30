@@ -19,6 +19,7 @@ import { estado, puede } from '../estado.js';
 import { $, esc, avisar, ventana, confirmar, pedirTexto, pintarConservando } from '../ui.js';
 import { formatear, aCentavos } from '/nucleo/dinero.js';
 import { textoHora } from '/nucleo/canchas.js';
+import { tituloDeFabrica } from '/nucleo/retas.js';
 import { svgQR } from '../qr.js';
 import { preguntarOpciones } from './cuenta.js';
 
@@ -210,8 +211,10 @@ function borradorNuevo() {
   const hoy = new Date();
   // De fábrica, el próximo domingo de 2 a 5, como la reta de ONCE.
   const domingo = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() + ((7 - hoy.getDay()) % 7 || 7));
+  const fecha = domingo.toLocaleDateString('sv-SE');
   return {
-    titulo: 'Retas domingo', fecha: domingo.toLocaleDateString('sv-SE'), inicio: 14 * 60, fin: 17 * 60,
+    // El nombre sigue al día escogido mientras nadie escriba otro (`tituloAMano`).
+    titulo: tituloDeFabrica(fecha), tituloAMano: false, fecha, inicio: 14 * 60, fin: 17 * 60,
     canchas: cfg.canchas.map((c, i) => (c.activa ? i + 1 : null)).filter(Boolean),
     max: 18, formato: 'individual', partido: 'tiempo', minutos: 15, puntos: 11,
     cobro: 'fijo', precio: 15000, bebida: true,
@@ -608,7 +611,14 @@ async function ajustesVentana(r) {
 /** Un toque en las canchas en vivo. */
 async function tocarVivo(que, b, r) {
   const ronda = Number(b.closest('.tablero-vivo')?.dataset.ronda) || null;
-  const mover = async (cuerpo) => { R.sel = null; return mandar(`/api/retas/${r.id}/vivo`, { ...cuerpo, ronda }, null); };
+  // Si no se pudo (p. ej. otra pantalla ya cambió esa cancha), se vuelve a
+  // traer la reta para que lo que se ve aquí sea lo de verdad.
+  const mover = async (cuerpo) => {
+    R.sel = null;
+    const h = await mandar(`/api/retas/${r.id}/vivo`, { ...cuerpo, ronda }, null);
+    if (!h) await cargar();
+    return h;
+  };
   if (que === 'vivo-soltar') { R.sel = null; return repintar(); }
   if (que === 'vivo-cerrar-ficha') { R.fichaDe = null; return repintar(); }
   if (que === 'vivo-ficha') {
@@ -617,9 +627,13 @@ async function tocarVivo(que, b, r) {
     if (R.sel === n) { R.sel = null; return repintar(); }
     return mover({ accion: 'cambiar', a: R.sel, b: n });
   }
+  // Cómo se ve AQUÍ esa cancha: si en otra pantalla ya cambió, el servidor no
+  // lo hace a ciegas (avisa y esta pantalla se pone al día).
+  const comoSeVe = (c) => r.vivo?.canchas.find((x) => x.cancha === Number(c))?.lugares;
   if (que === 'vivo-hueco') {
     if (!R.sel) return avisar('Primero toca al jugador que va en ese lugar.');
-    return mover({ accion: 'poner', nombre: R.sel, cancha: Number(b.dataset.c), lugar: Number(b.dataset.i) });
+    // `habia: null`: aquí ese lugar se veía libre.
+    return mover({ accion: 'poner', nombre: R.sel, cancha: Number(b.dataset.c), lugar: Number(b.dataset.i), ...(r.vivo ? { habia: null } : {}) });
   }
   if (que === 'vivo-sigue') { const n = R.sel; const h = await mover({ accion: 'sigue', nombre: n }); if (h) avisar(`${n} es el siguiente`); return h; }
   if (que === 'vivo-sacar') return mover({ accion: 'sacar', nombre: R.sel });
@@ -629,8 +643,10 @@ async function tocarVivo(que, b, r) {
     return repintar();
   }
   if (que === 'vivo-punto') {
-    return mandar(`/api/retas/${r.id}/vivo`, { accion: 'punto', cancha: Number(b.dataset.c), partidoId: Number(b.dataset.pid) || null,
-      lado: Number(b.dataset.lado), delta: Number(b.dataset.d), ronda }, null);
+    const h = await mandar(`/api/retas/${r.id}/vivo`, { accion: 'punto', cancha: Number(b.dataset.c), partidoId: Number(b.dataset.pid) || null,
+      lado: Number(b.dataset.lado), delta: Number(b.dataset.d), ronda, esperado: comoSeVe(b.dataset.c) }, null);
+    if (!h) await cargar();
+    return h;
   }
   if (que === 'vivo-acomodar') return mover({ accion: 'acomodar' });
   if (que === 'vivo-vaciar') return mover({ accion: 'vaciar', cancha: Number(b.dataset.c) });
@@ -646,7 +662,7 @@ async function tocarVivo(que, b, r) {
         { texto: 'Salen todos', valor: 'nadie', clase: 'btn-ambar' }],
     });
     if (!quedan) return;
-    return mover({ accion: 'terminar', cancha: c.cancha, quedan });
+    return mover({ accion: 'terminar', cancha: c.cancha, quedan, esperado: c.lugares, puntos: c.p });
   }
 }
 
@@ -768,7 +784,20 @@ async function alCambiar(e) {
       if (v == null) return avisar('Ese precio no se entiende. Escribe sólo números, por ejemplo 150.', true);
       R.borrador.precio = v;
     } else if (['inicio', 'fin', 'max'].includes(c)) R.borrador[c] = Number(t.value);
-    else R.borrador[c] = t.value;
+    else if (c === 'titulo') {
+      R.borrador.titulo = t.value;
+      // Si lo borró o dejó el de fábrica, el nombre sigue siendo el del día.
+      R.borrador.tituloAMano = Boolean(t.value.trim()) && t.value.trim() !== tituloDeFabrica(R.borrador.fecha);
+    } else if (c === 'fecha') {
+      R.borrador.fecha = t.value;
+      // Cambió el día y el nombre no lo escribió nadie: «Retas domingo» pasa a
+      // «Retas lunes». Antes se creaba «Retas domingo» para un lunes.
+      if (!R.borrador.tituloAMano) {
+        R.borrador.titulo = tituloDeFabrica(t.value);
+        const campo = document.querySelector('[data-campo-r="titulo"]');
+        if (campo) campo.value = R.borrador.titulo;
+      }
+    } else R.borrador[c] = t.value;
     // Sin redibujar: el «change» llega al salir del campo, justo cuando se toca
     // otro botón, y redibujar hacía que ese primer toque se perdiera.
     return;

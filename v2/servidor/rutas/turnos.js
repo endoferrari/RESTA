@@ -111,6 +111,11 @@ export function registrarRutasTurnos(app) {
         usuario,
       }));
 
+    // Si el cierre llegó repetido, el turno ya estaba cerrado y su corte ya
+    // salió y se respaldó: no se repite ni el papel ni el respaldo.
+    if (corte.repetida) {
+      return { ok: true, corte, impresion: null, respaldo: null };
+    }
     const impresion = imprimirCorte({ corte });
 
     // El respaldo va después y sin esperarlo: si el disco está lento, que no

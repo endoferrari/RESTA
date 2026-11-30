@@ -33,6 +33,13 @@ const MAPA_CP850 = {
   'ü': 129, 'Ü': 154, 'Á': 181, 'É': 144, 'Í': 214, 'Ó': 224, 'Ú': 233,
   '¡': 173, '¿': 168, '°': 248, 'ª': 166, 'º': 167, '·': 250, '×': 120,
   '“': 34, '”': 34, '‘': 39, '’': 39, '–': 45, '—': 45, '•': 42, '€': 213,
+  // Las demás letras de la misma página CP850. Sin ellas la letra se omitía
+  // del papel: «Jägermeister» salía «Jgermeister» y «Moët», «Mot». Son
+  // nombres de botella que sí se venden en el bar.
+  'ä': 132, 'ë': 137, 'ï': 139, 'ö': 148, 'Ä': 142, 'Ö': 153,
+  'à': 133, 'è': 138, 'ì': 141, 'ò': 149, 'ù': 151,
+  'â': 131, 'ê': 136, 'î': 140, 'ô': 147, 'û': 150,
+  'ç': 135, 'Ç': 128,
 };
 
 /** El byte de un carácter, o null si la impresora no lo sabe pintar. */

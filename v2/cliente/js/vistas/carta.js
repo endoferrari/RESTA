@@ -12,7 +12,7 @@
 import { api } from '../api.js';
 import { estado, ponerMenu, puede } from '../estado.js';
 import { $, esc, avisar, ventana, confirmar } from '../ui.js';
-import { leerTabla, interpretar } from '../leer-tabla.js';
+import { leerTabla, interpretar, precioDeTexto, renglonesDeLaPlantilla } from '../leer-tabla.js';
 import { hojaExcel, hojaCSV, bajarArchivo } from '../escribir-tabla.js';
 import { formatear } from '/nucleo/dinero.js';
 
@@ -185,28 +185,7 @@ async function bajarLaCarta(formato) {
 
 /* ── Importar productos de una lista ───────────────────────────────────── */
 
-/** Lee lo que teclea la gente como precio: «45», «45.50», «$1,250», «45,50». */
-function precioDeTexto(valor) {
-  let limpio = String(valor ?? '').replace(/[^\d.,]/g, '');
-  if (!limpio) return null;
-
-  // La coma puede ser dos cosas distintas y confundirlas cuesta dinero:
-  // en «1,250» separa los miles, pero en «45,50» —como lo escribe media
-  // Europa y como lo guarda un Excel configurado así— es el decimal. Se
-  // distingue por lo que viene después: dos dígitos y ya, es decimal.
-  if (!limpio.includes('.') && /^\d+,\d{1,2}$/.test(limpio)) {
-    limpio = limpio.replace(',', '.');
-  } else {
-    limpio = limpio.replace(/,/g, '');
-  }
-
-  const n = Number(limpio);
-  if (!Number.isFinite(n) || n < 0) return null;
-  // A centavos partiendo el texto, sin multiplicar por 100: multiplicar
-  // pierde un centavo en precios como 1.005.
-  const [enteros, decimales = ''] = limpio.split('.');
-  return Number(enteros || 0) * 100 + Number((decimales + '00').slice(0, 2));
-}
+// `precioDeTexto` vive en leer-tabla.js: ahí se puede probar sin navegador.
 
 async function importarRespaldo(e) {
   const archivo = e.target.files[0];
@@ -228,13 +207,13 @@ async function importarRespaldo(e) {
     return;
   }
 
-  const { productos, modo, esPlantilla } = interpretar(filas);
+  const { productos, modo, esPlantilla, marca } = interpretar(filas);
 
   // Que el archivo traiga columna «Clave» es lo que dice que salió de aquí.
   // Sólo entonces se puede saber qué productos FALTAN —y por tanto sólo
   // entonces se ofrece dar de baja alguno. La lista de precios que mandó un
   // proveedor entra por el camino de siempre, que nunca da de baja nada.
-  if (esPlantilla) return subirPlantillaLlena(archivo, productos);
+  if (esPlantilla) return subirPlantillaLlena(archivo, productos, marca);
 
   // Se separa lo que sirve de lo que no. Un renglón malo no cancela todo:
   // se avisa por su nombre y los demás entran igual.
@@ -378,33 +357,13 @@ async function importarRespaldo(e) {
  * faltan se enseñan por nombre y la casilla llega apagada. Quien la marca,
  * la marca a sabiendas.
  */
-async function subirPlantillaLlena(archivo, productos) {
-  const renglones = [];
-  const malos = [];
+async function subirPlantillaLlena(archivo, productos, marca = null) {
+  // Los de precio ilegible van también, con precio vacío: el servidor los
+  // omite, pero así no los cuenta entre los que «ya no vienen en la hoja».
+  const { renglones, malos } = renglonesDeLaPlantilla(productos);
+  const conPrecio = renglones.length - malos.length;
 
-  for (const p of productos) {
-    const precio = precioDeTexto(p.precioTexto);
-    if (precio === null) {
-      malos.push({ nombre: p.nombre, motivo: `sin precio («${p.precioTexto}»)` });
-      continue;
-    }
-
-    renglones.push({
-      id: p.clave || null,
-      nombre: p.nombre,
-      precio,
-      familia: p.familia,
-      icono: p.icono,
-      submenu: p.submenu,
-      inventario: p.inventario,
-      existencia: p.existencia,
-      unidad: p.unidad,
-      envase: p.envase,
-      porciones: p.porciones,
-    });
-  }
-
-  if (renglones.length === 0) {
+  if (conPrecio === 0) {
     $('resultado-carta').innerHTML = `
       <div class="caja-error">${CERRAR}
         Esa hoja no trae ningún producto con precio. Revisa que la columna
@@ -425,7 +384,9 @@ async function subirPlantillaLlena(archivo, productos) {
   const { faltan, almacen } = revision;
   const yaHay = (n) => estado.menu.familias.some((x) => x.nombre.toLowerCase() === n.toLowerCase());
   const familiasNuevas = [...new Set(
-    renglones.map((r) => r.familia).filter(Boolean).filter((f) => !yaHay(f))
+    // Los de precio ilegible no entran, así que tampoco crean familia.
+    renglones.filter((r) => r.precio !== null)
+      .map((r) => r.familia).filter(Boolean).filter((f) => !yaHay(f))
   )];
   const conInventario = renglones.some((r) => r.inventario || r.existencia);
 
@@ -433,7 +394,7 @@ async function subirPlantillaLlena(archivo, productos) {
     titulo: `Subir ${esc(archivo.name)}`,
     cuerpo: `
       <p class="texto-ventana">
-        La hoja trae <b>${renglones.length} producto(s)</b>. Los que ya existen
+        La hoja trae <b>${conPrecio} producto(s)</b>. Los que ya existen
         se actualizan con el precio del archivo; los que no, se dan de alta.
       </p>
 
@@ -499,6 +460,7 @@ async function subirPlantillaLlena(archivo, productos) {
     const r = await api.aplicarPlantilla(
       renglones,
       respuesta.baja ? faltan.map((f) => f.id) : [],
+      marca,
     );
 
     ponerMenu(r.menu);
@@ -522,6 +484,9 @@ async function subirPlantillaLlena(archivo, productos) {
           ${i.inventario.ajustados ? `<li>${i.inventario.ajustados} existencia(s) ajustada(s)</li>` : ''}
           ${i.omitidos.length ? `<li>${i.omitidos.length} NO entraron: ${
             i.omitidos.slice(0, 5).map((o) => `${esc(o.nombre)} (${esc(o.motivo)})`).join(', ')
+          }</li>` : ''}
+          ${i.avisos?.length ? `<li>${i.avisos.length} con aviso: ${
+            i.avisos.slice(0, 5).map((o) => `${esc(o.nombre)} (${esc(o.motivo)})`).join(', ')
           }</li>` : ''}
         </ul>
       </div>`;

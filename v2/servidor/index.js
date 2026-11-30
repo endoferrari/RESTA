@@ -38,10 +38,33 @@ import {
 import { alCambiarEstado } from '../impresion/index.js';
 import { alAvanzarLaDescarga } from './actualizaciones.js';
 import { registrarTiempoReal, avisarATodos } from './tiempo-real.js';
+import { limpiarFoliosViejos } from './idempotencia.js';
 
 const AQUI = dirname(fileURLToPath(import.meta.url));
 const DIR_CLIENTE = join(AQUI, '..', 'cliente');
 const DIR_NUCLEO = join(AQUI, '..', 'nucleo');
+
+/**
+ * ¿Este error es un aviso escrito para la persona, o una falla de verdad?
+ *
+ * Los repos de cuentas, cobro, turnos, almacén y carta avisan con un
+ * `new Error('Escribe por qué se cancela la cuenta.')` simple, sin código.
+ * Antes, todo error sin `statusCode` salía como 500 y la caja leía «Algo
+ * falló en el servidor» justo cuando RESTA tenía algo útil que decirle
+ * (p. ej. al cobrar en efectivo con menos de lo que falta).
+ *
+ * Una falla de programación nunca es un `Error` simple: es `TypeError`,
+ * `ReferenceError`, `SqliteError`… (otra clase), o trae `.code` (los del
+ * sistema: ENOENT, EADDRINUSE…). Ésas siguen saliendo como 500, sin enseñar
+ * detalles internos.
+ */
+export function esAvisoParaLaPersona(error) {
+  return Boolean(error)
+    && Object.getPrototypeOf(error) === Error.prototype
+    && error.code === undefined
+    && typeof error.message === 'string'
+    && error.message.trim() !== '';
+}
 
 export async function crearServidor() {
   const app = Fastify({
@@ -59,7 +82,9 @@ export async function crearServidor() {
 
   // ── Errores: nunca dejamos que un error tumbe el servidor ──────────────
   app.setErrorHandler((error, peticion, respuesta) => {
-    const codigo = error.statusCode && error.statusCode < 500 ? error.statusCode : 500;
+    const codigo = error.statusCode && error.statusCode < 500
+      ? error.statusCode
+      : (esAvisoParaLaPersona(error) ? 400 : 500);
     if (codigo >= 500) {
       console.error(`✗ Error en ${peticion.method} ${peticion.url}:`, error.message);
     }
@@ -134,6 +159,20 @@ export async function crearServidor() {
   // y avisa a todas las pantallas cuando alguien cumple la hora o la media.
   const reloj = arrancarRelojDeCanchas();
   app.addHook('onClose', async () => clearInterval(reloj));
+
+  // Los folios de cada acción (`X-Folio-Operacion`) se guardan con su
+  // resultado entero —la cuenta completa, unos 2 KB— para contestar igual si
+  // la misma petición llega repetida. Un reintento llega en segundos, pero
+  // `limpiarFoliosViejos()` nunca se llamaba: la base crecía ~2 KB por cada
+  // cerveza anotada, para siempre, y cada respaldo de cada hora copiaba todo
+  // eso. Se limpia al arrancar y luego cada 6 horas (deja los de 3 días).
+  const limpiarFolios = () => {
+    try { limpiarFoliosViejos(); } catch { /* limpiar es de lujo; atender no */ }
+  };
+  limpiarFolios();
+  const relojFolios = setInterval(limpiarFolios, 6 * 60 * 60 * 1000);
+  relojFolios.unref?.();
+  app.addHook('onClose', async () => clearInterval(relojFolios));
 
   // El foquito de la impresora se enciende y se apaga solo en todas las
   // pantallas: quien esté en la caja se entera de que falta papel sin tener

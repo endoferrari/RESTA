@@ -37,7 +37,7 @@ import {
 import { iniciarAlmacen, cargarAlmacen, pintarAlmacen } from './vistas/almacen.js';
 import { iniciarClientes, cargarClientes, pintarClientes } from './vistas/clientes.js';
 import {
-  iniciarCanchas, cargarEstadoCanchas, cargarCanchas, pintarCanchas, alEntrarACanchas,
+  iniciarCanchas, cargarEstadoCanchas, refrescarCanchas, pintarCanchas, alEntrarACanchas,
   alAvisoDelReloj, marcarArranque, revisarAntesDeCobrar, canchasActivas, alCambiarLasRetas, alCambiarLosTorneos,
 } from './vistas/canchas.js';
 
@@ -269,7 +269,7 @@ conectar({
     // arranque tienen que decir la verdad desde cualquier pantalla.
     if (mensaje.tipo === 'canchas.cambio') {
       if ('activo' in mensaje || mensaje.config) cargarEstadoCanchas();
-      else cargarCanchas();
+      else refrescarCanchas();
     }
     // Otra tablet movió una reta (llegó alguien, un marcador, otra ronda).
     if (mensaje.tipo === 'retas.cambio') alCambiarLasRetas();

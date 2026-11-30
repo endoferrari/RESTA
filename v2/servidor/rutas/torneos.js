@@ -40,10 +40,14 @@ export function registrarRutasTorneos(app) {
   const accion = (ruta, hacer) => app.post(ruta, async (peticion) => {
     const usuario = exigir(peticion, 'canchas.operar');
     const id = peticion.params.id ? Number(peticion.params.id) : null;
+    // La hora la pone SIEMPRE la laptop: los repos aceptan `ahora` para las
+    // pruebas, y una tablet con el reloj mal (o que lo mandara) apuntaba la
+    // hora real de «Siguiente turno» o de «Empezar» que ella quisiera.
+    const { ahora: _ignorada, ...cuerpo } = peticion.body ?? {};
     let r;
     try {
       r = conFolio(peticion, ruta, () => {
-        const hecho = hacer({ ...(peticion.body ?? {}), id, usuario });
+        const hecho = hacer({ ...cuerpo, id, usuario });
         return hecho.torneo ? hecho : { torneo: hecho };
       });
     } catch (e) {

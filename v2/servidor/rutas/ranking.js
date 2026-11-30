@@ -29,9 +29,11 @@ export function registrarRutasRanking(app) {
 
   const accion = (ruta, hacer, aviso = 'ranking.cambio') => app.post(ruta, async (peticion) => {
     const usuario = exigir(peticion, 'canchas.operar');
+    // Igual que en torneos: la hora no la decide la tablet.
+    const { ahora: _ignorada, ...cuerpo } = peticion.body ?? {};
     let r;
     try {
-      r = conFolio(peticion, ruta, () => hacer({ ...(peticion.body ?? {}), id: peticion.params.id ? Number(peticion.params.id) : null, usuario }));
+      r = conFolio(peticion, ruta, () => hacer({ ...cuerpo, id: peticion.params.id ? Number(peticion.params.id) : null, usuario }));
     } catch (e) {
       if (!e.statusCode) e.statusCode = 400;
       throw e;

@@ -156,6 +156,10 @@ export function pintarMesas() {
             ? `<span class="marca marca-pendiente">🔔 ${pendientes} por mandar</span>` : ''}
           ${c.cuentaImpresa
             ? '<span class="marca marca-cuenta">🧾 pidió la cuenta</span>' : ''}
+          ${t.tienePagoParcial
+            // Con una parte pagada, el total grande ya no es lo que se debe:
+            // sin esta marca la caja le pedía la cuenta entera a la mesa.
+            ? `<span class="marca marca-cuenta">💵 ya pagaron parte · falta ${formatear(t.restante)}</span>` : ''}
           ${marcasDeMesa(c.id)}
         </div>
       </button>`;

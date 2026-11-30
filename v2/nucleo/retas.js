@@ -15,6 +15,17 @@
  * entrada, mismo resultado, para poder probarlo.
  */
 
+import { DIAS, diaDeLaSemana } from './canchas.js';
+
+/**
+ * El nombre que trae una reta nueva si nadie le escribe otro: «Retas lunes»,
+ * según el día escogido. Antes era siempre «Retas domingo»: al cambiar la
+ * fecha a un lunes, la invitación decía «*RETAS DOMINGO*» y «📅 lunes 30».
+ */
+export function tituloDeFabrica(fecha) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(String(fecha ?? '')) ? `Retas ${DIAS[diaDeLaSemana(fecha)].toLowerCase()}` : 'Retas';
+}
+
 /** Sin acentos, sin mayúsculas, sin espacios de sobra: «Andrés » = «andres». */
 export function plano(s) {
   return String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '')
@@ -31,7 +42,13 @@ const ANDROID = /^\d{1,2}\/\d{1,2}\/\d{2,4},?\s+\d{1,2}:\d{2}(?::\d{2})?\s*(?:[a
 const CORCHETES = /^\[[^\]]*\d{1,2}:\d{2}[^\]]*\]\s*([^:]+?):\s?(.*)$/;
 const NUMERADA = /^\s*\d{1,2}[.)-]\s*(.+)$/;
 
-const BAJA = /\b(ya no voy|no voy|me bajo|bajame|borrame|cancelo|no podre|no puedo ir|ya no puedo|no puedo|no voy a poder|no alcanzo|no llego|no asisto|no ire)\b/;
+// «Siempre no» es como se baja medio México, y «ya no vamos» quien se había
+// anotado con alguien (revisión 2.1.6: se quedaban en la lista apartando lugar).
+const BAJA = /\b(ya no voy|no voy|me bajo|bajame|borrame|cancelo|no podre|no puedo ir|ya no puedo|no voy a poder|no asisto|no ire|siempre no|ya no vamos|no vamos a poder|no vamos a ir|no podremos)\b/;
+// Casi siempre son una baja, pero no cuando el mensaje empieza diciendo que
+// sí: «yo, pero no llego antes de las 3» o «voy, no puedo faltar». Antes eso
+// sacaba de la lista a quien ya se había anotado, y llegaba sin lugar.
+const BAJA_DUDOSA = /\b(no puedo|no alcanzo|no llego)\b/;
 
 // Lo que viene después de «con», «y», «más» o «+» y NO es el nombre de una
 // pareja: «llego más tarde», «voy con todo», «yo y ella». Encontrado en la
@@ -39,13 +56,28 @@ const BAJA = /\b(ya no voy|no voy|me bajo|bajame|borrame|cancelo|no podre|no pue
 const NO_ES_NOMBRE = new Set(['a', 'de', 'para', 'por', 'si', 'no', 'en', 'al', 'tarde', 'temprano', 'todo', 'toda', 'todos', 'todas', 'gusto', 'ganas', 'mucho', 'poco',
   'rato', 'retraso', 'ustedes', 'ellos', 'ellas', 'ella', 'el', 'la', 'los', 'las', 'mi', 'mis', 'un', 'una', 'alguien',
   'quien', 'pareja', 'cualquiera', 'que', 'lo', 'nosotros', 'gente', 'hambre', 'sed', 'pala', 'palas', 'raqueta',
-  'tiempo', 'calma', 'prisa', 'retardo', 'bebida', 'cerveza', 'amigos', 'amigo', 'amiga', 'otro', 'otra', 'uno']);
+  'tiempo', 'calma', 'prisa', 'retardo', 'bebida', 'cerveza', 'amigos', 'amigo', 'amiga', 'otro', 'otra', 'uno',
+  // «voy con Ana y llego tarde», «voy con Ana y su hermana»: tampoco son nombres.
+  'llego', 'llegamos', 'voy', 'vamos', 'nos', 'me', 'su', 'sus', 'tu', 'tus']);
 const ALTA = /^(yo|voy|va|vamos|me apunto|me anoto|apuntame|anotame|\+ ?1|presente|dentro|confirmo|entro|yo voy|yo entro|cuenten conmigo)\b/;
 // Empiezan como una alta pero no lo son: «yo no», «yo paso», «va a llover?»,
 // «vamos a ganar», «voy a ver si puedo», «dentro de una hora les digo».
 // Quedaban anotados, ocupaban lugar y a la hora de la reta no llegaba nadie.
 const NO_ES_ALTA = /^(yo (no|paso|tampoco|creo que no|igual no|ya no)\b|va a |vamos a |voy a (ver|checar|revisar|tratar|intentar|avisar|confirmar|preguntar)\b|dentro de )/;
-const PAREJA = /(?:\+\s*1?\s*|\s(?:y|con|m[aá]s)\s+)([A-Za-zÁÉÍÓÚÜÑáéíóúüñ][A-Za-zÁÉÍÓÚÜÑáéíóúüñ .]{1,24})$/i;
+// Cualquier letra (\p{L}), no sólo las del español: «yo + Zoë» perdía a Zoë.
+// Hasta 60 letras, para que quepan dos: «yo + Ana López y Beto Ruiz».
+const PAREJA = /(?:\+\s*1?\s*|\s(?:y|con|m[aá]s)\s+)(\p{L}[\p{L} .'’]{1,60})$/iu;
+
+/**
+ * «Ana y Beto» son dos personas que vienen con quien escribió. Antes entraban
+ * como UN jugador llamado «Ana y Beto»: ocupaba un lugar y pagaba una entrada.
+ * La «e» sólo separa antes de «i» («Ana e Isabel»), como se escribe en español.
+ */
+function separarInvitados(texto) {
+  return String(texto ?? '').split(/\s+(?:y|&)\s+|\s+e\s+(?=h?[ií])/iu)
+    .map((n) => n.trim().replace(/(?<=\p{L}{3})\.$/u, '').trim())
+    .filter((n) => plano(n) && !NO_ES_NOMBRE.has(plano(n).split(' ')[0]));
+}
 
 function limpiarMensaje(t) {
   // Fuera emojis y signos: «Yo 🙋‍♂️!!» es «yo».
@@ -68,70 +100,95 @@ export function leerChat(texto, { formato = 'individual', max = 18, ignorar = []
   const porClave = new Map();
   const res = { dentro: [], espera: [], bajas: [], repetidos: [], dudas: [], personas: 0 };
 
-  const alta = (nombre, pareja, origen) => {
-    // «- Oscar González» o «• Ana»: la raya de una lista pegada no es parte del nombre.
-    nombre = String(nombre).replace(/^[\s\-–—•*·]+/, '').replace(/\s*\(con [^)]*\)\s*$/i, '').replace(/[\s,;]+$/, '').replace(/(?<=\p{L}{3})\.$/u, '').trim();
-    const k = plano(nombre);
-    if (!k) return;
-    if (porClave.has(k)) {
-      res.repetidos.push({ nombre, origen });
-      const ya = porClave.get(k);
-      if (pareja && !ya.pareja && formato === 'parejas') ya.pareja = pareja;
+  // «- Oscar González» o «• Ana»: la raya de una lista pegada no es parte del nombre.
+  const limpiarNombre = (n) => String(n ?? '').replace(/^[\s\-–—•*·]+/, '').replace(/\s*\(con [^)]*\)\s*$/i, '')
+    .replace(/[\s,;]+$/, '').replace(/(?<=\p{L}{3})\.$/u, '').trim();
+
+  // En parejas fijas: `j` juega con `pareja`. Si esa persona estaba anotada
+  // sola, su renglón suelto desaparece: ahora viene dentro del de `j`.
+  const juntar = (j, pareja) => {
+    const kp = plano(pareja);
+    if (!kp || kp === plano(j.nombre)) return;
+    const suelta = lista.findIndex((x) => x !== j && plano(x.nombre) === kp && !x.pareja);
+    if (suelta >= 0) { porClave.delete(kp); lista.splice(suelta, 1); }
+    else if (porClave.has(kp) || lista.some((x) => x !== j && x.pareja && plano(x.pareja) === kp)) {
+      // Esa persona ya juega con alguien más: quien escribe entra solo.
+      res.dudas.push({ nombre: j.nombre, texto: `${pareja} ya estaba en otra pareja; ${j.nombre} quedó sin pareja` });
       return;
     }
-    if (formato === 'parejas') {
-      // «Juan: yo + Ana» y luego «Ana: yo»: Ana ya está, con Juan. Anotarla
-      // otra vez le abría una segunda cuenta y la reta se cobraba doble.
-      const suPareja = lista.find((x) => x.pareja && plano(x.pareja) === k);
-      if (suPareja) {
-        res.repetidos.push({ nombre, origen });
-        // «Ana: yo + Beto» cuando Juan ya la había anotado: se queda con Juan,
-        // y eso hay que decirlo para que caja lo aclare en el grupo.
-        if (pareja && plano(pareja) !== plano(suPareja.nombre)) {
-          res.dudas.push({ nombre, texto: `ya estaba anotada como pareja de ${suPareja.nombre}; no se cambió por ${pareja}` });
-        }
-        return;
-      }
-      // Al revés: «Ana: yo» y luego «Juan: yo + Ana». El renglón suelto de
-      // Ana desaparece: ahora viene dentro del de Juan.
-      if (pareja) {
-        const kp = plano(pareja);
-        const suelta = lista.findIndex((x) => plano(x.nombre) === kp && !x.pareja);
-        if (suelta >= 0) { porClave.delete(kp); lista.splice(suelta, 1); }
-        else if (porClave.has(kp) || lista.some((x) => x.pareja && plano(x.pareja) === kp)) {
-          // Esa persona ya juega con alguien más: quien escribe entra solo.
-          res.dudas.push({ nombre, texto: `${pareja} ya estaba en otra pareja; ${nombre} quedó sin pareja` });
-          pareja = null;
-        }
-      }
-    }
-    const j = { nombre, pareja: formato === 'parejas' ? (pareja ?? null) : null, invitadoPor: null };
-    porClave.set(k, j);
-    lista.push(j);
-    // En individual, quien viene «con Ana» trae a otra jugadora: Ana cuenta sola.
-    if (pareja && formato === 'individual') {
-      const kp = plano(pareja);
-      if (!porClave.has(kp)) {
-        const p = { nombre: pareja, pareja: null, invitadoPor: nombre };
-        porClave.set(kp, p);
-        lista.push(p);
-      }
-    }
+    j.pareja = pareja;
+    delete j.sinPareja;
   };
 
-  const baja = (nombre, origen) => {
+  // Quien viene «con Ana» trae a otra persona, que cuenta sola (en individual;
+  // en parejas fijas, el tercero de «yo + Ana y Beto»).
+  const invitar = (n, por) => {
+    const kp = plano(n);
+    if (!kp || porClave.has(kp) || lista.some((x) => x.pareja && plano(x.pareja) === kp)) return;
+    const p = { nombre: n, pareja: null, invitadoPor: por };
+    porClave.set(kp, p);
+    lista.push(p);
+  };
+
+  const alta = (nombre, invitados, origen) => {
+    nombre = limpiarNombre(nombre);
     const k = plano(nombre);
-    const i = lista.findIndex((j) => plano(j.nombre) === k);
-    if (i < 0) {
+    if (!k) return;
+    const traidos = invitados.map(limpiarNombre).filter((n) => plano(n));
+    // En parejas fijas, el primero que trae es su pareja; los demás llegan solos.
+    const pareja = formato === 'parejas' ? (traidos.shift() ?? null) : null;
+    let j = porClave.get(k);
+    if (j) {
+      res.repetidos.push({ nombre, origen });
+      // «Carlos: yo» y más tarde «Carlos: voy con Ana»: Ana también viene.
+      // Antes el segundo mensaje se tiraba entero y Ana no apartaba lugar (y en
+      // parejas fijas, si Ana se había anotado sola, contaba dos veces).
+      if (pareja && !j.pareja) juntar(j, pareja);
+    } else {
+      if (formato === 'parejas') {
+        // «Juan: yo + Ana» y luego «Ana: yo»: Ana ya está, con Juan. Anotarla
+        // otra vez le abría una segunda cuenta y la reta se cobraba doble.
+        const suPareja = lista.find((x) => x.pareja && plano(x.pareja) === k);
+        if (suPareja) {
+          res.repetidos.push({ nombre, origen });
+          // «Ana: yo + Beto» cuando Juan ya la había anotado: se queda con Juan,
+          // y eso hay que decirlo para que caja lo aclare en el grupo.
+          if (pareja && plano(pareja) !== plano(suPareja.nombre)) {
+            res.dudas.push({ nombre, texto: `ya estaba anotada como pareja de ${suPareja.nombre}; no se cambió por ${pareja}` });
+          }
+          return;
+        }
+      }
+      j = { nombre, pareja: null, invitadoPor: null };
+      // Al revés: «Ana: yo» y luego «Juan: yo + Ana» (lo resuelve `juntar`).
+      if (pareja) juntar(j, pareja);
+      porClave.set(k, j);
+      lista.push(j);
+    }
+    for (const n of traidos) invitar(n, j.nombre);
+  };
+
+  const quitar = (j, origen) => {
+    res.bajas.push({ nombre: j.nombre, origen });
+    porClave.delete(plano(j.nombre));
+    lista.splice(lista.indexOf(j), 1);
+  };
+
+  const baja = (nombre, origen, conLosQueTrajo = false) => {
+    const k = plano(nombre);
+    const j = lista.find((x) => plano(x.nombre) === k);
+    if (!j) {
       // En parejas fijas, quien se baja puede ser «la pareja de»: su
       // compañero se queda, pero solo. Antes el «ya no voy» se perdía.
-      const con = lista.find((j) => j.pareja && plano(j.pareja) === k);
-      if (con) { res.bajas.push({ nombre: con.pareja, origen }); con.pareja = null; }
+      // `sinPareja`: al guardar la lista no se le regresa la pareja que tenía
+      // en la base (volvía, y a quien se quedó le cobraban dos entradas).
+      const con = lista.find((x) => x.pareja && plano(x.pareja) === k);
+      if (con) { res.bajas.push({ nombre: con.pareja, origen }); con.pareja = null; con.sinPareja = true; }
       return;
     }
-    res.bajas.push({ nombre: lista[i].nombre, origen });
-    porClave.delete(k);
-    lista.splice(i, 1);
+    quitar(j, origen);
+    // «Ya no vamos»: tampoco vienen los que había anotado con él.
+    if (conLosQueTrajo) for (const x of lista.filter((y) => y.invitadoPor && plano(y.invitadoPor) === k)) quitar(x, origen);
   };
 
   // Una lista copiada a veces pierde el salto de renglón y pega dos
@@ -157,7 +214,7 @@ export function leerChat(texto, { formato = 'individual', max = 18, ignorar = []
           const dos = nom.match(/^(.*?\p{L}.*?)\s+(?:y|e|&|\/|con|\+)\s+(\p{L}.*)$/iu);
           if (dos) [nom, par] = [dos[1], dos[2]];
         }
-        if (limpiarMensaje(nom)) alta(nom.trim(), par?.trim() ?? null, linea);
+        if (limpiarMensaje(nom)) alta(nom.trim(), par?.trim() ? [par.trim()] : [], linea);
       }
       continue;
     }
@@ -167,12 +224,13 @@ export function leerChat(texto, { formato = 'individual', max = 18, ignorar = []
     if (fuera.has(plano(de))) continue;
 
     const t = limpiarMensaje(msg);
-    if (BAJA.test(t)) { baja(de, linea); continue; }
-    if ((ALTA.test(t) || t === '+1') && !NO_ES_ALTA.test(t) && !/[?¿]/.test(msg)) {
-      const p = msg.replace(/[!¡.,🙋‍♂️🙋‍♀️]+$/u, '').trim().match(PAREJA);
-      const primera = p ? plano(p[1]).split(' ')[0] : '';
-      const pareja = p && !/^1$/.test(p[1].trim()) && !NO_ES_NOMBRE.has(primera) ? p[1].trim() : null;
-      alta(de, pareja, linea);
+    const esAlta = (ALTA.test(t) || t === '+1') && !NO_ES_ALTA.test(t) && !/[?¿]/.test(msg);
+    if (BAJA.test(t) || (BAJA_DUDOSA.test(t) && !esAlta)) { baja(de, linea, /\b(vamos|podremos)\b/.test(t)); continue; }
+    if (esAlta) {
+      // Lo que va después del nombre no es parte de él: «yo + Ana 🎾» o
+      // «yo con Luisa 😁». Antes el emoji hacía que Ana no apartara lugar.
+      const p = msg.replace(/[^\p{L}\p{N}]+$/u, '').trim().match(PAREJA);
+      alta(de, p ? separarInvitados(p[1]) : [], linea);
       continue;
     }
     res.dudas.push({ nombre: de, texto: msg });

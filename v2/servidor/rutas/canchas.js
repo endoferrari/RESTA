@@ -115,7 +115,10 @@ export function registrarRutasCanchas(app) {
     const id = peticion.params.id ? Number(peticion.params.id) : null;
     let r;
     try {
-      r = conFolio(peticion, ruta, () => ({ reserva: hacer({ ...cuerpo, id, usuario }) }));
+      // La hora la pone la laptop, nunca la tablet: `ahora` venía en el cuerpo
+      // y pisaba al reloj del servidor. Un «terminaron» con la hora de antes de
+      // empezar dejaba la renta en 0 minutos jugados.
+      r = conFolio(peticion, ruta, () => ({ reserva: hacer({ ...cuerpo, id, usuario, ahora: Date.now() }) }));
     } catch (e) {
       // Los «no se puede» de las cuentas (una mesa con ese nombre, una cuenta
       // ya cobrada) vienen sin código; son avisos para la persona, no fallas.
@@ -126,8 +129,11 @@ export function registrarRutasCanchas(app) {
     return { ok: true, ...r };
   });
 
-  accion('/api/canchas', ({ fecha, cancha, inicio, fin, nombre, telefono, semanal, semanas, usuario }) =>
-    crearReserva({ fecha: fechaValida(fecha), cancha, inicio, fin, nombre, telefono, semanal, semanas, usuario }));
+  // La fecha va tal cual: si viene vacía o mal (el campo de fecha borrado en
+  // la tablet), crearReserva la rechaza. Cambiarla en silencio por «hoy»
+  // apartaba la cancha de hoy a quien la pidió para otro día.
+  accion('/api/canchas', ({ fecha, cancha, inicio, fin, nombre, telefono, semanal, semanas, usuario, ahora }) =>
+    crearReserva({ fecha, cancha, inicio, fin, nombre, telefono, semanal, semanas, usuario, ahora }));
   accion('/api/canchas/jugar-ahora', (c) => jugarAhora(c));
   accion('/api/canchas/:id/empezar', (c) => empezar(c));
   accion('/api/canchas/:id/prestar', (c) => prestar(c));

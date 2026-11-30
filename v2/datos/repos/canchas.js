@@ -60,6 +60,32 @@ function alto(mensaje) {
   return e;
 }
 
+/*
+ * EL HORARIO. Fuera de él no se reserva ni se empieza a jugar. Antes, «Jugar
+ * ahora» a las 0:10 (cierre a las 24:00) se recorría a la hora de abrir e
+ * inventaba un juego de 8:00 a 9:00 que ya iba corriendo: «faltan 530 min»,
+ * la cancha apartada en la mañana y la renta cobrada como «lo reservado».
+ * El mensaje dice dónde se cambia, porque si el bar de verdad cierra de
+ * madrugada lo que hay que mover es la hora de cierre, no la reserva.
+ */
+const horaDeCierre = (cfg) => (cfg.cierra === 24 * 60 ? '24:00'
+  : cfg.cierra > 24 * 60 ? `${textoHora(cfg.cierra)} de la madrugada` : textoHora(cfg.cierra));
+const dondeSeCambia = (cfg) => (cfg.cierra <= 24 * 60
+  ? 'Si el bar cierra de madrugada, cámbialo en 🏆 Retas → ⚙️ Precios y reglas → «Cierran».'
+  : 'El horario se cambia en 🏆 Retas → ⚙️ Precios y reglas.');
+
+function exigirAbierto(cfg, minuto) {
+  if (minuto >= cfg.abre && minuto < cfg.cierra) return;
+  throw alto(`Las canchas están cerradas a esta hora: abren de ${textoHora(cfg.abre)} a ${horaDeCierre(cfg)}. ${dondeSeCambia(cfg)}`);
+}
+
+/** ¿Existe ese día en el calendario? «2027-02-30» pasa la forma, pero no existe. */
+function fechaQueExiste(fecha) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(fecha))) return false;
+  const [a, m, d] = fecha.split('-').map(Number);
+  return new Date(a, m - 1, d).toLocaleDateString('sv-SE') === fecha;
+}
+
 /* ── Configuración ─────────────────────────────────────────────────────── */
 
 export function leerConfig() {
@@ -263,16 +289,21 @@ export function crearReserva({ fecha, cancha, inicio, fin = null, nombre, telefo
   const cfg = leerConfig();
   const limpio = String(nombre ?? '').trim().replace(/\s+/g, ' ');
   if (!limpio) throw alto('Escribe a nombre de quién es la reserva.');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(fecha))) throw alto('La fecha no es válida.');
+  // Que el día exista: «2027-02-30» pasaba, y el cliente recibía por WhatsApp
+  // una cancha para un día que no llega nunca.
+  if (!fechaQueExiste(fecha)) throw alto('La fecha no es válida.');
   cancha = Math.trunc(Number(cancha));
   inicio = Math.trunc(Number(inicio));
   fin = fin == null ? null : Math.trunc(Number(fin));
   exigirCancha(cfg, cancha);
   if (!Number.isFinite(inicio) || inicio < cfg.abre || inicio >= cfg.cierra) {
-    throw alto(`Las canchas abren de ${textoHora(cfg.abre)} a ${textoHora(cfg.cierra)}.`);
+    throw alto(`Las canchas abren de ${textoHora(cfg.abre)} a ${horaDeCierre(cfg)}. ${dondeSeCambia(cfg)}`);
   }
-  if (fin != null && (fin <= inicio || fin > cfg.cierra)) {
-    throw alto(`La hora de salida tiene que ser después de la de entrada y antes de las ${textoHora(cfg.cierra)}.`);
+  // Una salida que no es número (NaN) pasaba las dos comparaciones, se
+  // guardaba como «tiempo libre» y, peor, no chocaba con nada: se podía
+  // apartar encima de otra reserva.
+  if (fin != null && (!Number.isFinite(fin) || fin <= inicio || fin > cfg.cierra)) {
+    throw alto(`La hora de salida tiene que ser después de la de entrada y antes de las ${horaDeCierre(cfg)}.`);
   }
 
   // «Repetir cada semana»: cuántas semanas en total, contando ésta (de 2 a 26).
@@ -375,10 +406,26 @@ export function empezar({ id, palas = 0, rentadas = 0, pelotas = 0, usuario, aho
     const f = exigirReserva(id, ['reservada']);
     exigirCancha(cfg, f.cancha);
     if (f.fecha !== hoy(ahora)) throw alto(`Esa reserva es del ${f.fecha.split('-').reverse().join('/')}: sólo se empieza el día que toca.`);
+    const ahoraMin = minutoDelDia(ahora);
+    exigirAbierto(cfg, ahoraMin);
     const ocupada = base().prepare(
       "SELECT nombre FROM reservas_cancha WHERE cancha = ? AND estado = 'jugando' AND id <> ?"
     ).get(f.cancha, id);
     if (ocupada) throw alto(`${cfg.canchas[f.cancha - 1].nombre} está ocupada por ${ocupada.nombre}. Pásalos a otra cancha primero.`);
+    // Empezar ANTES de su hora ocupa la cancha desde ya: no puede ser encima de
+    // quien la tiene apartada ahora (otra reserva, una reta, un torneo). Antes
+    // sólo se revisaba quién estaba «jugando», y la reta —que no marca sus
+    // canchas jugando— o el cliente de las 6 que aún no llegaba se quedaban
+    // sin cancha mientras el reloj de otro corría en ella.
+    if (ahoraMin < f.inicio) {
+      const otras = base().prepare(
+        "SELECT * FROM reservas_cancha WHERE fecha = ? AND cancha = ? AND estado IN ('reservada','jugando') AND id <> ?"
+      ).all(f.fecha, f.cancha, id);
+      const choque = choqueCon({ cancha: f.cancha, inicio: ahoraMin, fin: f.inicio }, otras, ahoraMin);
+      if (choque) {
+        throw alto(`Todavía no es su hora (${textoHora(f.inicio)}): antes, ${cfg.canchas[f.cancha - 1].nombre} es de ${choque.nombre} (${textoHora(choque.inicio)}–${choque.fin == null ? 'tiempo libre' : textoHora(choque.fin)}). Espera a su hora o pásalos a otra cancha libre.`);
+      }
+    }
 
     let { cuenta } = abrirCuenta({ nombre: nombreDeCuentaDe(cfg, f.cancha, f.nombre), usuario });
     // Otra «Ana» terminó en esta cancha y sigue con su cuenta abierta: la Ana
@@ -418,7 +465,10 @@ export function empezar({ id, palas = 0, rentadas = 0, pelotas = 0, usuario, aho
 /** «Jugar ahora»: sin reserva previa, desde ya, con hora de fin o en tiempo libre. */
 export function jugarAhora({ cancha, nombre, telefono = '', duracion = null, palas = 0, rentadas = 0, pelotas = 0, usuario, ahora = Date.now() }) {
   const cfg = leerConfig();
-  const inicio = Math.max(cfg.abre, minutoDelDia(ahora));
+  // Empieza AHORA o no empieza: recorrerlo a la hora de abrir inventaba una
+  // reserva de 8:00 a 9:00 con el reloj ya corriendo (ver exigirAbierto).
+  const inicio = minutoDelDia(ahora);
+  exigirAbierto(cfg, inicio);
   const fin = duracion == null ? null : Math.min(cfg.cierra, inicio + Math.trunc(Number(duracion)));
   return enTransaccion(() => {
     const r = crearReserva({ fecha: hoy(ahora), cancha, inicio, fin, nombre, telefono, usuario, ahora });
@@ -458,8 +508,13 @@ export function alargar({ id, minutos = 30, usuario, ahora = Date.now() }) {
   return enTransaccion(() => {
     const f = exigirReserva(id, ['reservada', 'jugando']);
     if (f.fin == null) throw alto('Juegan en tiempo libre: el reloj ya cuenta todo lo que jueguen.');
-    const nuevoFin = f.fin + Math.trunc(Number(minutos) || 30);
-    if (nuevoFin > cfg.cierra) throw alto(`Las canchas cierran a las ${textoHora(cfg.cierra)}.`);
+    // Sólo se alarga. Con minutos negativos la salida quedaba ANTES de la
+    // entrada (de 18:00 a 17:30): la cancha se veía libre, el reloj marcaba
+    // tiempo extra desde antes de empezar y la renta se cobraba como libre.
+    const mas = Math.trunc(Number(minutos) || 30);
+    if (!(mas > 0)) throw alto('Sólo se puede alargar: escribe cuántos minutos más.');
+    const nuevoFin = f.fin + mas;
+    if (nuevoFin > cfg.cierra) throw alto(`Las canchas cierran a las ${horaDeCierre(cfg)}. ${dondeSeCambia(cfg)}`);
     exigirLibre({ id, fecha: f.fecha, cancha: f.cancha, inicio: f.fin, fin: nuevoFin }, ahora);
     base().prepare('UPDATE reservas_cancha SET fin = ?, version = version + 1 WHERE id = ?').run(nuevoFin, id);
     anotarEvento({ tipo: 'cancha.alargar', referencia: `reserva:${id}`, usuario, detalle: { fin: nuevoFin } });
@@ -563,6 +618,18 @@ export function ponerPromo({ id, nombre = null, pct = null, motivo = '', usuario
       anotarEvento({ tipo: 'cancha.promo', referencia: `reserva:${id}`, usuario, detalle: { nombre, pct: p, motivo: m } });
     }
     sincronizar(id, ahora);
+    // Un abono a cuenta (pago por cantidad) no marca el renglón como pagado,
+    // así que la revisión de arriba no lo ve. Si con la cortesía la cuenta
+    // queda pagada de más —o justo pagada sin haberse cerrado—, ya no hay
+    // forma de cerrarla: «Cobrar» dice que no hay nada que cobrar y «Cerrar
+    // de cortesía» que todavía debe. Se detiene aquí (la transacción deshace
+    // la cortesía) y se dice qué hacer.
+    if (antes.cuenta_id) {
+      const t = buscarCuenta(antes.cuenta_id)?.totales;
+      if (t && t.pagado > 0 && t.restante <= 0) {
+        throw alto(`Esta cuenta ya tiene ${formatear(t.pagado)} abonados: con esa cortesía quedaría pagada de más y no se podría cerrar. Primero anula ese pago en su cuenta y luego aplica la cortesía.`);
+      }
+    }
     return buscarReserva(id, ahora);
   });
 }

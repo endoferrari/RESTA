@@ -21,6 +21,7 @@ import {
 } from '../../datos/repos/productos.js';
 import {
   COLUMNAS, ayudaDeLaPlantilla, filasDeLaPlantilla, aplicarPlantilla, losQueFaltan,
+  marcaDeLaHoja,
 } from '../../datos/plantilla-carta.js';
 import { almacenActivo, estadoDelAlmacen } from '../../datos/repos/almacen.js';
 import { leerAjuste } from '../../datos/repos/ajustes.js';
@@ -257,7 +258,11 @@ export function registrarRutasConfiguracion(app) {
       try {
         if (!nombre) throw new Error('no trae nombre');
 
-        const precio = Number(r?.precio);
+        // `Number(null)` y `Number('')` dan 0: sin este freno, un renglón sin
+        // precio entraba como producto regalado.
+        const crudo = r?.precio;
+        const precio = crudo === null || crudo === undefined || String(crudo).trim() === ''
+          ? NaN : Number(crudo);
         if (!Number.isInteger(precio)) throw new Error('el precio no se entiende');
 
         // La familia: se busca por nombre y, si no está, se crea.
@@ -283,11 +288,14 @@ export function registrarRutasConfiguracion(app) {
           .find((p) => p.familia === familia && p.nombre.toLowerCase() === nombre.toLowerCase());
 
         if (yaEstaba) {
+          // Sin `activo`: lo dado de baja se queda dado de baja. La lista de
+          // un proveedor trae todo lo que ÉL vende, también lo que el bar ya
+          // dejó de vender; antes eso volvía solo a la pantalla de venta.
+          // Volverlo a la carta es un toque a propósito en Configuración.
           editarProducto({
             id: yaEstaba.id, nombre, precio, familia,
             icono: r?.icono || yaEstaba.icono,
             opciones: opciones ?? undefined,
-            activo: true,
           });
           informe.actualizados++;
         } else {
@@ -327,7 +335,9 @@ export function registrarRutasConfiguracion(app) {
     return {
       ok: true,
       columnas: COLUMNAS,
-      ayuda: ayudaDeLaPlantilla({ conInventario: almacenActivo() }),
+      // La marca va escrita en la hoja: al subirla, dice qué existencias
+      // eran las de este momento y cuáles contó alguien después.
+      ayuda: ayudaDeLaPlantilla({ conInventario: almacenActivo(), marca: marcaDeLaHoja() }),
       filas: filasDeLaPlantilla(),
       conInventario: almacenActivo(),
       negocio: leerAjuste('negocio.nombre', 'RESTA'),
@@ -356,12 +366,14 @@ export function registrarRutasConfiguracion(app) {
   /** APLICAR la plantilla. Todo o nada: si algo truena, la carta no se toca. */
   app.post('/api/carta/plantilla', { bodyLimit: 4 * 1024 * 1024 }, async (peticion) => {
     const usuario = exigir(peticion, 'ajustes.cambiar');
-    const { renglones, darDeBaja = [] } = peticion.body ?? {};
+    const { renglones, darDeBaja = [], marca = null } = peticion.body ?? {};
 
     if (!Array.isArray(darDeBaja)) throw alto('La lista de bajas no llegó bien.');
+    // Una marca que no es un número se ignora: la hoja se aplica como antes.
+    const marcaValida = Number.isSafeInteger(marca) && marca >= 0 ? marca : null;
 
     const informe = conFolio(peticion, '/api/carta/plantilla', () =>
-      aplicarPlantilla({ renglones, darDeBaja, usuario }));
+      aplicarPlantilla({ renglones, darDeBaja, usuario, marca: marcaValida }));
 
     avisarCarta();
     if (informe.inventario.ajustados || informe.inventario.dadosDeAlta) {
