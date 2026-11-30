@@ -300,3 +300,13 @@ test('la reta no aparta una cancha donde están jugando en tiempo libre', async 
     organiza: 'libre', ahora: a(20, 14, 30) });
   assert.throws(() => R.ajustarReta({ id: r.id, canchas: [2, 3], usuario: CAJA, ahora: a(20, 14, 35) }), /Walk-in libre/);
 });
+
+test('la cuenta en Mesas de quien llegó con su número dice «Reta · …2222», no el teléfono entero', () => {
+  // Las cuentas de Mesas las ven todos, meseros incluidos. En la lista de la
+  // reta (sólo caja) el número sigue completo.
+  const x = retaLibre({ fecha: '2026-12-27', lista: ['+52 55 1111 2222', 'Ana'] });
+  const jugador = x.jugadores.find((j) => j.nombre.includes('1111'));
+  assert.ok(jugador, 'en la lista de caja sigue el número');
+  const cuenta = cuentas.buscarCuenta(jugador.cuentaId ?? jugador.cuenta_id);
+  assert.equal(cuenta.nombre, 'Reta · …2222');
+});

@@ -922,7 +922,12 @@ export function llego({ id, jugadorId, productoId = null, detalle = '', usuario,
       }
       if (r.cobro === 'fijo' && prod.precio > r.precio) throw alto(`${prod.nombre} cuesta más que la reta: escoge una bebida de hasta ${formatear(r.precio)}.`);
     }
-    const { cuenta } = abrirCuenta({ nombre: `Reta · ${enPareja ? `${j.nombre} y ${j.pareja}` : j.nombre}`, usuario });
+    // El nombre de la cuenta lo ven todos en Mesas, meseros incluidos: un
+    // jugador que llegó del chat con su número queda «Reta · …2222», como los
+    // clientes que sólo tienen teléfono. En la lista de la reta (caja) sigue
+    // el número completo.
+    const enMesas = (n) => (esTelefono(n) ? `…${normalizarTelefono(n).slice(-4)}` : n);
+    const { cuenta } = abrirCuenta({ nombre: `Reta · ${enPareja ? `${enMesas(j.nombre)} y ${enMesas(j.pareja)}` : enMesas(j.nombre)}`, usuario });
     const l = base().prepare(`
       INSERT INTO lineas (cuenta_id, producto_id, nombre, icono, familia, detalle, precio, cant, comandada_cant, anotada_por, anotada_nom)
       VALUES (?, NULL, ?, '🏆', ?, ?, ?, ?, ?, ?, ?)
