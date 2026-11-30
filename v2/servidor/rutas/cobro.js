@@ -20,7 +20,7 @@ import { dividirRestante } from '../../nucleo/cuenta.js';
 import { exigir } from '../auth.js';
 import { conFolio } from '../idempotencia.js';
 import { avisarATodos } from '../tiempo-real.js';
-import { imprimirTicket } from '../../impresion/index.js';
+import { imprimirTicket, abrirCajonDePago } from '../../impresion/index.js';
 import { antesDeCobrar, despuesDeCobrar, despuesDeAnularPago } from '../../datos/repos/canchas.js';
 
 function alto(mensaje, codigo = 400) {
@@ -190,6 +190,10 @@ export function registrarRutasCobro(app) {
       // El ticket sale sólo cuando la cuenta quedó liquidada. Un pago parcial
       // no imprime nada: el cliente todavía no se va.
       impresion = imprimirTicket({ ticket: r.ticket, cuenta: r.cuenta });
+    } else if (!r.ticket && !r.repetida && r.pago?.metodo === 'efectivo') {
+      // Pago parcial en efectivo: no sale papel, pero el cajón sí se abre
+      // para guardar el billete y dar el cambio.
+      impresion = abrirCajonDePago({ cuenta: r.cuenta });
     }
 
     return { ok: true, ...r, impresion };

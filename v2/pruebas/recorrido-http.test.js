@@ -100,9 +100,20 @@ test('una noche completa: mesa, descuento, propina, pago mixto y corte que cuadr
   r = await pedir('POST', `/api/cuentas/${id}/cobrar`, { metodo: 'tarjeta', monto: 100000, referencia: '4321' });
   assert.equal(r.codigo, 200, JSON.stringify(r.cuerpo));
   assert.equal(r.cuerpo.cuenta.totales.restante, 56420);
+  assert.equal(r.cuerpo.impresion, null, 'un abono con tarjeta no abre el cajón');
 
-  // Le dan $500 por los $564.20 que faltan: es un aviso, no una falla.
-  r = await pedir('POST', `/api/cuentas/${id}/cobrar`, { metodo: 'efectivo', recibido: 50000 });
+  // Uno de la mesa paga su parte en efectivo: $64.20 con un billete de $100.
+  // No sale ticket (la cuenta sigue abierta), pero el cajón SÍ se abre para
+  // guardar el billete y darle sus $35.80.
+  r = await pedir('POST', `/api/cuentas/${id}/cobrar`, { metodo: 'efectivo', monto: 6420, recibido: 10000 });
+  assert.equal(r.codigo, 200, JSON.stringify(r.cuerpo));
+  assert.equal(r.cuerpo.pago.cambio, 3580);
+  assert.equal(r.cuerpo.ticket ?? null, null);
+  assert.equal(r.cuerpo.impresion?.impreso, true, 'el pago parcial en efectivo abre el cajón');
+  assert.equal(r.cuerpo.cuenta.totales.restante, 50000);
+
+  // Le dan $400 por los $500 que faltan: es un aviso, no una falla.
+  r = await pedir('POST', `/api/cuentas/${id}/cobrar`, { metodo: 'efectivo', recibido: 40000 });
   assert.equal(r.codigo, 400, 'no es una falla del servidor');
   assert.equal(r.cuerpo.error, 'El cliente dio menos de lo que se cobra');
 
@@ -115,7 +126,7 @@ test('una noche completa: mesa, descuento, propina, pago mixto y corte que cuadr
   assert.equal(r.codigo, 200, JSON.stringify(r.cuerpo));
   assert.equal(r.cuerpo.cuenta.estado, 'cobrada');
 
-  // El cajón: $1,000 de fondo + $564.20 en efectivo. La tarjeta no entra al cajón.
+  // El cajón: $1,000 de fondo + $64.20 + $500 en efectivo. La tarjeta no entra al cajón.
   r = await pedir('GET', '/api/corte');
   assert.equal(r.codigo, 200, JSON.stringify(r.cuerpo));
   const corte = r.cuerpo.corte;

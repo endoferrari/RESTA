@@ -249,6 +249,18 @@ export function imprimirTicket({ ticket, cuenta, copia = false, forzar = false }
   );
 }
 
+/**
+ * Abre el cajón sin imprimir nada: un pago PARCIAL en efectivo.
+ *
+ * El ticket (que es el que abría el cajón) sale sólo cuando la cuenta queda
+ * liquidada. Al cobrar «cada quien lo suyo» o dividido, los primeros que
+ * pagaban en efectivo se quedaban sin cajón: la caja no tenía dónde meter el
+ * billete ni de dónde sacar su cambio. Es un pulso solo, sin papel.
+ */
+export function abrirCajonDePago({ cuenta }) {
+  return mandar([], 'cajon', `cajón (pago parcial de ${cuenta.nombre})`, { abrirCajon: true });
+}
+
 /** El corte de caja, que se guarda al cerrar el turno. */
 export function imprimirCorte({ corte }) {
   const config = configuracion();
