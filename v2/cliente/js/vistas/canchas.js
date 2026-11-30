@@ -731,8 +731,19 @@ async function accion(cual, id) {
     return;
   }
   if (cual === 'cancelar') {
-    const motivo = await pedirTexto('Cancelar la reserva', '¿Por qué se cancela?', { sugerencias: ['Llamó para cancelar', 'Lluvia', 'Se cambió de día'] });
-    if (motivo) return mandar(`/api/canchas/${id}/cancelar`, { motivo }, 'Reserva cancelada');
+    // Si es de una serie semanal: ¿sólo ésta, o ésta y todas las que siguen?
+    let serie = false;
+    if (r.serieSiguen) {
+      const cual = await ventana({
+        titulo: 'Esta reserva se repite cada semana',
+        cuerpo: `<p class="texto-ventana">${esc(r.nombre)} tiene ésta y <b>${r.serieSiguen} ${r.serieSiguen === 1 ? 'semana más' : 'semanas más'}</b> apartadas. ¿Qué se cancela?</p>`,
+        botones: [{ texto: 'Nada', valor: null }, { texto: 'Sólo este día', valor: 'una' }, { texto: 'Ésta y las que siguen', valor: 'todas', clase: 'btn-ambar' }],
+      });
+      if (!cual) return;
+      serie = cual === 'todas';
+    }
+    const motivo = await pedirTexto('Cancelar la reserva', '¿Por qué se cancela?', { sugerencias: ['Llamó para cancelar', 'Lluvia', 'Se cambió de día', 'Se acabó la clase'] });
+    if (motivo) return mandar(`/api/canchas/${id}/cancelar`, { motivo, serie }, (x) => (x.canceladasDeLaSerie ? `Canceladas ésta y ${x.canceladasDeLaSerie} más` : 'Reserva cancelada'));
   }
 }
 
@@ -861,7 +872,10 @@ async function nuevaReserva({ cancha, inicio }) {
       <select class="campo" id="nr-hora">${horas.map((t) => `<option value="${t}" ${t === inicio ? 'selected' : ''}>${textoHora(t)}</option>`).join('')}</select>
       <label class="etiqueta-campo">Cuánto tiempo</label>
       <div class="opciones-duracion">${duraciones.map((m) => `<button type="button" class="opcion${m === dur ? ' on' : ''}" data-dur="${m}">${textoDuracion(m)}</button>`).join('')}</div>
-      <label class="interruptor-config"><span>Repetir cada semana<small>Para ligas y clases fijas (pronto: por ahora queda marcada)</small></span><input type="checkbox" id="nr-semanal"></label>
+      <label class="etiqueta-campo">Repetir cada semana</label>
+      <select class="campo" id="nr-semanas"><option value="0">No, sólo este día</option>
+        ${[4, 8, 12, 26].map((n) => `<option value="${n}">Sí, ${n} semanas (mismo día y hora)</option>`).join('')}</select>
+      <p class="poco">Para clases y grupos fijos. Si alguna semana ya está ocupada, ésa no se aparta y te digo cuál.</p>
       <div class="error-campo" id="nr-error" hidden></div>`,
     botones: [{ texto: 'Cancelar', valor: null }, {
       texto: 'Guardar reserva', clase: 'btn-ambar',
@@ -871,7 +885,8 @@ async function nuevaReserva({ cancha, inicio }) {
         const ini = Number(fondo.querySelector('#nr-hora').value);
         return {
           fecha: fondo.querySelector('#nr-fecha').value, cancha: canchaElegida, inicio: ini, fin: ini + dur, nombre,
-          telefono: fondo.querySelector('#nr-tel').value.trim(), semanal: fondo.querySelector('#nr-semanal').checked,
+          telefono: fondo.querySelector('#nr-tel').value.trim(),
+          semanal: Number(fondo.querySelector('#nr-semanas').value) > 0, semanas: Number(fondo.querySelector('#nr-semanas').value) || null,
         };
       },
     }],
@@ -889,7 +904,9 @@ async function nuevaReserva({ cancha, inicio }) {
     },
   });
   if (!datos) return;
-  const r = await mandar('/api/canchas', datos, (x) => `Reservada ${nombreCancha(x.cancha)} de ${textoHora(x.inicio)} a ${textoHora(x.fin)}`);
+  const dm = (f) => f.split('-').reverse().slice(0, 2).join('/');
+  const r = await mandar('/api/canchas', datos, (x) => `Reservada ${nombreCancha(x.cancha)} de ${textoHora(x.inicio)} a ${textoHora(x.fin)}${
+    x.serie ? ` · ${x.serie.creadas.length} semanas apartadas${x.serie.saltadas.length ? `. OJO: ya estaba ocupada y NO se apartó el ${x.serie.saltadas.map((y) => dm(y.fecha)).join(', ')}` : ''}` : ''}`);
   if (r && r.id && datos.telefono) whatsappVentana(r.id);
 }
 

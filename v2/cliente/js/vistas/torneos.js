@@ -397,6 +397,13 @@ function htmlInscripcion(t) {
           ${u.repetidas.length ? ` Ya estaban: ${u.repetidas.map(esc).join(', ')}.` : ''}
           ${u.sinCupo.length ? ` <b>Ya no cupieron</b> (el cupo es de ${t.maxParejas}): ${u.sinCupo.map(esc).join(', ')}.` : ''}
           ${u.incompletas.length ? ` Sin pareja todavía: ${u.incompletas.map(esc).join(', ')}.` : ''}</p>` : ''}
+      </div>` : t.estado === 'grupos' && operar() ? `<div class="caja-config"><h3>Inscribir una pareja tarde</h3>
+        <p class="poco">${t.tipo === 'liga' ? 'La liga ya empezó. Entra a una división y juega contra todas: un partido por jornada desde la que viene; si las jornadas no alcanzan, se agregan al final y la liguilla se recorre.'
+          : 'El torneo ya empezó. Entra a un grupo y se le acomodan sus partidos contra todas las de ese grupo en los turnos que faltan; si no caben, el día se alarga.'} Lo ya jugado no se toca.</p>
+        <input class="campo" id="alta-nombres" placeholder="Ana Ruiz y Beto Luna" autocomplete="off">
+        <div class="fila-config"><span>${t.tipo === 'liga' ? 'División' : 'Grupo'}</span><select class="campo corto" id="alta-grupo">
+          ${t.grupos.map((g) => `<option value="${g.numero}">${g.letra} · ${nParejas(g.parejas.length)}</option>`).join('')}</select>
+          <button class="btn btn-ambar" data-t="alta">Inscribir</button></div>
       </div>` : ''}
       <div class="caja-config"><h3>${t.tipo === 'liga' ? '¿Cómo armar las divisiones?' : '¿Cómo armar los grupos?'}</h3>
         ${t.estructura.elegida ? `<p class="poco">${t.estructura.elegida.grupos} grupos ${tamanos(t.estructura.elegida.tam)} (se cambia en «1 · Armar»).${t.sinGrupo ? ` <b>${nParejas(t.sinGrupo)} sin grupo.</b>` : ''}</p>
@@ -602,6 +609,16 @@ async function alTocar(e) {
     if (!nuevo) return;
     const [j1, ...resto] = nuevo.split(/\s+y\s+|\s*\/\s*/i);
     return mandar(`/api/torneos/${t.id}/pareja`, { parejaId: id, jugador1: j1, jugador2: resto.join(' ') }, 'Nombres corregidos');
+  }
+  if (que === 'alta') {
+    const nombres = $('alta-nombres').value.trim();
+    if (!nombres) return avisar('Escribe los dos nombres, con «y» en medio.', true);
+    const r = await mandar(`/api/torneos/${t.id}/alta`, { nombres, grupo: Number($('alta-grupo').value) }, null);
+    if (r?.alta) {
+      const x = r.alta;
+      avisar(`${x.nombre} ya está dentro: ${x.partidos} partidos${x.turnosNuevos ? (t.tipo === 'liga' ? ', con un turno más en cada jornada (acaban más tarde)' : `, ${x.turnosNuevos} en turnos nuevos al final (el día acaba más tarde)`) : ''}${x.jornadasNuevas ? `, con ${x.jornadasNuevas} ${x.jornadasNuevas === 1 ? 'jornada nueva' : 'jornadas nuevas'} al final` : ''}. Revisa el rol y cóbrale su inscripción.`);
+    }
+    return;
   }
   if (que === 'suplente') {
     const p = t.parejas.find((x) => x.id === id);

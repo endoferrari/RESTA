@@ -126,8 +126,8 @@ export function registrarRutasCanchas(app) {
     return { ok: true, ...r };
   });
 
-  accion('/api/canchas', ({ fecha, cancha, inicio, fin, nombre, telefono, semanal, usuario }) =>
-    crearReserva({ fecha: fechaValida(fecha), cancha, inicio, fin, nombre, telefono, semanal, usuario }));
+  accion('/api/canchas', ({ fecha, cancha, inicio, fin, nombre, telefono, semanal, semanas, usuario }) =>
+    crearReserva({ fecha: fechaValida(fecha), cancha, inicio, fin, nombre, telefono, semanal, semanas, usuario }));
   accion('/api/canchas/jugar-ahora', (c) => jugarAhora(c));
   accion('/api/canchas/:id/empezar', (c) => empezar(c));
   accion('/api/canchas/:id/prestar', (c) => prestar(c));

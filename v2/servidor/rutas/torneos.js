@@ -10,7 +10,7 @@
 
 import {
   listarTorneos, buscarTorneo, crearTorneo, guardarTorneo, sugerirPremios, cancelarTorneo,
-  agregarParejas, editarPareja, bajaPareja, retirarPareja, posponerJornada, armarGrupos, abrirCuentaPareja,
+  agregarParejas, editarPareja, bajaPareja, retirarPareja, posponerJornada, altaTardia, armarGrupos, abrirCuentaPareja,
   generarRol, empezarTorneo, cambiarTurno, marcadorTorneo, moverPartido, rehacerRol, desempatar,
   armarCopas, deshacerCopas, empezarCopas, cerrarTorneo, tableroTorneo,
 } from '../../datos/repos/torneos.js';
@@ -65,6 +65,7 @@ export function registrarRutasTorneos(app) {
   accion('/api/torneos/:id/parejas', (c) => agregarParejas(c));
   accion('/api/torneos/:id/pareja', (c) => editarPareja(c));
   accion('/api/torneos/:id/baja', (c) => bajaPareja(c));
+  accion('/api/torneos/:id/alta', (c) => altaTardia(c));
   accion('/api/torneos/:id/retirar', (c) => retirarPareja(c));
   accion('/api/torneos/:id/posponer', (c) => posponerJornada(c));
   accion('/api/torneos/:id/grupos', (c) => armarGrupos(c));
