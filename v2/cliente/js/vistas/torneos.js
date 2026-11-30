@@ -378,7 +378,7 @@ function htmlInscripcion(t) {
               <option value="">—</option>${Array.from({ length: nGrupos }, (_, k) =>
               `<option value="${k + 1}" ${p.grupo === k + 1 ? 'selected' : ''}>${t.tipo === 'liga' ? 'División' : 'Grupo'} ${String.fromCharCode(65 + k)}</option>`).join('')}</select>` : '<span class="poco">—</span>'}</td>
           <td>${p.pago ? '<span class="chip chip-juego">pagó</span>'
-            : p.cuentaId ? `<button class="btn btn-chico" data-t="cuenta" data-id="${p.cuentaId}">⛓ Ver su cuenta · ${formatear(p.precio ?? t.cuota)}</button>`
+            : p.cuentaId && !p.cuentaCancelada && p.precio != null ? `<button class="btn btn-chico" data-t="cuenta" data-id="${p.cuentaId}">⛓ Ver su cuenta · ${formatear(p.precio ?? t.cuota)}</button>`
             : operar() ? `<button class="btn btn-chico btn-verde" data-t="cobrar" data-id="${p.id}">Cobrar ${formatear(t.cuota)}</button>` : '<span class="poco">sin cuenta</span>'}</td>
           <td>${enIns && !p.pago ? `<button class="btn btn-chico" data-t="baja" data-id="${p.id}" aria-label="Dar de baja">✕</button>` : ''}</td>
         </tr>`).join('')}</tbody></table></div>`

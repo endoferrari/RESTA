@@ -233,7 +233,8 @@ function pintarResumen() {
   const t = estado.cuenta.totales;
   const filas = [];
 
-  filas.push(['Consumo', formatear(t.consumo)]);
+  // Con cortesías se enseña todo lo anotado, para que la resta de abajo dé.
+  filas.push(['Consumo', formatear(t.cortesias ? t.bruto : t.consumo)]);
   if (t.cortesias) filas.push(['Cortesías (no se cobran)', `− ${formatear(t.cortesias)}`]);
   if (t.descuento) filas.push(['Descuento', `− ${formatear(t.descuento)}`]);
   if (t.propina)   filas.push(['Propina', `+ ${formatear(t.propina)}`]);

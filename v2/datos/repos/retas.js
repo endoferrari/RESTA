@@ -12,7 +12,7 @@
 import { base, enTransaccion } from '../conexion.js';
 import { anotarEvento } from './eventos.js';
 import { leerAjuste } from './ajustes.js';
-import { abrirCuenta, anotarLinea, ponerCortesia, quitarLinea, tocar } from './cuentas.js';
+import { abrirCuenta, anotarLinea, ponerCortesia, quitarLinea, cancelarCuenta, tocar } from './cuentas.js';
 import { nivelesPorNombre } from './ranking.js';
 import { registrarSinFallar, vincularCuenta, anotarEventoCliente } from './clientes.js';
 import { leerConfig, reservasDelDia, hoyCanchas, minutoDelDia } from './canchas.js';
@@ -72,8 +72,8 @@ function comoReta(f) {
 
 function jugadoresDe(id) {
   return base().prepare(`
-    SELECT j.*, l.precio AS linea_precio, l.pagado AS linea_pagada,
-           c.estado AS cuenta_estado
+    SELECT j.*, l.precio AS linea_precio, l.pagado AS linea_pagada, l.cortesia AS linea_cortesia,
+           c.estado AS cuenta_estado, c.descuento_tipo AS desc_tipo, c.descuento_valor AS desc_valor
       FROM retas_jugadores j
       LEFT JOIN lineas l ON l.id = j.linea_id
       LEFT JOIN cuentas c ON c.id = j.cuenta_id
@@ -83,6 +83,13 @@ function jugadoresDe(id) {
     id: j.id, nombre: j.nombre, pareja: j.pareja, invitadoPor: j.invitado_por,
     estado: j.estado, llego: j.llego === 1, llegoMs: j.llego_ms, cuentaId: j.cuenta_id,
     precio: j.linea_precio ?? null,
+    // Lo que de verdad entra por su reta: nada si se le puso de cortesía, y
+    // menos si la cuenta lleva descuento. «Cobrado de la reta» sumaba el
+    // precio de lista de todos y decía $450 cuando habían entrado $225.
+    cortesia: j.linea_cortesia === 1,
+    cobrable: j.linea_cortesia === 1 ? 0
+      : j.desc_tipo === 'porcentaje' ? Math.round((j.linea_precio ?? 0) * (100 - Math.min(100, j.desc_valor)) / 100)
+      : (j.linea_precio ?? 0),
     // «Pagó» = su cuenta ya se cobró (o al menos el renglón de la reta).
     pago: j.cuenta_estado === 'cobrada' || j.linea_pagada === 1,
     // Si caja le canceló la cuenta en Mesas, ya no cuenta como que llegó:
@@ -192,7 +199,7 @@ function armar(f, ahora = Date.now()) {
     personas: dentro.reduce((s, j) => s + (j.pareja ? 2 : 1), 0),
     llegaron: llegaronPersonas,
     pagaron: llegaron.filter((j) => j.pago).reduce((s, j) => s + personasDe(j), 0),
-    cobrado: llegaron.filter((j) => j.pago).reduce((s, j) => s + (j.precio ?? 0) * personasDe(j), 0),
+    cobrado: llegaron.filter((j) => j.pago).reduce((s, j) => s + (j.cobrable ?? 0) * personasDe(j), 0),
     // Para armar rondas: 4 personas en individual, 2 parejas en parejas fijas.
     puedeArmar: r.formato === 'parejas' ? (quienes.parejas ?? []).length >= 2 : (quienes.nombres ?? []).length >= 4,
     renta,
@@ -314,6 +321,17 @@ export function cancelarReta({ id, motivo = '', usuario, ahora = Date.now() }) {
     for (const x of conReta) {
       base().prepare('UPDATE retas_jugadores SET linea_id = NULL WHERE id = ?').run(x.id);
       quitarLinea({ cuentaId: x.cuenta_id, lineaId: x.linea_id, motivo: `Se canceló la reta: ${m}`, usuario, desdeCanchas: true });
+      // Si en la cuenta ya no queda nada que cobrar (vacía, o sólo la bebida
+      // de cortesía), se cancela con el motivo. Quedaban 18 cuentas en $0
+      // abiertas en Mesas, y con cuentas abiertas no se puede cerrar la caja.
+      const queda = base().prepare(
+        'SELECT COUNT(*) AS n FROM lineas WHERE cuenta_id = ? AND cortesia = 0'
+      ).get(x.cuenta_id).n;
+      const pagos = base().prepare('SELECT COUNT(*) AS n FROM pagos WHERE cuenta_id = ?').get(x.cuenta_id).n;
+      if (!queda && !pagos) {
+        // seConsumio: la bebida de cortesía sí salió del refrigerador.
+        cancelarCuenta({ cuentaId: x.cuenta_id, motivo: `Se canceló la reta: ${m}`, seConsumio: true, usuario });
+      }
     }
     anotarEvento({ tipo: 'reta.cancelar', referencia: `reta:${id}`, usuario, detalle: { motivo: m } });
     return buscarReta(id, ahora);
@@ -361,14 +379,36 @@ export function guardarLista({ id, texto, usuario, ahora = Date.now() }) {
       anotarEventoCliente(registrarSinFallar({ nombre: j.nombre, origen: 'reta' }), 'reta', id, r.fecha);
       if (j.pareja) anotarEventoCliente(registrarSinFallar({ nombre: j.pareja, origen: 'reta' }), 'reta', id, r.fecha);
     }
-    leido.dentro.forEach((j, i) => poner(j, 'dentro', i + 1));
-    leido.espera.forEach((j, i) => poner(j, 'espera', 1000 + i));
+    // Los lugares se reparten AQUÍ y no con lo que dijo `leerChat`, que no sabe
+    // tres cosas: a quién quitó caja a mano (le seguía apartando su lugar y
+    // dejaba uno vacío con gente en espera), a quién agregó caja a mano y
+    // quién ya llegó sin venir en el chat (con ellos la lista pasaba del cupo:
+    // «6/4 · Lista llena»).
+    const ocupa = (j) => (j.pareja ? 2 : 1);
+    const delChat = [...leido.dentro, ...leido.espera];
+    const enChat = new Set(delChat.map((j) => plano(j.nombre)));
+    let usados = [...ya.values()]
+      .filter((j) => !enChat.has(j.nombre_clave) && j.estado === 'dentro' && (j.llego || j.a_mano))
+      .reduce((n, j) => n + ocupa(j), 0);
+    let nDentro = 0, nEspera = 0;
+    leido.dentro = []; leido.espera = [];
+    for (const j of delChat) {
+      const antes = ya.get(plano(j.nombre));
+      if (antes?.baja_manual && !antes.llego) { poner(j, 'baja', antes.orden); continue; }
+      const cuanto = ocupa({ pareja: j.pareja ?? antes?.pareja });
+      if (antes?.llego || usados + cuanto <= r.max) {
+        usados += cuanto; leido.dentro.push(j); poner(j, 'dentro', ++nDentro);
+      } else { leido.espera.push(j); poner(j, 'espera', 1000 + nEspera++); }
+    }
+    leido.personas = usados;
     for (const [k, j] of ya) {
       // Los agregados a mano no están en el chat: no por eso se bajan.
       if (!vistos.has(k) && !j.llego && !j.a_mano && j.estado !== 'baja') {
         base().prepare("UPDATE retas_jugadores SET estado = 'baja' WHERE id = ?").run(j.id);
       }
     }
+    // Cambió cuánta gente hay: la renta repartida se vuelve a calcular.
+    repartirRenta(id);
     anotarEvento({ tipo: 'reta.lista', referencia: `reta:${id}`, usuario,
       detalle: { dentro: leido.dentro.length, espera: leido.espera.length, bajas: leido.bajas.length } });
     return { reta: buscarReta(id, ahora), leido };
@@ -408,7 +448,6 @@ export function darDeBaja({ id, jugadorId, usuario, ahora = Date.now() }) {
   if (j.llego && cuenta?.estado !== 'cancelada') throw alto(`${j.nombre} ya llegó y tiene su cuenta (${cuenta?.estado === 'cobrada' ? 'ya pagó' : 'abierta'}): no se puede dar de baja aquí.`);
   // Quitado a mano: volver a pegar el chat no lo regresa.
   base().prepare("UPDATE retas_jugadores SET estado = 'baja', baja_manual = 1 WHERE id = ?").run(jugadorId);
-  if (j.llego) repartirRenta(id);
   // El primero de la lista de espera sube.
   const f = filaReta(id);
   const personas = base().prepare(
@@ -418,6 +457,10 @@ export function darDeBaja({ id, jugadorId, usuario, ahora = Date.now() }) {
   if (sigue && personas + (sigue.pareja ? 2 : 1) <= f.max) {
     base().prepare("UPDATE retas_jugadores SET estado = 'dentro' WHERE id = ?").run(sigue.id);
   }
+  // Con uno menos, a los demás les toca más de la renta. Sólo se recalculaba
+  // si el que se iba ya había llegado: la pantalla decía $200 por persona y
+  // en las cuentas seguían $100.
+  repartirRenta(id);
   anotarEvento({ tipo: 'reta.baja', referencia: `reta:${id}`, usuario, detalle: { nombre: j.nombre } });
   return buscarReta(id, ahora);
 }
@@ -435,8 +478,12 @@ export function llego({ id, jugadorId, productoId = null, detalle = '', usuario,
   return enTransaccion(() => {
     const j = base().prepare('SELECT * FROM retas_jugadores WHERE id = ? AND reta_id = ?').get(jugadorId, id);
     if (!j) throw alto('Ese jugador no está en la lista.');
-    if (j.llego) return buscarReta(id, ahora);
-    if (j.estado === 'baja') throw alto(`${j.nombre} se había dado de baja. Agrégalo otra vez a la lista.`);
+    // Si caja le canceló la cuenta por error en Mesas, tocar «Llegó» otra vez
+    // le abre una nueva. Antes se quedaba fuera de la reta sin remedio: ni
+    // jugaba, ni se le podía cobrar, ni se le podía volver a marcar.
+    const suCuenta = j.cuenta_id ? base().prepare('SELECT estado FROM cuentas WHERE id = ?').get(j.cuenta_id) : null;
+    if (j.llego && suCuenta?.estado !== 'cancelada') return buscarReta(id, ahora);
+    if (j.estado === 'baja' && !j.llego) throw alto(`${j.nombre} se había dado de baja. Agrégalo otra vez a la lista.`);
 
     // En parejas fijas llegan los dos juntos y los dos pagan: la cuenta es de
     // la pareja y el renglón lleva 2 (antes se cobraba sólo una persona).
@@ -489,14 +536,21 @@ export function repartirRenta(id) {
   const r = comoReta(filaReta(id));
   if (r.cobro !== 'repartir') return;
   const llegaron = base().prepare(`
-    SELECT j.linea_id, j.cuenta_id, l.pagado, c.estado AS cuenta_estado,
+    SELECT j.linea_id, j.cuenta_id, l.pagado, l.cant, c.estado AS cuenta_estado,
            (SELECT COUNT(*) FROM pagos p WHERE p.cuenta_id = j.cuenta_id) AS pagos
       FROM retas_jugadores j JOIN lineas l ON l.id = j.linea_id JOIN cuentas c ON c.id = j.cuenta_id
      WHERE j.reta_id = ? AND j.llego = 1 ORDER BY j.llego_ms, j.id
   `).all(id);
   if (!llegaron.length) return;
   const partes = repartir(rentaDeLaReta(r), divisorRenta(r, jugadoresDe(id)));
-  llegaron.forEach((x, i) => {
+  let persona = 0;
+  llegaron.forEach((x) => {
+    // Una cuenta cancelada no ocupa parte: saltársela descuadraba un centavo.
+    if (x.cuenta_estado === 'cancelada') return;
+    // El renglón de una pareja vale por dos: toma la parte de su primera
+    // persona y avanza dos lugares (antes avanzaba uno y sobraban centavos).
+    const i = persona;
+    persona += x.cant ?? 1;
     // Nunca se toca lo que ya se cobró, se abonó o se canceló: el ticket ya
     // salió con ese precio (antes una cuenta cobrada bajaba de $256 a $213
     // y otra con $500 a cuenta quedaba con saldo negativo).
@@ -535,7 +589,8 @@ export function armarRondas({ id, usuario, ahora = Date.now() }) {
         partidosDe(id).filter((x) => x.ronda < desde));
     } else {
       if ((quienes.parejas ?? []).length < 2) throw alto('Hacen falta al menos 2 parejas que ya hayan llegado.');
-      nuevas = rondasParejas(quienes.parejas, r.canchas.length);
+      nuevas = rondasParejas(quienes.parejas, r.canchas.length, Math.max(1, rondasQueCaben(r) - desde + 1),
+        partidosDe(id).filter((x) => x.ronda < desde && x.puntos1 != null));
     }
     nuevas.forEach((ronda, i) => ronda.partidos.forEach((p, k) => {
       base().prepare(`
@@ -564,6 +619,9 @@ export function cambiarRonda({ id, delta = 1, usuario, ahora = Date.now() }) {
   const f = exigirReta(id, ['jugando']);
   const total = base().prepare('SELECT COALESCE(MAX(ronda), 0) AS m FROM retas_partidos WHERE reta_id = ?').get(id).m;
   const nueva = Math.min(total, Math.max(1, f.ronda_actual + Math.trunc(Number(delta) || 1)));
+  // En la última ronda, «siguiente» no cambia nada: tampoco reinicia el
+  // cronómetro (antes le regalaba 15 minutos a la ronda que ya iba a medias).
+  if (nueva === f.ronda_actual) return buscarReta(id, ahora);
   base().prepare('UPDATE retas SET ronda_actual = ?, ronda_inicio_ms = ? WHERE id = ?').run(nueva, ahora, id);
   anotarEvento({ tipo: 'reta.ronda', referencia: `reta:${id}`, usuario, detalle: { ronda: nueva } });
   return buscarReta(id, ahora);
@@ -613,8 +671,10 @@ export function tablero(ahora = Date.now()) {
   const cfg = leerConfig();
   const fila = base().prepare(`
     SELECT * FROM retas WHERE fecha = ? AND estado IN ('jugando','abierta','cerrada')
-     ORDER BY CASE estado WHEN 'jugando' THEN 0 WHEN 'abierta' THEN 1 ELSE 2 END, inicio LIMIT 1
-  `).get(hoy);
+     ORDER BY CASE estado WHEN 'cerrada' THEN 1 ELSE 0 END,
+              CASE WHEN ? BETWEEN inicio - 60 AND fin THEN 0 ELSE 1 END,
+              CASE estado WHEN 'jugando' THEN 0 ELSE 1 END, inicio LIMIT 1
+  `).get(hoy, minutoDelDia(ahora));
   let reta = null;
   if (fila) {
     const r = armar(fila, ahora);
@@ -623,7 +683,8 @@ export function tablero(ahora = Date.now()) {
       partido: r.partido, minutos: r.minutos, puntos: r.puntos,
       rondaActual: r.rondaActual, totalRondas: r.totalRondas, cronometro: r.cronometro,
       ronda: r.rondas.find((x) => x.numero === r.rondaActual) ?? null,
-      siguiente: r.rondas.find((x) => x.numero === r.rondaActual + 1) ?? (r.estado === 'abierta' ? r.rondas[0] ?? null : null),
+      siguiente: r.estado === 'cerrada' ? null
+        : r.rondas.find((x) => x.numero === r.rondaActual + 1) ?? (r.estado === 'abierta' ? r.rondas[0] ?? null : null),
       tabla: r.tabla.slice(0, 12).map(({ nombre, jugados, ganados, diferencia }) => ({ nombre, jugados, ganados, diferencia })),
       nombresCanchas: Object.fromEntries(r.canchas.map((c) => [c, cfg.canchas[c - 1]?.nombre ?? `Cancha ${c}`])),
       jugadores: r.jugadores.filter((j) => j.estado === 'dentro').length,

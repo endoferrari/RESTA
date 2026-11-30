@@ -137,7 +137,13 @@ function armar(f, cfg, ahora) {
   r.pelotasFuera = pelotasFuera(r);
   r.jugados = minutosJugados(f, cfg, ahora);
   if (f.estado === 'jugando') {
-    r.reloj = estadoDelReloj(cfg, { fin: f.fin, ahora: minutoDelDia(ahora), jugados: r.jugados });
+    // Con los precios y reglas con que EMPEZÓ (los mismos que usa el cobro):
+    // si se apagaba «seguir contando» a medio juego, la pantalla decía
+    // «detenido» y la cuenta seguía subiendo. Y si ya pasó la medianoche, el
+    // minuto del día dio la vuelta a 0: se le suman las 24 h, o un juego que
+    // lleva 40 min de tiempo extra salía como «faltan 1400 min».
+    const pasoMedianoche = f.fecha < hoy(ahora) ? 24 * 60 : 0;
+    r.reloj = estadoDelReloj(configDe(f, cfg), { fin: f.fin, ahora: minutoDelDia(ahora) + pasoMedianoche, jugados: r.jugados });
     r.ultimoAviso = ultimoAviso(cfg, r.jugados);
     r.siguienteAviso = siguienteAviso(cfg, r.jugados);
   }
@@ -155,9 +161,15 @@ export function buscarReserva(id, ahora = Date.now()) {
 
 export function reservasDelDia(fecha, ahora = Date.now()) {
   const cfg = leerConfig();
-  return base().prepare(
+  // «Hoy» incluye lo que empezó ayer y SIGUE jugando pasada la medianoche. Sin
+  // eso la cancha se veía libre, pero «Jugar ahora» contestaba «está ocupada»
+  // y nadie encontraba a quién terminarle el reloj.
+  const deAyer = fecha === hoy(ahora)
+    ? base().prepare("SELECT * FROM reservas_cancha WHERE fecha < ? AND estado = 'jugando' ORDER BY cancha, id").all(fecha)
+    : [];
+  return [...deAyer, ...base().prepare(
     'SELECT * FROM reservas_cancha WHERE fecha = ? ORDER BY inicio, cancha, id'
-  ).all(fecha).map((f) => armar(f, cfg, ahora));
+  ).all(fecha)].map((f) => armar(f, cfg, ahora));
 }
 
 /** La reserva ligada a una cuenta, si la hay (para la franja dentro de Mesas). */
@@ -290,6 +302,11 @@ function prestarEnFila(f, { palas = 0, rentadas = 0, pelotas = 0 }, cfg, usuario
   `).run(palas, rentadas, pelotas, f.id);
 
   if (rentadas && f.cuenta_id) {
+    // La cuenta tiene que seguir abierta: rentar palas a una reserva cuya
+    // cuenta ya se cobró metía $80 en un ticket cerrado, que no caían en
+    // ningún corte.
+    const suCuenta = base().prepare('SELECT estado FROM cuentas WHERE id = ?').get(f.cuenta_id);
+    if (suCuenta?.estado !== 'abierta') throw alto('La cuenta de esta reserva ya se cerró: la renta de palas anótala en una cuenta nueva en Mesas.');
     // La renta de palas va en su propio renglón, a precio fijo: no cambia con el reloj.
     const ya = base().prepare(
       'SELECT id FROM lineas WHERE cuenta_id = ? AND familia = ? AND pagado = 0'
@@ -320,7 +337,16 @@ export function empezar({ id, palas = 0, rentadas = 0, pelotas = 0, usuario, aho
     ).get(f.cancha, id);
     if (ocupada) throw alto(`${cfg.canchas[f.cancha - 1].nombre} está ocupada por ${ocupada.nombre}. Pásalos a otra cancha primero.`);
 
-    const { cuenta } = abrirCuenta({ nombre: nombreDeCuentaDe(cfg, f.cancha, f.nombre), usuario });
+    let { cuenta } = abrirCuenta({ nombre: nombreDeCuentaDe(cfg, f.cancha, f.nombre), usuario });
+    // Otra «Ana» terminó en esta cancha y sigue con su cuenta abierta: la Ana
+    // que llega ahora NO es ella. Compartían cuenta, con dos rentas, y la
+    // primera no podía pagar («siguen jugando»). Se le abre la suya, con la hora.
+    const deOtra = base().prepare(
+      "SELECT 1 FROM reservas_cancha WHERE cuenta_id = ? AND id <> ? AND estado IN ('jugando','terminada')"
+    ).get(cuenta.id, id);
+    if (deOtra) {
+      ({ cuenta } = abrirCuenta({ nombre: `${nombreDeCuentaDe(cfg, f.cancha, f.nombre)} (${textoHora(minutoDelDia(ahora))})`, usuario }));
+    }
     if (!f.reta_id && !f.torneo_id) {
       const cli = registrarSinFallar({ nombre: f.nombre, telefono: f.telefono, origen: 'cancha' });
       vincularCuenta(cli, cuenta.id);
@@ -443,7 +469,11 @@ export function mover({ id, cancha, usuario, ahora = Date.now() }) {
 
 export function ponerPromo({ id, nombre = null, pct = null, motivo = '', usuario, ahora = Date.now() }) {
   return enTransaccion(() => {
-    exigirReserva(id, ['reservada', 'jugando', 'terminada']);
+    const antes = exigirReserva(id, ['reservada', 'jugando', 'terminada']);
+    // Si la renta ya se pagó, una cortesía ya no regala nada: el dinero entró.
+    // Se aceptaba, y el corte de canchas reportaba un regalo que no existió.
+    const pagada = antes.linea_id ? base().prepare('SELECT pagado FROM lineas WHERE id = ?').get(antes.linea_id) : null;
+    if (pagada?.pagado) throw alto('La renta de esta cancha ya se cobró. Para regalarla, primero anula ese pago en su cuenta.');
     if (pct == null) {
       base().prepare('UPDATE reservas_cancha SET promo_nombre = NULL, promo_pct = NULL, promo_motivo = NULL, version = version + 1 WHERE id = ?').run(id);
       anotarEvento({ tipo: 'cancha.promo.quitar', referencia: `reserva:${id}`, usuario });
@@ -589,6 +619,43 @@ export function despuesDeCobrar(cuentaId) {
   base().prepare(
     "UPDATE reservas_cancha SET estado = 'cobrada', version = version + 1 WHERE cuenta_id = ? AND estado = 'terminada'"
   ).run(cuentaId);
+}
+
+/**
+ * Antes de CANCELAR una cuenta en Mesas: si es de una cancha que sigue en
+ * juego, no se puede. La cuenta desaparecía y la cancha se quedaba «ocupada»
+ * con un reloj que ya no le cobraba a nadie.
+ */
+export function antesDeCancelarCuenta(cuentaId) {
+  const jugando = base().prepare(
+    "SELECT nombre FROM reservas_cancha WHERE cuenta_id = ? AND estado = 'jugando'"
+  ).get(cuentaId);
+  if (jugando) throw alto('Esta cuenta es de una cancha que sigue en juego: primero toca «Terminaron de jugar» en 🏓 Canchas.');
+}
+
+/** Cancelada la cuenta, sus reservas ya terminadas se cierran con ese motivo. */
+export function despuesDeCancelarCuenta(cuentaId, motivo = '') {
+  base().prepare(`
+    UPDATE reservas_cancha SET estado = 'cancelada', motivo = ?, version = version + 1
+     WHERE cuenta_id = ? AND estado = 'terminada'
+  `).run(`Se canceló su cuenta: ${String(motivo ?? '').trim()}`.slice(0, 200), cuentaId);
+}
+
+/** Se anuló el pago y la cuenta volvió a abrirse: la reserva vuelve a deber. */
+export function despuesDeAnularPago(cuentaId) {
+  const c = base().prepare('SELECT estado FROM cuentas WHERE id = ?').get(cuentaId);
+  if (c?.estado !== 'abierta') return;
+  base().prepare(`
+    UPDATE reservas_cancha SET estado = 'terminada', version = version + 1
+     WHERE cuenta_id = ? AND estado = 'cobrada' AND reta_id IS NULL AND torneo_id IS NULL
+  `).run(cuentaId);
+}
+
+/** Sólo los últimos 4 del teléfono, para quien no es de caja. */
+export function sinTelefono(r) {
+  if (!r || !r.telefono) return r;
+  const d = String(r.telefono).replace(/\D/g, '');
+  return { ...r, telefono: d.length >= 4 ? `…${d.slice(-4)}` : null };
 }
 
 /* ── Clientes frecuentes ───────────────────────────────────────────────── */

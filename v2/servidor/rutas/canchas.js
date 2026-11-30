@@ -15,9 +15,10 @@ import {
   reservasDelDia, buscarReserva, reservaDeCuenta, marcasDeCuentas,
   crearReserva, empezar, jugarAhora, prestar, devolver, alargar, mover,
   ponerPromo, terminar, noLlego, cancelar, clientePorTelefono, semana,
-  resumenCanchas, mensajeConfirmacion, hoyCanchas, minutoDelDia, revisarRelojes,
+  resumenCanchas, mensajeConfirmacion, hoyCanchas, minutoDelDia, revisarRelojes, sinTelefono,
 } from '../../datos/repos/canchas.js';
 import { exigir } from '../auth.js';
+import { puede } from '../../nucleo/permisos.js';
 import { conFolio } from '../idempotencia.js';
 import { avisarATodos } from '../tiempo-real.js';
 
@@ -32,6 +33,9 @@ function avisar(reserva) {
   }
 }
 
+/** Lo que ve cada quien de una reserva: sólo caja ve el teléfono completo. */
+const ve = (usuario) => (r) => (puede(usuario.rol, 'canchas.operar') ? r : sinTelefono(r));
+
 export function registrarRutasCanchas(app) {
 
   /** Lo que pide cada tablet al entrar: ¿hay canchas?, y su configuración. */
@@ -42,12 +46,14 @@ export function registrarRutasCanchas(app) {
 
   /** Las reservas de un día, con su reloj y su cobro al momento. */
   app.get('/api/canchas', async (peticion) => {
-    exigir(peticion, 'canchas.ver');
+    const usuario = exigir(peticion, 'canchas.ver');
     const ahora = Date.now();
     const fecha = fechaValida(peticion.query.fecha);
     return {
       ok: true, fecha, hoy: hoyCanchas(ahora), ahora, minuto: minutoDelDia(ahora),
-      config: leerConfig(), reservas: reservasDelDia(fecha, ahora),
+      // El mesero ve la agenda para contestar «¿a qué hora hay cancha?», pero
+      // no los teléfonos completos de los clientes.
+      config: leerConfig(), reservas: reservasDelDia(fecha, ahora).map(ve(usuario)),
     };
   });
 
@@ -134,8 +140,8 @@ export function registrarRutasCanchas(app) {
   accion('/api/canchas/:id/cancelar', (c) => cancelar(c));
 
   app.get('/api/canchas/:id', async (peticion) => {
-    exigir(peticion, 'canchas.ver');
-    return { ok: true, reserva: buscarReserva(Number(peticion.params.id)) };
+    const usuario = exigir(peticion, 'canchas.ver');
+    return { ok: true, reserva: ve(usuario)(buscarReserva(Number(peticion.params.id))) };
   });
 }
 

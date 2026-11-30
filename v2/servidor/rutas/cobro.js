@@ -19,7 +19,7 @@ import { exigir } from '../auth.js';
 import { conFolio } from '../idempotencia.js';
 import { avisarATodos } from '../tiempo-real.js';
 import { imprimirTicket } from '../../impresion/index.js';
-import { antesDeCobrar, despuesDeCobrar } from '../../datos/repos/canchas.js';
+import { antesDeCobrar, despuesDeCobrar, despuesDeAnularPago } from '../../datos/repos/canchas.js';
 
 function alto(mensaje, codigo = 400) {
   const e = new Error(mensaje);
@@ -163,10 +163,18 @@ export function registrarRutasCobro(app) {
     const cuentaId = Number(peticion.params.id);
     const { motivo = null, version } = peticion.body ?? {};
 
+    // Igual que al cobrar: si es de cancha, que ya hayan terminado y la renta
+    // traiga su precio final. Cerrar así con el reloj corriendo dejaba el
+    // ticket con una hora regalada y la cancha «ocupada» para siempre.
+    try { antesDeCobrar(cuentaId); } catch (e) { throw alto(e.message); }
     traerCuenta(cuentaId, version);
 
-    const r = conFolio(peticion, '/api/cuentas/:id/cerrar-cortesia', () =>
-      cerrarSinCobro({ cuentaId, motivo, usuario }));
+    const r = conFolio(peticion, '/api/cuentas/:id/cerrar-cortesia', () => {
+      const hecho = cerrarSinCobro({ cuentaId, motivo, usuario });
+      despuesDeCobrar(cuentaId);
+      return hecho;
+    });
+    avisarATodos('canchas.cambio', {});
 
     avisarATodos('cuenta.cambio', { cuentaId, version: r.cuenta.version });
     avisarATodos('cuentas.cambio', { cerro: cuentaId });
@@ -182,8 +190,12 @@ export function registrarRutasCobro(app) {
 
     traerCuenta(cuentaId, version);
 
-    const cuenta = conFolio(peticion, '/api/cuentas/:id/anular-pago', () =>
-      anularUltimoPago({ cuentaId, motivo, usuario }));
+    const cuenta = conFolio(peticion, '/api/cuentas/:id/anular-pago', () => {
+      const hecho = anularUltimoPago({ cuentaId, motivo, usuario });
+      despuesDeAnularPago(cuentaId);
+      return hecho;
+    });
+    avisarATodos('canchas.cambio', {});
 
     avisarATodos('cuenta.cambio', { cuentaId, version: cuenta.version });
     return { ok: true, cuenta };

@@ -89,17 +89,57 @@ function ir(vista) {
   if (vista === 'almacen') pintarAlmacen();
   if (vista === 'clientes') pintarClientes();
   if (vista === 'canchas') pintarCanchas();
-  marcarArranque(vista === 'canchas');
+  marcarArranque(vista === 'canchas', NOMBRE_DE_PANTALLA[destinoDelArranque()] ?? 'A MESAS');
 }
 
-async function irACuenta(cuenta) {
+// El botón de arranque dice a dónde regresa DE VERDAD. Decía siempre «a
+// Mesas», aunque uno hubiera llegado desde el corte o desde una cuenta.
+const NOMBRE_DE_PANTALLA = {
+  mesas: 'A MESAS', cuenta: 'A LA CUENTA', cobro: 'AL COBRO', corte: 'AL CORTE', carta: 'A LA CARTA',
+  config: 'A CONFIGURAR', almacen: 'AL ALMACÉN', clientes: 'A CLIENTES', impresora: 'A IMPRESORA',
+};
+
+function destinoDelArranque() {
+  const volver = ['cuenta', 'cobro'].includes(antesDeCanchas) && !estado.cuenta ? 'mesas' : antesDeCanchas;
+  return PANTALLAS.includes(volver) && volver !== 'pin' && volver !== 'canchas' ? volver : 'mesas';
+}
+
+// ¿La cuenta que se está mirando se abrió desde Canchas (una reta, un torneo,
+// una reserva)? Entonces «atrás» y el final del cobro regresan ahí. Sin esto,
+// cobrar a los 18 de una reta era 18 veces: Mesas → Canchas → Retas → la reta
+// → Llegadas, para volver al mismo renglón de donde se había salido.
+let cuentaDesdeCanchas = false;
+
+async function irACuenta(cuenta, { desdeCanchas = false } = {}) {
+  cuentaDesdeCanchas = desdeCanchas;
+  $('volver-mesas').textContent = desdeCanchas ? '← Canchas' : '← Mesas';
   estado.cuenta = cuenta;
   ir('cuenta');
   // Se vuelve a pedir al servidor por si cambió entre el clic y ahora.
   await refrescarCuenta();
 }
 
+/** Sale de la cuenta hacia donde se abrió: Canchas o Mesas. */
+async function volverDeCuenta() {
+  // Al cobrar llegan DOS avisos de salida: el de la línea («esa cuenta ya se
+  // cobró») y el de la ventana del cambio al cerrarla. El segundo no debe
+  // mover a nadie: ya se salió de la cuenta con el primero.
+  if (!['cuenta', 'cobro'].includes(estado.vista)) return;
+  if (!cuentaDesdeCanchas || !canchasActivas()) return volverAMesas();
+  cuentaDesdeCanchas = false;
+  estado.cuenta = null;
+  await cargarMesas();
+  pintarAvisoDeCaja();
+  ir('canchas');
+  alEntrarACanchas();
+  // Lo que se cobró o se anotó en la cuenta cambia lo que enseña la reta o
+  // el torneo («ya pagó»): se vuelve a pedir en vez de enseñar lo de antes.
+  alCambiarLasRetas();
+  alCambiarLosTorneos();
+}
+
 async function volverAMesas() {
+  cuentaDesdeCanchas = false;
   estado.cuenta = null;
   await cargarMesas();
   pintarAvisoDeCaja();
@@ -266,7 +306,7 @@ async function refrescarCuenta() {
       avisar(cuenta.estado === 'cobrada'
         ? `${cuenta.nombre} ya se cobró desde otra pantalla.`
         : `${cuenta.nombre} se canceló desde otra pantalla.`);
-      volverAMesas();
+      volverDeCuenta();
       return;
     }
 
@@ -275,7 +315,7 @@ async function refrescarCuenta() {
   } catch (e) {
     if (e.codigo === 404) {
       avisar('Esa cuenta ya no está abierta.', true);
-      volverAMesas();
+      volverDeCuenta();
     }
   }
 }
@@ -344,9 +384,9 @@ async function revisar() {
 
 iniciarPin(entrar);
 iniciarMesas(irACuenta);
-iniciarCuenta(volverAMesas);
+iniciarCuenta(volverDeCuenta);
 iniciarCarta(volverAMesas);
-iniciarCobro(() => ir('cuenta'), volverAMesas);
+iniciarCobro(() => ir('cuenta'), volverDeCuenta);
 iniciarImpresora(volverAMesas);
 iniciarAncho();
 alTocarFoquito(() => { cargarImpresora(); ir('impresora'); });
@@ -357,7 +397,7 @@ iniciarConfiguracion(volverAMesas, async () => {
 });
 iniciarAlmacen(volverAMesas);
 iniciarClientes(volverAMesas);
-iniciarCanchas(irACuenta);
+iniciarCanchas((cuenta) => irACuenta(cuenta, { desdeCanchas: true }));
 
 /* ── El botón de arranque ──────────────────────────────────────────────── */
 /* Rosendo lo pidió así: un toque te lleva a Canchas, otro toque te regresa
@@ -370,8 +410,8 @@ function irACanchas() {
 
 $('arranque-canchas').addEventListener('click', () => {
   if (estado.vista === 'canchas') {
-    const volver = ['cuenta', 'cobro'].includes(antesDeCanchas) && !estado.cuenta ? 'mesas' : antesDeCanchas;
-    if (volver === 'mesas' || !PANTALLAS.includes(volver)) volverAMesas();
+    const volver = destinoDelArranque();
+    if (volver === 'mesas') volverAMesas();
     else if (volver === 'cuenta') { ir('cuenta'); refrescarCuenta(); }
     else ir(volver);
   } else {

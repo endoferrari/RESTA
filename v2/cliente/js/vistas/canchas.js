@@ -162,10 +162,10 @@ function pintarLeds() {
 }
 
 /** El botón cambia de letrero: en Canchas dice «Regresar». */
-export function marcarArranque(enCanchas) {
+export function marcarArranque(enCanchas, aDonde = 'A MESAS') {
   $('arranque-canchas').classList.toggle('activo', enCanchas);
   $('arranque-t1').textContent = enCanchas ? 'REGRESAR' : 'CANCHAS';
-  $('arranque-t2').textContent = enCanchas ? 'A MESAS' : 'START';
+  $('arranque-t2').textContent = enCanchas ? aDonde : 'START';
 }
 
 /* ── Avisos ────────────────────────────────────────────────────────────── */

@@ -195,7 +195,11 @@ const nombreMetodo = (m) => ({
 function totales(t) {
   const filas = [];
 
-  filas.push(dosColumnas('Consumo', formatear(t.consumo)));
+  // Con cortesías, el primer renglón es TODO lo anotado (con lo regalado):
+  // así «Consumo − Cortesías = Total» sí da. Antes salía el consumo ya sin
+  // la cortesía y debajo se le volvía a restar: $150 − $15 = $150, y el
+  // cliente que hace la cuenta en la mesa cree que le están cobrando de más.
+  filas.push(dosColumnas('Consumo', formatear(t.cortesias ? t.bruto ?? t.consumo + t.cortesias : t.consumo)));
   if (t.cortesias) filas.push(dosColumnas('Cortesias', `-${formatear(t.cortesias)}`));
   if (t.descuento) filas.push(dosColumnas('Descuento', `-${formatear(t.descuento)}`));
   if (t.descuento) filas.push(dosColumnas('Subtotal', formatear(t.subtotal)));
