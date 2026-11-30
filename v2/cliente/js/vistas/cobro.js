@@ -27,6 +27,7 @@ let montoParte = 0;             // centavos, cuando modo = 'parte'
 let seleccion = new Set();      // ids de renglones, cuando modo = 'renglones'
 let metodo = 'efectivo';
 let recibido = '';              // lo que teclea la caja, como texto
+let ultimaFueBillete = false;   // para que $500 + $100 sumen $600
 
 const MOTIVOS_CORTESIA = [
   'Se tardó mucho', 'Cumpleaños', 'Vino mal preparado',
@@ -343,9 +344,17 @@ function meterTecla(t) {
   if (t === 'borrar') recibido = recibido.slice(0, -1);
   else if (t === 'limpiar') recibido = '';
   else if (t === 'exacto') recibido = String(aCobrar());       // pagó justo
-  else if (t.startsWith('billete')) recibido = String(Number(t.split(':')[1]));
+  else if (t.startsWith('billete')) {
+    // Los billetes se SUMAN: si pagan $593.90 con uno de $500 y uno de $100,
+    // la caja toca $500 y $100 y ve $600. Antes el segundo reemplazaba al
+    // primero ($100, «Faltan $493.90») y había que borrar y teclear todo.
+    // Si lo último fue teclear a mano, el billete empieza de cero.
+    const previo = ultimaFueBillete ? aCentavosDelTeclado(recibido) : 0;
+    recibido = String(previo + Number(t.split(':')[1]));
+  }
   else if (recibido.length < 8) recibido += t;
 
+  ultimaFueBillete = t.startsWith('billete');
   pintarCobro();
 }
 

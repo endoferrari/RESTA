@@ -143,7 +143,10 @@ export function registrarRutasCobro(app) {
     avisarATodos('cuenta.cambio', { cuentaId, version: r.cuenta.version });
 
     let impresion = null;
-    if (r.ticket) {
+    // `repetida`: la tablet volvió a mandar el MISMO cobro (tocaron dos veces o
+    // el WiFi parpadeó). El cobro no se repite, y el papel tampoco: antes salía
+    // un segundo ticket con el mismo folio y al cuadrar a mano se contaba doble.
+    if (r.ticket && !r.repetida) {
       avisarATodos('cuentas.cambio', { cerro: cuentaId });
       // El ticket sale sólo cuando la cuenta quedó liquidada. Un pago parcial
       // no imprime nada: el cliente todavía no se va.
@@ -179,7 +182,9 @@ export function registrarRutasCobro(app) {
     avisarATodos('cuenta.cambio', { cuentaId, version: r.cuenta.version });
     avisarATodos('cuentas.cambio', { cerro: cuentaId });
 
-    return { ok: true, ...r, impresion: imprimirTicket({ ticket: r.ticket, cuenta: r.cuenta }) };
+    // Repetida = el mismo toque que llegó dos veces: no sale otro papel.
+    const impresion = r.repetida ? null : imprimirTicket({ ticket: r.ticket, cuenta: r.cuenta });
+    return { ok: true, ...r, impresion };
   });
 
   /** Deshacer el último pago (se tecleó mal, o se cobró en la mesa equivocada). */

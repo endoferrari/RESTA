@@ -153,7 +153,9 @@ export function registrarRutasCuentas(app) {
     // espera a que termine: si la impresora está apagada, la comanda se
     // queda en la cola y sale sola cuando vuelva, pero el mesero no se queda
     // parado mirando la tablet.
-    const impresion = imprimirComanda({
+    // Si el mismo «Mandar a barra» llegó dos veces (el WiFi parpadeó), la
+    // segunda no imprime: en la barra una comanda repetida son dos tragos.
+    const impresion = r.repetida ? null : imprimirComanda({
       cuenta: r.cuenta, salieron: r.salieron, mesero: usuario.nombre,
     });
 
@@ -169,7 +171,8 @@ export function registrarRutasCuentas(app) {
       marcarCuentaImpresa({ cuentaId, usuario }));
 
     avisarCambio(cuenta);
-    const impresion = imprimirCuenta({ cuenta });
+    // El mismo toque repetido no saca otra cuenta en papel.
+    const impresion = cuenta.repetida ? null : imprimirCuenta({ cuenta });
 
     return { ok: true, cuenta, impresion };
   });

@@ -43,6 +43,28 @@ const AQUI = dirname(fileURLToPath(import.meta.url));
 const DIR_CLIENTE = join(AQUI, '..', 'cliente');
 const DIR_NUCLEO = join(AQUI, '..', 'nucleo');
 
+/**
+ * ¿Este error es un aviso escrito para la persona, o una falla de verdad?
+ *
+ * Los repos de cuentas, cobro, turnos, almacén y carta avisan con un
+ * `new Error('Escribe por qué se cancela la cuenta.')` simple, sin código.
+ * Antes, todo error sin `statusCode` salía como 500 y la caja leía «Algo
+ * falló en el servidor» justo cuando RESTA tenía algo útil que decirle
+ * (p. ej. al cobrar en efectivo con menos de lo que falta).
+ *
+ * Una falla de programación nunca es un `Error` simple: es `TypeError`,
+ * `ReferenceError`, `SqliteError`… (otra clase), o trae `.code` (los del
+ * sistema: ENOENT, EADDRINUSE…). Ésas siguen saliendo como 500, sin enseñar
+ * detalles internos.
+ */
+export function esAvisoParaLaPersona(error) {
+  return Boolean(error)
+    && Object.getPrototypeOf(error) === Error.prototype
+    && error.code === undefined
+    && typeof error.message === 'string'
+    && error.message.trim() !== '';
+}
+
 export async function crearServidor() {
   const app = Fastify({
     logger: ES_DESARROLLO
@@ -59,7 +81,9 @@ export async function crearServidor() {
 
   // ── Errores: nunca dejamos que un error tumbe el servidor ──────────────
   app.setErrorHandler((error, peticion, respuesta) => {
-    const codigo = error.statusCode && error.statusCode < 500 ? error.statusCode : 500;
+    const codigo = error.statusCode && error.statusCode < 500
+      ? error.statusCode
+      : (esAvisoParaLaPersona(error) ? 400 : 500);
     if (codigo >= 500) {
       console.error(`✗ Error en ${peticion.method} ${peticion.url}:`, error.message);
     }
