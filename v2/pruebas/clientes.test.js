@@ -135,7 +135,10 @@ test('la cuenta de una pareja de torneo cuenta para los dos', () => {
 });
 
 test('reservar cancha con teléfono lo deja en Clientes', () => {
-  C.crearReserva({ fecha: '2026-12-20', cancha: 1, inicio: 10 * 60, fin: 11 * 60, nombre: 'Familia Ruiz', telefono: '55 4444 3333', usuario: CAJA });
+  // Con su hora fija: los días que ya pasaron no se reservan, y sin ella esta
+  // prueba empezaba a fallar sola el 21 de diciembre.
+  C.crearReserva({ fecha: '2026-12-20', cancha: 1, inicio: 10 * 60, fin: 11 * 60, nombre: 'Familia Ruiz', telefono: '55 4444 3333', usuario: CAJA,
+    ahora: new Date(2026, 10, 30, 12, 0).getTime() });
   assert.ok(K.listarClientes().some((c) => c.nombre === 'Familia Ruiz' && c.telefono === '5544443333' && c.eventos.cancha === 1));
 });
 

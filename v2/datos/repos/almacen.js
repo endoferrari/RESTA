@@ -626,20 +626,10 @@ export function movimientosDe(productoId, cuantos = 50) {
   `).all(productoId, cuantos);
 }
 
-/** Lo que se vendió hoy, con cantidades. Es lo que pidió Rosendo en el corte. */
-export function vendidoHoy(fecha = null) {
-  return base().prepare(`
-    SELECT p.nombre, p.icono, p.familia, -sum(m.cantidad) AS piezas
-      FROM movimientos_stock m
-      JOIN productos p ON p.id = m.producto_id
-     WHERE m.tipo = 'venta' AND m.fecha = ?
-     GROUP BY m.producto_id
-    -- Lo de un ticket anulado regresa como venta en positivo: si eso fue todo
-    -- lo de ese producto, no se enseña un «0 ×».
-    HAVING piezas <> 0
-     ORDER BY piezas DESC
-  `).all(fecha ?? hoy());
-}
+// «Lo que se vendió hoy, con cantidades» ya no sale de aquí: los
+// movimientos del almacén sólo ven lo que se controla, por día de calendario,
+// y una michelada sale como cerveza. Vive en `datos/repos/vendido.js`, que
+// lee los renglones de las cuentas.
 
 /* ── Configurar qué se controla ────────────────────────────────────────── */
 

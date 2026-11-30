@@ -223,6 +223,16 @@ export const api = {
   turnos:      () => pedir('GET', '/api/turnos'),
   imprimirCorte: (turnoId) => conFolio('POST', `/api/turno/${turnoId}/imprimir`),
 
+  /**
+   * 📊 Lo vendido, producto por producto. `noche` es { turno: 12 },
+   * { fecha: 'AAAA-MM-DD' } o nada (la noche de ahora: la decide la laptop).
+   */
+  loVendido: (noche = {}) => {
+    const q = noche.turno ? `?turno=${noche.turno}` : noche.fecha ? `?fecha=${encodeURIComponent(noche.fecha)}` : '';
+    return pedir('GET', `/api/vendido${q}`);
+  },
+  imprimirVendido: (noche = {}) => conFolio('POST', '/api/vendido/imprimir', noche),
+
   /* ── Configurar la carta ── */
   familias:       () => pedir('GET', '/api/familias'),
   crearFamilia:   (nombre, emoji) => conFolio('POST', '/api/familias', { nombre, emoji }),
@@ -267,7 +277,6 @@ export const api = {
   registrarConteo: (conteos) => conFolio('POST', '/api/almacen/conteo', { conteos }),
 
   movimientosDe:      (id) => pedir('GET', `/api/almacen/productos/${id}/movimientos`),
-  vendidoHoy:         () => pedir('GET', '/api/almacen/vendido'),
 
   /* ── El sistema ── */
   actualizacion:      (forzar = false) =>

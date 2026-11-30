@@ -1,12 +1,14 @@
 /**
  * IMPRESIÓN · PLANTILLAS
  * ─────────────────────────────────────────────────────────────────────────────
- * Los cuatro papeles que salen de la miniprinter:
+ * Los papeles que salen de la miniprinter:
  *
  *   · comanda → a barra o cocina. SIN precios: al cantinero no le importa
  *               cuánto cuesta, le importa qué preparar y para qué mesa.
  *   · cuenta  → la que pide el cliente antes de pagar. No es comprobante.
  *   · ticket  → el comprobante de que ya pagó, con su folio.
+ *   · corte   → el del cierre de caja.
+ *   · vendido → lo que salió en la noche, producto por producto.
  *   · prueba  → una tira con todos los formatos, para calibrar la impresora
  *               sin tener que cobrarle a nadie.
  *
@@ -339,6 +341,68 @@ export function corte({ negocio, corte: c, logoRaster = null }) {
 
   doc.push(separador());
   doc.push(texto('Firma: ______________________', { alinear: 'centro' }));
+  doc.push(cortar());
+  return doc;
+}
+
+/* ── LO VENDIDO (producto por producto) ────────────────────────────────── */
+
+/** «10 cobradas · 2 en mesas · 1 de cortesía», sin los montones en cero. */
+function partesVendidas(x) {
+  return [
+    x.cobrado ? `${x.cobrado} cobrada${x.cobrado === 1 ? '' : 's'}` : '',
+    x.abierto ? `${x.abierto} en mesas` : '',
+    x.cortesia ? `${x.cortesia} de cortesía` : '',
+  ].filter(Boolean).join(' · ');
+}
+
+/**
+ * La lista de 📊 Lo vendido hoy, para el pedido del proveedor o para dejarla
+ * en la barra.
+ *
+ * La cantidad va pegada a la derecha, como el importe en un ticket: es lo
+ * que se busca con el dedo al leerla. Debajo de cada producto, sus variantes
+ * («Heineken 5 · Sol 7»); y sólo si no todo está cobrado, cuánto sigue en
+ * mesas y cuánto fue de cortesía. Si todo está cobrado, ese renglón sobra:
+ * el papel cuesta.
+ */
+export function vendido({ negocio, vendido: v, logoRaster = null }) {
+  const doc = [...encabezado(negocio, 'LO VENDIDO', logoRaster)];
+  const t = v.totales;
+
+  doc.push(texto(soloImprimible(v.periodo.titulo), { negrita: true }));
+  if (v.periodo.nota) doc.push(texto(soloImprimible(v.periodo.nota)));
+  doc.push(separador());
+
+  doc.push(dosColumnas('Cobrado', String(t.cobrado)));
+  if (v.periodo.conMesasAbiertas || t.abierto) doc.push(dosColumnas('En mesas abiertas', String(t.abierto)));
+  doc.push(dosColumnas('De cortesía', String(t.cortesia)));
+  doc.push(dosColumnas('SALIÓ EN TOTAL', String(t.total), { negrita: true }));
+  const cuentas = [
+    `${v.cuentas.cobradas} cuenta(s) cobrada(s)`,
+    v.periodo.conMesasAbiertas ? `${v.cuentas.abiertas} mesa(s) abierta(s)` : '',
+  ].filter(Boolean).join(' · ');
+  doc.push(texto(cuentas));
+
+  if (!v.familias.length) {
+    doc.push(separador());
+    doc.push(texto('Todavía no sale nada.', { alinear: 'centro' }));
+  }
+
+  for (const f of v.familias) {
+    doc.push(separador('='));
+    doc.push(dosColumnas(soloImprimible(f.nombre).toUpperCase(), String(f.total), { negrita: true }));
+    for (const p of f.productos) {
+      doc.push(dosColumnas(soloImprimible(p.nombre), String(p.total)));
+      if (p.variantes.length) {
+        doc.push(texto(p.variantes.map((x) => `${soloImprimible(x.etiqueta)} ${x.total}`).join(' · '), { sangria: 3 }));
+      }
+      if (p.cobrado !== p.total) doc.push(texto(partesVendidas(p), { sangria: 3 }));
+    }
+  }
+
+  doc.push(separador());
+  doc.push(texto('Lo cancelado no cuenta.', { alinear: 'centro' }));
   doc.push(cortar());
   return doc;
 }

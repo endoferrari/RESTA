@@ -16,6 +16,7 @@ import {
   crearReserva, empezar, jugarAhora, prestar, devolver, alargar, mover, reprogramar,
   ponerPromo, terminar, noLlego, cancelar, clientePorTelefono, semana,
   resumenCanchas, mensajeConfirmacion, hoyCanchas, minutoDelDia, revisarRelojes, sinTelefono,
+  palasFueraDelBar,
 } from '../../datos/repos/canchas.js';
 import { exigir } from '../auth.js';
 import { puede } from '../../nucleo/permisos.js';
@@ -49,11 +50,15 @@ export function registrarRutasCanchas(app) {
     const usuario = exigir(peticion, 'canchas.ver');
     const ahora = Date.now();
     const fecha = fechaValida(peticion.query.fecha);
+    const fuera = palasFueraDelBar(ahora);
     return {
       ok: true, fecha, hoy: hoyCanchas(ahora), ahora, minuto: minutoDelDia(ahora),
       // El mesero ve la agenda para contestar «¿a qué hora hay cancha?», pero
       // no los teléfonos completos de los clientes.
       config: leerConfig(), reservas: reservasDelDia(fecha, ahora).map(ve(usuario)),
+      // Las palas fuera de TODOS los días, no sólo del que se mira: el botón
+      // de arranque y «quedan N palas» tienen que decir lo que hay en el bar.
+      palasFuera: { ...fuera, quienes: fuera.quienes.map(ve(usuario)) },
     };
   });
 

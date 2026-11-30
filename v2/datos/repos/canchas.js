@@ -26,6 +26,7 @@ import {
   normalizarConfig, cobroDeCancha, diaDeLaSemana, estadoDelReloj,
   ultimoAviso, siguienteAviso, choqueCon, palasFuera, pelotasFuera,
   textoDesglose, textoTiempoCobrado, textoHora, textoConfirmacion,
+  textoCierre, problemaDeHorario,
 } from '../../nucleo/canchas.js';
 import { formatear } from '../../nucleo/dinero.js';
 
@@ -68,8 +69,7 @@ function alto(mensaje) {
  * El mensaje dice dónde se cambia, porque si el bar de verdad cierra de
  * madrugada lo que hay que mover es la hora de cierre, no la reserva.
  */
-const horaDeCierre = (cfg) => (cfg.cierra === 24 * 60 ? '24:00'
-  : cfg.cierra > 24 * 60 ? `${textoHora(cfg.cierra)} de la madrugada` : textoHora(cfg.cierra));
+const horaDeCierre = (cfg) => textoCierre(cfg.cierra);
 const dondeSeCambia = (cfg) => (cfg.cierra <= 24 * 60
   ? 'Si el bar cierra de madrugada, cámbialo en 🏆 Retas → ⚙️ Precios y reglas → «Cierran».'
   : 'El horario se cambia en 🏆 Retas → ⚙️ Precios y reglas.');
@@ -96,6 +96,11 @@ export function leerConfig() {
 }
 
 export function guardarConfig({ config, usuario }) {
+  // Un horario que se encima (más de 24 h entre abrir y cerrar) o que cierra
+  // antes de abrir se rechaza con su explicación, en vez de guardarse y que
+  // la agenda deje apartar la misma cancha dos veces a la misma hora.
+  const problema = problemaDeHorario(config);
+  if (problema) throw alto(problema);
   const limpia = normalizarConfig(config);
   escribirAjuste('canchas.config', JSON.stringify(limpia));
   anotarEvento({ tipo: 'canchas.config', usuario, detalle: { modo: limpia.modo, unidad: limpia.unidad } });
@@ -220,6 +225,28 @@ export function reservasDelDia(fecha, ahora = Date.now()) {
   ).all(fecha)].map((f) => armar(f, cfg, ahora));
 }
 
+/**
+ * TODAS las palas y pelotas que están fuera del bar, de cualquier día.
+ *
+ * El botón de arranque y «quedan N palas» se calculaban con las reservas del
+ * día que se estaba mirando: las que alguien se llevó ayer y no regresó no
+ * contaban en ningún lado. El sábado decía «12 palas en el bar» con 4 en la
+ * cajuela de alguien, y prestaba palas que no estaban.
+ */
+export function palasFueraDelBar(ahora = Date.now()) {
+  const cfg = leerConfig();
+  const quienes = base().prepare(`
+    SELECT * FROM reservas_cancha
+     WHERE palas_prestadas + palas_rentadas > palas_devueltas OR pelotas_prestadas > pelotas_devueltas
+     ORDER BY fecha, id
+  `).all().map((f) => armar(f, cfg, ahora));
+  return {
+    palas: quienes.reduce((s, r) => s + r.palasFuera, 0),
+    pelotas: quienes.reduce((s, r) => s + r.pelotasFuera, 0),
+    quienes,
+  };
+}
+
 /** La reserva ligada a una cuenta, si la hay (para la franja dentro de Mesas). */
 export function reservaDeCuenta(cuentaId, ahora = Date.now()) {
   const f = base().prepare(
@@ -292,6 +319,15 @@ export function crearReserva({ fecha, cancha, inicio, fin = null, nombre, telefo
   // Que el día exista: «2027-02-30» pasaba, y el cliente recibía por WhatsApp
   // una cancha para un día que no llega nunca.
   if (!fechaQueExiste(fecha)) throw alto('La fecha no es válida.');
+  // Un día que ya pasó no se reserva: la cancha de ayer no se puede usar, y
+  // la reserva quedaba en la agenda de ese día como «reservada» para siempre
+  // (nadie la empieza: sólo se empieza el día que toca), y contaba en la
+  // ficha del cliente como una reserva más. «Hoy» es el de la laptop
+  // y el de la noche del bar: a las 0:40, con cierre a las 2:00, todavía es
+  // la noche de ayer y se puede apartar lo que falta de ella.
+  if (fecha < hoy(ahora)) {
+    throw alto(`El ${fecha.split('-').reverse().join('/')} ya pasó: las canchas se reservan de hoy en adelante. Revisa la fecha.`);
+  }
   cancha = Math.trunc(Number(cancha));
   inicio = Math.trunc(Number(inicio));
   fin = fin == null ? null : Math.trunc(Number(fin));
@@ -708,14 +744,22 @@ export function sincronizar(id, ahora = Date.now()) {
   const detalle = partes.join(' · ');
   const motivo = cortesia ? `${f.promo_nombre}: ${f.promo_motivo}` : null;
 
-  if (l.precio === precio && l.nombre === nombre && l.detalle === detalle
-      && l.cortesia === (cortesia ? 1 : 0) && (l.cortesia_motivo ?? null) === motivo) {
+  // Lo que se cobra: el precio, o que pase a ser (o deje de ser) cortesía.
+  const cambiaElCobro = l.precio !== precio || l.cortesia !== (cortesia ? 1 : 0);
+  if (!cambiaElCobro && l.nombre === nombre && l.detalle === detalle
+      && (l.cortesia_motivo ?? null) === motivo) {
     return false;
   }
   base().prepare(`
     UPDATE lineas SET precio = ?, nombre = ?, detalle = ?, cortesia = ?, cortesia_motivo = ? WHERE id = ?
   `).run(precio, nombre, detalle, cortesia ? 1 : 0, motivo, l.id);
-  tocar(f.cuenta_id);
+  // La versión de la cuenta sube SÓLO si cambió lo que se cobra. En tiempo
+  // libre o en tiempo extra el detalle dice «lo jugado (1 h 23 min)» y cambia
+  // cada minuto: con cada cambio subía la versión, y el mesero que quitaba
+  // una cerveza de esa cuenta se topaba con «esta cuenta cambió» sin que
+  // nadie la hubiera tocado. El texto nuevo se guarda igual (y se avisa a las
+  // tablets, que lo vuelven a pedir), pero no choca con nadie.
+  if (cambiaElCobro) tocar(f.cuenta_id);
   return true;
 }
 

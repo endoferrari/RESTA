@@ -20,6 +20,7 @@ import { $, esc, avisar, ventana, confirmar, pedirTexto } from '../ui.js';
 import { formatear, aCentavos } from '/nucleo/dinero.js';
 import {
   DIAS, textoHora, textoDuracion, diaDeLaSemana, palasFuera, pelotasFuera,
+  problemaDeHorario,
 } from '/nucleo/canchas.js';
 import { htmlRetas, iniciarRetas, abrirReta, alCambiarRetas } from './retas.js';
 import { htmlTorneos, iniciarTorneos, alCambiarTorneos, abrirTorneo } from './torneos.js';
@@ -32,6 +33,10 @@ const C = {
   hoy: null,
   minuto: 0,
   reservas: [],
+  // Las palas y pelotas que están fuera del bar, de CUALQUIER día (lo manda
+  // la laptop): las del día que se mira ya vienen en `reservas`, pero las que
+  // alguien se llevó ayer también faltan hoy.
+  fuera: { palas: 0, pelotas: 0, quienes: [] },
   vista: 'vivo',           // 'agenda' · 'vivo' · 'semana' · 'config'
   sel: null,
   semana: null,
@@ -112,6 +117,7 @@ export async function cargarCanchas(fecha = null) {
   try {
     const r = await api.obtener(`/api/canchas${fecha ? `?fecha=${fecha}` : ''}`);
     Object.assign(C, { fecha: r.fecha, hoy: r.hoy, minuto: r.minuto, reservas: r.reservas, config: r.config });
+    C.fuera = r.palasFuera ?? { palas: 0, pelotas: 0, quienes: [] };
     if (C.vista === 'semana') await cargarSemana();
     pintarLeds();
     if (estado.vista === 'canchas') {
@@ -177,7 +183,9 @@ function pintarLeds() {
   const hayJuego = deHoy.some((r) => r.estado === 'jugando');
   $('arranque-canchas').classList.toggle('dormido', !hayJuego);
 
-  const fuera = deHoy.reduce((s, r) => s + palasFuera(r), 0);
+  // Todas las que faltan, de cualquier día: con las del día que se miraba,
+  // el letrero se apagaba al cambiar de día y las de ayer no contaban nunca.
+  const fuera = C.fuera.palas;
   const pf = $('palas-fuera');
   pf.hidden = !fuera;
   pf.textContent = `🏓 ${fuera} ${fuera === 1 ? 'pala fuera' : 'palas fuera'}`;
@@ -193,7 +201,11 @@ export function marcarArranque(enCanchas, aDonde = 'A MESAS') {
 /* ── Avisos ────────────────────────────────────────────────────────────── */
 
 function avisosActuales() {
-  if (C.fecha !== C.hoy) return [];
+  // Las palas que faltan de OTRO día salen siempre: es lo que falta hoy en el
+  // bar, se mire el día que se mire. Las del día a la vista ya se ven en su
+  // cancha y en la agenda.
+  const palas = avisosDePalas();
+  if (C.fecha !== C.hoy) return palas;
   const lista = [];
   // Las canchas de una reta no dan avisos: la reta lleva su propio cronómetro.
   for (const r of C.reservas.filter((x) => x.estado === 'jugando' && !x.retaId && !x.torneoId)) {
@@ -229,7 +241,24 @@ function avisosActuales() {
         sub: `Reservó de ${textoHora(s.inicio)} a ${s.fin == null ? 'tiempo libre' : textoHora(s.fin)}.` });
     }
   }
-  return lista;
+  return [...lista, ...palas];
+}
+
+/**
+ * «Familia Ruiz no ha regresado 4 palas», de los días que no se están
+ * mirando. Las que ya están a la vista (en su cancha o en la agenda) no se
+ * repiten aquí; se comparan por reserva y no por fecha, porque el juego de
+ * anoche que sigue pasada la medianoche también sale en la agenda de hoy.
+ */
+function avisosDePalas() {
+  return C.fuera.quienes.filter((r) => !C.reservas.some((x) => x.id === r.id)).map((r) => {
+    const pf = palasFuera(r), pl = pelotasFuera(r);
+    // La clave lleva cuántas faltan: si regresa una parte, el aviso vuelve a
+    // salir con lo que sigue fuera aunque ya le hubieran dado «Enterado».
+    return { k: `p${r.id}:${pf}:${pl}`, tipo: 'palas', clase: 'vencida', r,
+      txt: `${r.nombre} no ha regresado ${[pf ? nPalas(pf) : '', pl ? nPelotas(pl) : ''].filter(Boolean).join(' y ')}`,
+      sub: `Se las llevó el ${r.fecha.split('-').reverse().join('/')} en ${nombreCancha(r.cancha)}. Cuando las traiga, toca «Recibir palas».` };
+  }).filter((a) => !C.vistos.has(a.k));
 }
 
 function htmlAvisos() {
@@ -246,6 +275,9 @@ function htmlAvisos() {
         ? `<button class="btn btn-chico btn-oscuro" data-accion="mover" data-id="${a.r.id}">Pasar a ${esc(a.r.nombre)}</button>
            <button class="btn btn-chico" data-accion="mover" data-id="${a.s.id}">Pasar a ${esc(a.s.nombre)}</button>`
         : '<small>Avisa a caja</small>';
+    } else if (a.tipo === 'palas') {
+      b = operar() ? `<button class="btn btn-chico btn-oscuro" data-accion="devolver" data-id="${a.r.id}">Recibir palas</button>
+           <button class="btn btn-chico" data-enterado="${a.k}">Enterado</button>` : '<small>Avisa a caja</small>';
     } else if (a.tipo === 'vencida') {
       b = operar() ? `<button class="btn btn-chico btn-oscuro" data-accion="no-llego" data-id="${a.r.id}">No llegó</button>
            <button class="btn btn-chico" data-enterado="${a.k}">Enterado</button>` : '<small>Avisa a caja</small>';
@@ -253,8 +285,8 @@ function htmlAvisos() {
       b = `<button class="btn btn-chico btn-oscuro" data-accion="empezar" data-id="${a.r.id}">▶ Empezar</button>
            <button class="btn btn-chico" data-enterado="${a.k}">Aún no llega</button>`;
     }
-    const icono = { tiempo: '⏱', choque: '⚠️', listo: '🟦', vencida: '⌛' }[a.tipo];
-    return `<div class="aviso-cancha aviso-${a.tipo}"><span class="aviso-icono">${icono}</span>
+    const icono = { tiempo: '⏱', choque: '⚠️', listo: '🟦', vencida: '⌛', palas: '🏓' }[a.tipo];
+    return `<div class="aviso-cancha aviso-${a.clase ?? a.tipo}"><span class="aviso-icono">${icono}</span>
       <span class="aviso-texto">${esc(a.txt)}<small>${esc(a.sub)}</small></span>${b}</div>`;
   }).join('')}</div>`;
 }
@@ -561,6 +593,9 @@ function htmlConfig() {
   const listaHoras = (campo, desde, hasta) => `<select class="campo corto" data-campo="${campo}">${
     Array.from({ length: (hasta - desde) / 30 + 1 }, (_, k) => desde + k * 30).map((m) =>
       `<option value="${m}" ${b[campo] === m ? 'selected' : ''}>${m === 1440 ? '24:00' : m > 1440 ? `${hora(m - 1440)} de la madrugada` : hora(m)}</option>`).join('')}</select>`;
+  // El mismo aviso con que la laptop rechazaría el horario, dicho aquí antes
+  // de tocar «Guardar»: un horario de más de 24 horas se encima consigo mismo.
+  const problemaHorario = problemaDeHorario(b);
   const seg = (campo, opciones, txt) => `<span class="seg">${opciones.map((o) =>
     `<button type="button" class="${b[campo] === o ? 'on' : ''}" data-seg="${campo}" data-valor="${o}">${txt(o)}</button>`).join('')}</span>`;
 
@@ -583,6 +618,7 @@ function htmlConfig() {
         <small>Apagado: el reloj se detiene en su hora y caja decide.</small></span>
         <input type="checkbox" data-campo="seguirContando" ${b.seguirContando ? 'checked' : ''}></label>
       <div class="fila-config"><span>Abren</span>${listaHoras('abre', 0, 1380)}<span>Cierran</span>${listaHoras('cierra', 60, 1800)}</div>
+      ${problemaHorario ? `<div class="caja-aviso">⚠️ ${esc(problemaHorario)}</div>` : ''}
       <p class="poco">Si cierran después de la medianoche, lo que se juegue de madrugada cuenta como parte de la noche anterior (su agenda, su tarifa de tarde y su día de la semana).</p>
       <div class="fila-config"><span>La tarifa de tarde empieza a las</span>${listaHoras('cambioTarde', 0, 1440)}</div>
     </div>
@@ -622,7 +658,7 @@ function htmlConfig() {
       <p class="poco">${b.bebidasReta.length ? `${b.bebidasReta.length} escogidas.` : 'Ninguna escogida: entran todas las que no pasen del precio de la reta.'}</p>
     </div>
     <div class="barra-guardar"><button class="btn" data-deshacer-config>Deshacer cambios</button>
-      <button class="btn btn-ambar" data-guardar-config>Guardar</button></div>
+      <button class="btn btn-ambar" data-guardar-config ${problemaHorario ? 'disabled' : ''}>${problemaHorario ? 'Revisa el horario (en 3)' : 'Guardar'}</button></div>
   </div>`;
 }
 
@@ -721,13 +757,17 @@ async function abrirCuenta(cuentaId) {
   } catch (e) { avisar(e.message, true); }
 }
 
-/** Manda una acción al servidor y repinta con lo que conteste. */
-async function mandar(ruta, cuerpo, okTexto) {
+/**
+ * Manda una acción al servidor y repinta con lo que conteste. Se va al día de
+ * la reserva, salvo con `enEsteDia`: recibir las palas que alguien se llevó
+ * ayer no tiene por qué sacar de la agenda de hoy a quien las recibe.
+ */
+async function mandar(ruta, cuerpo, okTexto, { enEsteDia = false } = {}) {
   try {
     const r = await api.enviar(ruta, cuerpo);
-    if (r.reserva) C.sel = r.reserva.id;
+    if (r.reserva && !enEsteDia) C.sel = r.reserva.id;
     if (okTexto) avisar(typeof okTexto === 'function' ? okTexto(r.reserva) : okTexto);
-    await cargarCanchas(r.reserva?.fecha ?? C.fecha);
+    await cargarCanchas(enEsteDia ? fechaASeguir() : r.reserva?.fecha ?? C.fecha);
     return r.reserva ?? true;
   } catch (e) {
     avisar(e.message, true);
@@ -736,7 +776,8 @@ async function mandar(ruta, cuerpo, okTexto) {
 }
 
 async function accion(cual, id) {
-  const r = C.reservas.find((x) => x.id === id);
+  // Las palas que faltan de otro día no están en las reservas a la vista.
+  const r = C.reservas.find((x) => x.id === id) ?? C.fuera.quienes.find((x) => x.id === id);
   if (!r) return;
   if (cual === 'empezar') return prestarVentana(r, true);
   if (cual === 'prestar') return prestarVentana(r, false);
@@ -792,8 +833,8 @@ function conContadores(fondo, valores, topes = {}, alCambiar = null) {
 }
 
 function palasEnElBar() {
-  const fuera = C.reservas.reduce((s, r) => s + palasFuera(r), 0);
-  return C.config.palas - C.config.palasDanadas - fuera;
+  // Las de todos los días: el servidor tampoco deja prestar las que no regresaron ayer.
+  return Math.max(0, C.config.palas - C.config.palasDanadas - C.fuera.palas);
 }
 
 async function prestarVentana(r, primero) {
@@ -969,7 +1010,10 @@ async function devolverVentana(r, despues = null) {
       f.textContent = `⚠ Faltan ${maxP - v.palas} palas y ${maxB - v.pelotas} pelotas. Siguen anotadas en su cuenta. Si se van sin ellas, se puede cobrar ${formatear(C.config.reposicionPala)} por pala.`;
     }),
   });
-  if (ok) await mandar(`/api/canchas/${r.id}/devolver`, v, (x) => (x.palasFuera ? `Siguen fuera ${nPalas(x.palasFuera)}` : '✓ Palas y pelotas en casa'));
+  if (ok) {
+    await mandar(`/api/canchas/${r.id}/devolver`, v, (x) => (x.palasFuera ? `Siguen fuera ${nPalas(x.palasFuera)}` : '✓ Palas y pelotas en casa'),
+      { enEsteDia: r.fecha !== C.fecha });
+  }
   despues?.();
 }
 

@@ -13,9 +13,10 @@ import {
   corteDeTurno, ticketsSinTurno,
 } from '../../datos/repos/turnos.js';
 import { resumenDelDia } from '../../datos/repos/cobro.js';
+import { loVendido } from '../../datos/repos/vendido.js';
 import { respaldarAhora, resumenRespaldos } from '../../datos/respaldo.js';
 import { leerAjuste } from '../../datos/repos/ajustes.js';
-import { imprimirCorte } from '../../impresion/index.js';
+import { imprimirCorte, imprimirVendido } from '../../impresion/index.js';
 import { exigir } from '../auth.js';
 import { conFolio } from '../idempotencia.js';
 import { avisarATodos } from '../tiempo-real.js';
@@ -24,6 +25,18 @@ function alto(mensaje, codigo = 400) {
   const e = new Error(mensaje);
   e.statusCode = codigo;
   return e;
+}
+
+/**
+ * De qué noche se pide lo vendido: `turno=12`, `fecha=2026-11-29` o nada (la
+ * de ahora). Lo demás lo valida el repo, con un aviso que se entiende.
+ */
+function periodoPedido(datos = {}) {
+  const turno = datos.turno ?? null;
+  return {
+    turnoId: turno === null || turno === '' ? null : Number(turno),
+    fecha: datos.fecha ? String(datos.fecha) : null,
+  };
 }
 
 export function registrarRutasTurnos(app) {
@@ -78,6 +91,28 @@ export function registrarRutasTurnos(app) {
       throw alto('Elige un día para ver sus ventas.', 400);
     }
     return { ok: true, dia: resumenDelDia(fecha) };
+  });
+
+  /**
+   * LO VENDIDO, producto por producto: cobrado, en mesas abiertas y de
+   * cortesía. Sin nada, la noche de ahora (el turno abierto); con `turno` o
+   * `fecha`, otra. La pantalla sólo pinta lo que sale de aquí.
+   */
+  app.get('/api/vendido', async (peticion) => {
+    exigir(peticion, 'corte.ver');
+    return { ok: true, vendido: loVendido(periodoPedido(peticion.query)) };
+  });
+
+  /** La misma lista, en la térmica. */
+  app.post('/api/vendido/imprimir', async (peticion) => {
+    exigir(peticion, 'corte.ver');
+    const vendido = loVendido(periodoPedido(peticion.body ?? {}));
+
+    // El mismo toque repetido (el WiFi parpadeó y la tablet reintentó) no
+    // saca otra tira de papel: el folio ya dice que se imprimió.
+    const r = conFolio(peticion, '/api/vendido/imprimir', () => ({ mandado: true }));
+    const impresion = r.repetida ? null : imprimirVendido({ vendido });
+    return { ok: true, impresion };
   });
 
   /** Los turnos anteriores, para volver a ver un corte pasado. */

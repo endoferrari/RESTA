@@ -23,12 +23,14 @@ import { formatear, aCentavos as aCentavosEscritos } from '/nucleo/dinero.js';
 
 let alVolver = null;
 let alAbrirCaja = null;
+let alVerLoVendido = null;
 let datos = { turno: null, corte: null, fondoSugerido: 0 };
 let contado = '';         // lo que se teclea al cerrar, en centavos como texto
 
-export function iniciarCorte(cuandoVuelva, cuandoAbraLaCaja) {
+export function iniciarCorte(cuandoVuelva, cuandoAbraLaCaja, cuandoQuieraVerLoVendido) {
   alVolver = cuandoVuelva;
   alAbrirCaja = cuandoAbraLaCaja;
+  alVerLoVendido = cuandoQuieraVerLoVendido;
 
   $('volver-de-corte').addEventListener('click', () => alVolver?.());
   $('boton-abrir-caja').addEventListener('click', abrirCaja);
@@ -36,6 +38,16 @@ export function iniciarCorte(cuandoVuelva, cuandoAbraLaCaja) {
   $('boton-imprimir-corte').addEventListener('click', imprimir);
   $('corte-teclado').addEventListener('click', alTocarTecla);
   $('boton-ver-dia').addEventListener('click', verDia);
+
+  // 📊 Lo vendido, producto por producto: el de este turno (el abierto, que
+  // es «la noche de ahora»), o el del día que se esté mirando abajo. Es la
+  // misma pantalla del botón de la barra lateral.
+  $('boton-corte-vendido').addEventListener('click', () => alVerLoVendido?.({}));
+  $('boton-dia-vendido').addEventListener('click', () => {
+    const fecha = $('corte-fecha-dia').value;
+    if (!fecha) { avisar('Elige un día', true); return; }
+    alVerLoVendido?.({ fecha });
+  });
 
   // Las listas de tickets se vuelven a pintar enteras cada vez, así que el
   // toque se escucha en la pantalla y no en cada botón.

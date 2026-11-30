@@ -127,6 +127,104 @@ export function loMasVendido(lineas = [], cuantos = 10) {
 }
 
 /**
+ * LO VENDIDO, CON CANTIDADES: todo lo que salió, por familia y producto, y
+ * debajo de cada producto sus variantes del submenú («Cerveza 12: Heineken 5
+ * · Sol 7»).
+ *
+ * Es la lista que Rosendo pidió para el pedido del proveedor y para contestar
+ * «¿cuántas alitas salieron?». A diferencia de `loMasVendido` (que es del
+ * papel del corte y sólo ve lo cobrado), aquí cada pieza cae en UNO de tres
+ * montones, y los tres suman lo que salió de la barra y la cocina:
+ *
+ *   · cobrado   → en una cuenta ya pagada
+ *   · abierto   → anotado en una mesa que sigue abierta: ya salió, falta
+ *                 cobrarlo (y todavía puede cambiar)
+ *   · cortesia  → regalado, esté la cuenta cobrada o abierta: no se va a
+ *                 cobrar nunca, así que no se mezcla con «en mesas»
+ *
+ * Lo cancelado no llega aquí: quien junta los renglones ya lo dejó fuera.
+ * Se cuenta por PIEZAS, igual que `loMasVendido`, por lo mismo: al proveedor
+ * se le piden cervezas, no pesos.
+ *
+ * @param lineas [{ clave, nombre, icono, familia, detalle, cant, cortesia, abierta, conVariantes }]
+ *   clave         qué producto es; junta los renglones del mismo producto
+ *   conVariantes  false cuando el detalle NO es una respuesta del submenú
+ *                 (la entrada a una reta trae la fecha): no se desglosa
+ * @param familias [{ clave, nombre, emoji }] en el orden en que se enseñan
+ */
+export function agruparVendido(lineas = [], familias = []) {
+  const cero = () => ({ cobrado: 0, abierto: 0, cortesia: 0, total: 0 });
+  const sumarA = (t, parte, n) => { t[parte] += n; t.total += n; };
+  const totales = cero();
+  const porFamilia = new Map();
+
+  for (const l of lineas) {
+    const n = Math.trunc(l.cant);
+    if (!(n > 0)) continue;
+    const parte = l.cortesia ? 'cortesia' : l.abierta ? 'abierto' : 'cobrado';
+    const claveFamilia = l.familia ?? '';
+
+    let f = porFamilia.get(claveFamilia);
+    if (!f) porFamilia.set(claveFamilia, f = { ...cero(), productos: new Map() });
+
+    let p = f.productos.get(l.clave);
+    if (!p) {
+      f.productos.set(l.clave, p = {
+        clave: l.clave, nombre: l.nombre, icono: l.icono ?? '', ...cero(),
+        conVariantes: l.conVariantes !== false, variantes: new Map(),
+      });
+    }
+    // El nombre que se queda es el del renglón más nuevo: si renombraron el
+    // producto a media noche, la lista habla como la carta de ahora.
+    p.nombre = l.nombre;
+    p.icono = l.icono ?? p.icono;
+
+    const detalle = String(l.detalle ?? '').trim();
+    let v = p.variantes.get(detalle);
+    if (!v) p.variantes.set(detalle, v = { detalle, etiqueta: detalle || 'sin especificar', ...cero() });
+
+    for (const t of [totales, f, p, v]) sumarA(t, parte, n);
+  }
+
+  const mayorPrimero = (a, b) => b.total - a.total || a.nombre.localeCompare(b.nombre, 'es');
+  const armarFamilia = (clave, datos, f) => ({
+    clave,
+    nombre: datos?.nombre ?? (clave || 'Otros'),
+    emoji: datos?.emoji ?? '',
+    cobrado: f.cobrado, abierto: f.abierto, cortesia: f.cortesia, total: f.total,
+    productos: [...f.productos.values()].map((p) => {
+      const variantes = [...p.variantes.values()]
+        .sort((a, b) => b.total - a.total || a.etiqueta.localeCompare(b.etiqueta, 'es'));
+      // Desglosar sólo dice algo si hay de dónde escoger: «Papas: sin
+      // especificar 4» debajo de «Papas 4» es ruido.
+      const sirve = p.conVariantes && (variantes.length > 1 || variantes[0]?.detalle !== '');
+      return {
+        clave: p.clave, nombre: p.nombre, icono: p.icono,
+        cobrado: p.cobrado, abierto: p.abierto, cortesia: p.cortesia, total: p.total,
+        variantes: sirve ? variantes : [],
+      };
+    }).sort(mayorPrimero),
+  });
+
+  // Primero las familias en el orden de la carta (siempre en el mismo lugar,
+  // noche tras noche); luego las que ya no existen, y «Otros» al final.
+  const conocidas = new Map(familias.map((f) => [f.clave, f]));
+  const salida = [];
+  for (const f of familias) {
+    if (porFamilia.has(f.clave)) salida.push(armarFamilia(f.clave, f, porFamilia.get(f.clave)));
+  }
+  const sueltas = [...porFamilia.keys()].filter((k) => !conocidas.has(k))
+    .sort((a, b) => (a === '') - (b === '') || a.localeCompare(b, 'es'));
+  for (const k of sueltas) salida.push(armarFamilia(k, null, porFamilia.get(k)));
+
+  return {
+    totales,
+    productos: salida.reduce((n, f) => n + f.productos.length, 0),
+    familias: salida,
+  };
+}
+
+/**
  * Un resumen en frases, para leerlo de un vistazo.
  * Lo usa la pantalla y también el ticket del corte.
  */

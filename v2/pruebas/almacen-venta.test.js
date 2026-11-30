@@ -25,8 +25,9 @@ let abrirBase, cerrarBase;
 let abrirCuenta, anotarLinea, cancelarCuenta, ponerCortesia, buscarCuenta, cuentasAbiertas;
 let registrarCobro, cerrarSinCobro, abrirTurno;
 let existenciaDe, registrarCompra, registrarMerma, registrarConteo,
-    existencias, queComprar, vendidoHoy, configurarProducto, aQuienDescuenta,
+    existencias, queComprar, configurarProducto, aQuienDescuenta,
     movimientosDe;
+let loVendido;
 let listarProductos;
 
 let ANA, CAJA;
@@ -52,9 +53,10 @@ before(async () => {
   ({ abrirTurno } = await import('../datos/repos/turnos.js'));
   ({
     existenciaDe, registrarCompra, registrarMerma, registrarConteo,
-    existencias, queComprar, vendidoHoy, configurarProducto, aQuienDescuenta,
+    existencias, queComprar, configurarProducto, aQuienDescuenta,
     movimientosDe,
   } = await import('../datos/repos/almacen.js'));
+  ({ loVendido } = await import('../datos/repos/vendido.js'));
   ({ listarProductos } = await import('../datos/repos/productos.js'));
   const { crearUsuario } = await import('../datos/repos/usuarios.js');
 
@@ -364,14 +366,17 @@ test('un conteo que cuadra no inventa movimientos', () => {
 /* ── Lo que se vendió hoy ──────────────────────────────────────────────── */
 
 test('el corte puede listar lo vendido hoy con sus cantidades', () => {
-  const lista = vendidoHoy();
-  const cerv = lista.find((x) => x.nombre === 'Cerveza');
+  // Ya no sale de los movimientos del almacén (ver pruebas/vendido-hoy.test.js):
+  // la michelada es michelada, aunque del refrigerador haya salido una cerveza.
+  const bebidas = loVendido().familias.find((f) => f.clave === 'Bebidas').productos;
+  const cerv = bebidas.find((x) => x.nombre === 'Cerveza');
 
   assert.ok(cerv, 'la cerveza debe aparecer');
-  assert.ok(cerv.piezas > 0);
+  assert.ok(cerv.total > 0);
+  assert.ok(bebidas.some((x) => x.nombre === 'Michelada (salsas)'), 'la michelada sale con su nombre');
   // Sale de mayor a menor
-  for (let i = 1; i < lista.length; i++) {
-    assert.ok(lista[i - 1].piezas >= lista[i].piezas);
+  for (let i = 1; i < bebidas.length; i++) {
+    assert.ok(bebidas[i - 1].total >= bebidas[i].total);
   }
 });
 

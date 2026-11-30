@@ -57,6 +57,7 @@
     <nav id="menu-lateral">
       <button class="nav-btn" id="boton-ir-mesas"><span>🍽️</span> Mesas y cuentas</button>
       <button class="nav-btn" id="boton-ir-corte" hidden><span>🧮</span> Corte de caja</button>
+      <button class="nav-btn" id="boton-ir-vendido" hidden><span>📊</span> Lo vendido hoy</button>
       <button class="nav-btn" id="boton-ir-almacen" hidden><span>📦</span> Almacén</button>
       <button class="nav-btn" id="boton-ir-clientes" hidden><span>👥</span> Clientes</button>
       <button class="nav-btn" id="boton-ir-carta" hidden><span>📋</span> La carta</button>
@@ -214,6 +215,10 @@
 
             <div class="titulo-bloque">Cómo pagaron</div>
             <div id="corte-metodos"></div>
+
+            <button class="btn btn-chico" id="boton-corte-vendido" style="margin-top:14px">
+              📊 Lo vendido, producto por producto
+            </button>
           </div>
 
           <div class="tarjeta bloque-corte" id="corte-canceladas" hidden></div>
@@ -283,9 +288,49 @@
           <input type="date" id="corte-fecha-dia">
         </div>
         <button class="btn btn-chico" id="boton-ver-dia">Ver</button>
+        <button class="btn btn-chico" id="boton-dia-vendido">📊 Lo vendido ese día</button>
       </div>
       <div id="corte-dia-resultado"></div>
     </div>
+  </section>
+
+
+  <!-- ══════════════════ PANTALLA: LO VENDIDO HOY ══════════════════
+       Todo lo que salió en la noche, producto por producto y con sus
+       variantes: cobrado, en mesas abiertas y de cortesía. «Hoy» es la noche
+       del bar (el turno de caja), no el día del calendario: el bar cierra
+       pasada la medianoche. Los números los arma el servidor; aquí se pintan. -->
+  <section id="pantalla-vendido" class="pantalla ancha" hidden>
+    <div class="cabecera">
+      <button class="btn btn-chico" id="volver-de-vendido">← Mesas</button>
+      <div>
+        <h1 id="titulo-vendido">📊 Lo vendido hoy</h1>
+        <div class="sub" id="sub-vendido"></div>
+      </div>
+      <div class="acciones">
+        <button class="btn" id="boton-imprimir-vendido">🖨️ Imprimir la lista</button>
+      </div>
+    </div>
+
+    <!-- Otra noche: un turno de los últimos, o un día entero -->
+    <div class="tarjeta bloque-corte">
+      <div class="titulo-bloque">¿De qué noche?</div>
+      <div class="grupo-botones" id="vendido-turnos"></div>
+      <div class="renglon-form" style="margin-top:12px">
+        <div>
+          <label class="etiqueta-campo" for="vendido-fecha">Un día entero</label>
+          <input type="date" class="campo" id="vendido-fecha">
+        </div>
+        <button class="btn btn-chico" id="boton-vendido-dia">Ver ese día</button>
+      </div>
+    </div>
+
+    <div id="vendido-aviso" class="caja-aviso" hidden></div>
+    <div class="tarjeta bloque-corte" id="vendido-resumen"></div>
+
+    <input class="campo campo-buscar" id="buscar-vendido" type="search"
+           placeholder="🔍 Buscar un producto… (alitas, cerveza)" autocomplete="off">
+    <div id="vendido-familias"></div>
   </section>
 
 

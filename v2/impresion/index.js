@@ -12,7 +12,7 @@
 import { leerAjuste, escribirAjuste } from '../datos/repos/ajustes.js';
 import {
   comanda, cuenta as plantillaCuenta, ticket as plantillaTicket,
-  corte as plantillaCorte, prueba,
+  corte as plantillaCorte, vendido as plantillaVendido, prueba,
 } from './plantillas.js';
 import { encolar, configurarSalida, alCorregirPuerto } from './cola.js';
 import { MODOS, normalizarPuertoCom } from './salidas.js';
@@ -274,6 +274,16 @@ export function imprimirCorte({ corte }) {
     plantillaCorte({ negocio: config.negocio, corte, logoRaster: config.logoRaster }),
     'corte',
     `corte del turno ${corte.turno.id}`,
+  );
+}
+
+/** Lo vendido en la noche, producto por producto (📊 Lo vendido hoy). */
+export function imprimirVendido({ vendido }) {
+  const config = configuracion();
+  return mandar(
+    plantillaVendido({ negocio: config.negocio, vendido, logoRaster: config.logoRaster }),
+    'vendido',
+    `lo vendido · ${vendido.periodo.titulo}`,
   );
 }
 

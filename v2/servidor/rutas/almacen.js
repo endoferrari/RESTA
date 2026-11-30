@@ -13,7 +13,7 @@
 
 import {
   existencias, queComprar, registrarCompra, registrarMerma, registrarConteo,
-  movimientosDe, vendidoHoy, configurarProducto, configuracionDeAlmacen,
+  movimientosDe, configurarProducto, configuracionDeAlmacen,
   estadoDelAlmacen, cambiarAlmacenActivo, arqueoInicial, paraElArqueo,
   MOTIVOS_MERMA,
 } from '../../datos/repos/almacen.js';
@@ -172,12 +172,6 @@ export function registrarRutasAlmacen(app) {
   app.get('/api/almacen/productos/:id/movimientos', async (peticion) => {
     exigir(peticion, 'corte.ver');
     return { ok: true, movimientos: movimientosDe(Number(peticion.params.id), 60) };
-  });
-
-  /** Lo que se vendió hoy, con cantidades. */
-  app.get('/api/almacen/vendido', async (peticion) => {
-    exigir(peticion, 'corte.ver');
-    return { ok: true, vendido: vendidoHoy(peticion.query.fecha ?? null) };
   });
 
   /* ── Configurar qué se controla ──────────────────────────────────────── */
