@@ -313,7 +313,14 @@ function tableroVivo(r, f, jugadores, ahora = Date.now()) {
 export function moverVivo({ id, accion, usuario, ahora = Date.now(), ...d }) {
   const f = exigirReta(id, ['abierta', 'jugando']);
   const r = comoReta(f);
-  return enTransaccion(() => (r.organiza === 'libre' ? vivoLibre(r, f, accion, d, usuario, ahora) : vivoRondas(r, accion, d, usuario, ahora)));
+  return enTransaccion(() => {
+    // Sin rondas no hay «empezar»: en cuanto se acomoda a alguien en una
+    // cancha, la reta está en juego (la tele y la lista lo dicen así).
+    if (r.organiza === 'libre' && f.estado === 'abierta' && accion !== 'sigue') {
+      base().prepare("UPDATE retas SET estado = 'jugando', ronda_actual = 1, ronda_inicio_ms = ? WHERE id = ?").run(ahora, r.id);
+    }
+    return r.organiza === 'libre' ? vivoLibre(r, f, accion, d, usuario, ahora) : vivoRondas(r, accion, d, usuario, ahora);
+  });
 }
 
 function vivoLibre(r, f, accion, d, usuario, ahora) {
@@ -369,12 +376,15 @@ function vivoLibre(r, f, accion, d, usuario, ahora) {
     const c = canchaDe(d.cancha);
     const arriba = c.lugares.slice(0, 2).filter(Boolean), abajo = c.lugares.slice(2).filter(Boolean);
     if (!arriba.length || arriba.length !== abajo.length) throw alto('Para terminar un partido tiene que haber los mismos jugadores de cada lado de la red.');
-    if (r.marcadores) {
-      const ronda = base().prepare('SELECT COALESCE(MAX(ronda), 0) + 1 AS n FROM retas_partidos WHERE reta_id = ?').get(r.id).n;
-      base().prepare('INSERT INTO retas_partidos (reta_id, ronda, cancha, equipo1, equipo2, puntos1, puntos2) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .run(r.id, ronda, c.cancha, JSON.stringify(arriba), JSON.stringify(abajo), c.p[0], c.p[1]);
-      anotarEvento({ tipo: 'reta.partido', referencia: `reta:${r.id}`, usuario, detalle: { equipo1: arriba, equipo2: abajo, puntos1: c.p[0], puntos2: c.p[1] } });
-    }
+    // El marcador es decisión de ellos: si no usaron ＋, el partido queda en
+    // el historial como jugado, sin resultado (no cuenta en la tabla ni en el
+    // ranking, pero se sabe quién jugó con quién).
+    const conPuntos = r.marcadores && (c.p[0] || c.p[1]);
+    const ronda = base().prepare('SELECT COALESCE(MAX(ronda), 0) + 1 AS n FROM retas_partidos WHERE reta_id = ?').get(r.id).n;
+    base().prepare('INSERT INTO retas_partidos (reta_id, ronda, cancha, equipo1, equipo2, puntos1, puntos2) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(r.id, ronda, c.cancha, JSON.stringify(arriba), JSON.stringify(abajo), conPuntos ? c.p[0] : null, conPuntos ? c.p[1] : null);
+    anotarEvento({ tipo: 'reta.partido', referencia: `reta:${r.id}`, usuario,
+      detalle: { equipo1: arriba, equipo2: abajo, puntos1: conPuntos ? c.p[0] : null, puntos2: conPuntos ? c.p[1] : null } });
     // Quién se queda lo deciden ellos: nadie, los que ganaron, o los cuatro (revancha).
     const quedan = ['ganadores', 'todos'].includes(d.quedan) ? d.quedan : 'nadie';
     const ganoArriba = c.p[0] >= c.p[1];
@@ -391,10 +401,22 @@ function vivoLibre(r, f, accion, d, usuario, ahora) {
     for (const n of c.lugares.filter(Boolean)) alFinal(n);
     c.lugares = [null, null, null, null]; c.p = [0, 0];
   } else if (accion === 'acomodar') {
-    // RESTA llena los lugares libres con los que más llevan esperando.
+    // RESTA llena los lugares libres con los que más llevan esperando, cancha
+    // por cancha y siempre parejo de los dos lados: 2 contra 2 si alcanzan, y
+    // si no, 1 contra 1. Llenar lugar por lugar dejaba un 2 contra 1 con 7
+    // jugadores, que nadie juega (y que no se puede terminar).
     const fila = [...t.fila];
-    for (const c of t.canchas) for (let i = 0; i < 4; i++) if (!c.lugares[i] && fila.length) { c.lugares[i] = fila.shift(); tocada(c); }
-    if (!fila.length && !t.fila.length) extra = { aviso: 'No hay nadie esperando.' };
+    const poner = (c, i) => { if (!c.lugares[i] && fila.length) { c.lugares[i] = fila.shift(); tocada(c); } };
+    for (const c of t.canchas) {
+      const hay = c.lugares.filter(Boolean).length;
+      if (hay + fila.length >= 4) { for (const i of [0, 1, 2, 3]) poner(c, i); continue; }
+      // No alcanza para 2 contra 2: uno de cada lado, si hay con quién.
+      const izq = c.lugares[0] || c.lugares[1], der = c.lugares[2] || c.lugares[3];
+      if (hay === 0 && fila.length < 2) continue;
+      if (!izq) poner(c, c.lugares[0] ? 1 : 0);
+      if (!der) poner(c, c.lugares[2] ? 3 : 2);
+    }
+    if (!t.fila.length) extra = { aviso: 'No hay nadie esperando.' };
   } else throw alto('Eso no se puede hacer en las canchas en vivo.');
 
   const guardar = { turno: v.turno, fila: v.fila, canchas: Object.fromEntries(t.canchas.map((c) => [c.cancha, { lugares: c.lugares, p: c.p, desde: desde[c.cancha] }])) };
@@ -1079,11 +1101,11 @@ export function tablero(ahora = Date.now()) {
   if (fila) {
     const r = armar(fila, ahora);
     reta = {
-      titulo: r.titulo, estado: r.estado, inicio: r.inicio, fin: r.fin, formato: r.formato,
+      titulo: r.titulo, fechaTexto: r.fechaTexto, estado: r.estado, inicio: r.inicio, fin: r.fin, formato: r.formato,
       partido: r.partido, minutos: r.minutos, puntos: r.puntos,
       organiza: r.organiza, marcadores: r.marcadores,
       // Las canchas en vivo y quién sigue (sólo nombres y puntos).
-      vivo: r.vivo ? { canchas: r.vivo.canchas, fila: r.vivo.fila.slice(0, 8), esperan: r.vivo.fila.length } : null,
+      vivo: r.vivo ? { canchas: r.vivo.canchas, fila: r.vivo.fila.slice(0, 16), esperan: r.vivo.fila.length } : null,
       rondaActual: r.rondaActual, totalRondas: r.totalRondas, cronometro: r.cronometro,
       // En una reta libre no hay «ronda»: se enseñan los últimos partidos anotados.
       ronda: r.organiza === 'libre'
@@ -1091,7 +1113,7 @@ export function tablero(ahora = Date.now()) {
         : r.rondas.find((x) => x.numero === r.rondaActual) ?? null,
       siguiente: r.estado === 'cerrada' || r.organiza === 'libre' ? null
         : r.rondas.find((x) => x.numero === r.rondaActual + 1) ?? (r.estado === 'abierta' ? r.rondas[0] ?? null : null),
-      tabla: r.tabla.slice(0, 12).map(({ nombre, jugados, ganados, diferencia }) => ({ nombre, jugados, ganados, diferencia })),
+      tabla: r.tabla.slice(0, 20).map(({ nombre, jugados, ganados, diferencia }) => ({ nombre, jugados, ganados, diferencia })),
       nombresCanchas: Object.fromEntries(r.canchas.map((c) => [c, cfg.canchas[c - 1]?.nombre ?? `Cancha ${c}`])),
       jugadores: r.jugadores.filter((j) => j.estado === 'dentro').length,
     };

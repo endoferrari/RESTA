@@ -616,9 +616,11 @@ input[type="date"].campo.corto { min-width: 160px; }
 /* Con el tablero, la tabla baja: las tres canchas necesitan todo el ancho
    (en media pantalla los ＋ de una cancha quedaban encima de la de al lado). */
 .rondas-reta.con-tablero { grid-template-columns: minmax(0, 1fr); }
-.marcador-vivo { display: grid; grid-template-columns: 1fr; gap: 6px; }
-.marcador-vivo .puntos-vivo::before { content: "izquierda"; font-size: .72rem; color: var(--tinta-suave); width: 4.6em; }
-.marcador-vivo .puntos-vivo + .puntos-vivo::before { content: "derecha"; }
+/* El marcador de cada equipo va debajo de SU lado de la cancha (Rosendo,
+   30-nov-2026): el de la izquierda a la izquierda, el de la derecha a la
+   derecha. Uno encima del otro no se sabía de quién era cada número. */
+.marcador-vivo { display: grid; grid-template-columns: 1fr 1fr; gap: 8%; padding: 0 5%; }
+.marcador-vivo .puntos-vivo { justify-content: center; }
 .puntos-vivo { display: flex; align-items: center; justify-content: center; gap: 6px; }
 .puntos-vivo b { font-size: 2rem; min-width: 1.7ch; text-align: center; font-variant-numeric: tabular-nums; }
 .puntos-vivo.gana b { color: var(--exito); }

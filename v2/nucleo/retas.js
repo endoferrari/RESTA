@@ -417,7 +417,7 @@ export function textoInvitacion(reta, { negocio, fechaTexto, formatear }) {
     `📅 ${fechaTexto}`,
     `🕑 ${hora(reta.inicio)} a ${hora(reta.fin)} · ${reta.canchas.length} ${reta.canchas.length === 1 ? 'cancha' : 'canchas'}`,
     reta.organiza === 'libre'
-      ? `🎾 Juego libre: nos organizamos entre nosotros${reta.marcadores === false ? '' : ', con marcador'}`
+      ? `🎾 Todos contra todos: pagas tu entrada y juegas todo lo que puedas de ${hora(reta.inicio)} a ${hora(reta.fin)}`
       : `🎾 ${textoFormato(reta)}, ${textoPartido(reta)}`,
     `💵 ${textoCobro(reta, formatear)}`,
     `👥 Máximo ${reta.max} jugadores`,
