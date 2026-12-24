@@ -75,7 +75,7 @@ function resumir(ruta) {
       clientes: uno('SELECT count(*) FROM clientes'),
       turnoAbierto: uno('SELECT count(*) FROM turnos WHERE cerrado IS NULL') > 0,
       ultima: uno('SELECT max(creada) FROM cuentas') || null,
-      impresora: describirImpresora((clave) => uno(`SELECT valor FROM ajustes WHERE clave = 'impresora.${clave}'`)),
+      impresora: describirImpresora((clave) => uno(`SELECT max(valor) FROM ajustes WHERE clave = 'impresora.${clave}'`) || ''),
     };
   } catch {
     return null;
@@ -89,7 +89,8 @@ function resumir(ruta) {
  * se enseña para notar ANTES de cobrar si algo no es lo de siempre.
  */
 function describirImpresora(ajuste) {
-  if (String(ajuste('activa')) === '0' && ajuste('modo')) return 'apagada en los ajustes';
+  // Sin guardar, el valor de fábrica es encendida: no es lo mismo que '0'.
+  if (ajuste('activa') === '0') return 'apagada en los ajustes';
   switch (ajuste('modo')) {
     case 'com': return `Bluetooth, puerto ${ajuste('com') || 'automático'}`;
     case 'windows': return `por Windows, «${ajuste('nombre') || 'POS-80'}»`;
