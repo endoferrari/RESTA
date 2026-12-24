@@ -16,6 +16,12 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { arrancar, detener, cerrarAlApagarWindows } from '../servidor/index.js';
 import { PUERTO } from '../servidor/config.js';
+import { existsSync } from 'node:fs';
+import { ID_WINDOWS, NOMBRE, PUERTO_DE_LA_ANTERIOR } from '../datos/instalacion.js';
+import { RAIZ, RUTA_BASE } from '../datos/rutas-datos.js';
+import {
+  buscarAnterior, carpetasPosibles, descartar, renglones, usarCopia,
+} from '../datos/traer-de-la-anterior.js';
 import { resumenRed } from '../servidor/red.js';
 import { alPedirInstalar } from '../servidor/actualizaciones.js';
 
@@ -25,7 +31,13 @@ const AQUI = dirname(fileURLToPath(import.meta.url));
 // Sin esto, Windows no sabe que la ventana abierta y el icono del menú
 // Inicio son el mismo programa: al anclarlo salen dos iconos, y los avisos
 // del sistema no encuentran a quién pertenecen.
-app.setAppUserModelId('mx.oncesociallounge.resta');
+app.setAppUserModelId(ID_WINDOWS);
+
+// Carpeta interna propia (candado de «una sola copia», sesión de WhatsApp).
+// Con la misma que la RESTA anterior, el candado de abajo creería que ésta ya
+// está abierta y no arrancaría. Tiene que ir ANTES del candado.
+app.setName(NOMBRE);
+app.setPath('userData', join(app.getPath('appData'), 'RESTA-3'));
 
 let ventana = null;
 let bandeja = null;
@@ -55,7 +67,7 @@ function crearVentana() {
     height: 820,
     minWidth: 1024,
     minHeight: 700,
-    title: 'RESTA — Punto de venta',
+    title: `${NOMBRE} — Punto de venta`,
     // El .exe empaquetado ya trae el icono adentro, pero la ventana lo lleva
     // también por su cuenta: así sale bien aunque RESTA arranque solo al
     // prender la laptop (sin pasar por ningún acceso directo) o en desarrollo.
@@ -208,11 +220,11 @@ function crearBandeja() {
   const red = resumenRed();
   const direccion = red.hayRed ? red.principal.url : 'sin red';
 
-  bandeja.setToolTip(`RESTA · ${direccion}`);
+  bandeja.setToolTip(`${NOMBRE} · ${direccion}`);
   bandeja.setContextMenu(Menu.buildFromTemplate([
     { label: `Tablets: ${direccion}`, enabled: false },
     { type: 'separator' },
-    { label: 'Abrir RESTA', click: () => { ventana?.show(); ventana?.focus(); } },
+    { label: `Abrir ${NOMBRE}`, click: () => { ventana?.show(); ventana?.focus(); } },
     {
       label: 'Copiar dirección para tablets',
       enabled: red.hayRed,
@@ -220,14 +232,14 @@ function crearBandeja() {
     },
     { type: 'separator' },
     {
-      label: 'Cerrar RESTA',
+      label: `Cerrar ${NOMBRE}`,
       click: async () => {
         const r = await dialog.showMessageBox(ventana, {
           type: 'question',
           buttons: ['No, seguir abierto', 'Sí, cerrar'],
           defaultId: 0,
           cancelId: 0,
-          title: 'Cerrar RESTA',
+          title: `Cerrar ${NOMBRE}`,
           message: '¿Seguro que quieres cerrar el punto de venta?',
           detail: 'Las tablets van a dejar de funcionar hasta que lo vuelvas a abrir.',
         });
@@ -256,10 +268,21 @@ app.whenReady().then(async () => {
   if (!soyLaPrimera) return;
 
   try {
+    if (!existsSync(RUTA_BASE) && !(await traerDatosDeLaAnterior())) { app.exit(0); return; }
+  } catch (e) {
+    dialog.showErrorBox(
+      'No se pudieron copiar los datos',
+      `${e.message}\n\nA la RESTA anterior no se le tocó nada. Vuelve a abrir ${NOMBRE} para intentarlo otra vez.`
+    );
+    app.exit(1);
+    return;
+  }
+
+  try {
     servidor = await arrancar();
   } catch (e) {
     dialog.showErrorBox(
-      'RESTA no pudo arrancar',
+      `${NOMBRE} no pudo arrancar`,
       `${e.message}\n\n` +
       `Lo más común es que el puerto ${PUERTO} ya esté ocupado porque RESTA ` +
       `ya está abierto en otra ventana.`
@@ -275,6 +298,94 @@ app.whenReady().then(async () => {
   crearBandeja();
   prepararLaActualizacion();
 });
+
+/** ¿Está abierta ahorita la RESTA anterior? */
+async function anteriorAbierta() {
+  try {
+    const r = await fetch(`http://127.0.0.1:${PUERTO_DE_LA_ANTERIOR}/api/salud`,
+      { signal: AbortSignal.timeout(1500) });
+    return (await r.json())?.ok === true;
+  } catch { return false; }
+}
+
+/**
+ * LA PRIMERA VEZ: traerse una copia de todo lo de la RESTA anterior.
+ *
+ * Se pregunta con los números enfrente (cuántas cuentas, cuánto vendido, la
+ * fecha de la última) porque es la única forma de que Rosendo compruebe a
+ * simple vista que es SU información y no una base vieja olvidada.
+ * Devuelve false si la persona prefiere no abrir todavía.
+ */
+async function traerDatosDeLaAnterior() {
+  // Para la prueba automática en Windows, donde nadie puede tocar botones.
+  const sinPreguntar = process.argv.includes('--copiar-sin-preguntar');
+  let carpetas = carpetasPosibles({ propia: RAIZ });
+
+  for (;;) {
+    // Abierta se copia igual de bien, pero lo que se cobre allá después ya no
+    // pasa para acá: mejor cerrarla antes que descubrirlo en el corte.
+    if (!sinPreguntar && await anteriorAbierta()) {
+      const { response } = await dialog.showMessageBox({
+        type: 'warning', title: NOMBRE, noLink: true, defaultId: 0, cancelId: 2,
+        buttons: ['Ya la cerré, revisar otra vez', 'Copiar así como está', 'Salir'],
+        message: 'La RESTA anterior está abierta',
+        detail: 'Ciérrala primero: icono junto al reloj → clic derecho → «Cerrar RESTA» (la ✕ sólo la esconde).\n\n' +
+          'Lo que se anote o se cobre allá después de copiar NO va a aparecer aquí.',
+      });
+      if (response === 2) return false;
+      if (response === 0) continue;
+    }
+
+    const encontradas = await buscarAnterior({ carpetas, propia: RAIZ });
+    const elegida = encontradas[0];
+
+    if (sinPreguntar) {
+      if (!elegida) throw new Error('No encontré la RESTA anterior.');
+      descartar(encontradas.slice(1));
+      usarCopia({ elegida, propia: RAIZ });
+      return true;
+    }
+
+    const { response } = await dialog.showMessageBox(elegida ? {
+      type: 'question', title: NOMBRE, noLink: true, defaultId: 0, cancelId: 2,
+      buttons: ['Sí, copiar todo', 'No es ésa, elegir carpeta…', 'Salir'],
+      message: `Encontré tus datos en ${elegida.carpeta}`,
+      detail: `${renglones(elegida.resumen).join('\n')}\n\n` +
+        (elegida.resumen.turnoAbierto ? '⚠️ La caja está abierta allá. Aquí también va a quedar abierta.\n\n' : '') +
+        '¿Los copio? La RESTA anterior se queda exactamente como está.',
+    } : {
+      type: 'warning', title: NOMBRE, noLink: true, defaultId: 0, cancelId: 2,
+      buttons: ['Elegir carpeta…', 'Empezar vacía', 'Salir'],
+      message: 'No encontré los datos de la RESTA anterior',
+      detail: 'Elige la carpeta donde está el archivo «resta.db» (normalmente C:\\RESTA-V2).',
+    });
+
+    if (elegida && response === 0) {
+      descartar(encontradas.slice(1));
+      const { respaldo } = usarCopia({ elegida, propia: RAIZ });
+      await dialog.showMessageBox({
+        type: 'info', title: NOMBRE, buttons: ['Empezar'],
+        message: 'Listo: ya está todo copiado',
+        detail: 'Entra con el mismo PIN de siempre.\n\n' +
+          `TABLETAS Y TELÉFONOS: la dirección nueva es\n${resumenRed().principal?.url ?? '(sin red ahorita)'}\n` +
+          'En la pantalla del PIN abre «Revisiones» y escanea el código con cada uno. ' +
+          'La dirección que tenían guardada abre la RESTA anterior.\n\n' +
+          'IMPRESORA: quedó igual que en la anterior. Toca su foquito y luego «Imprimir prueba».\n\n' +
+          `Además guardé una copia aparte de cómo estaba hoy:\n${respaldo}`,
+      });
+      return true;
+    }
+
+    descartar(encontradas);
+    if (response === 2) return false;
+    if (!elegida && response === 1) return true;
+
+    const { filePaths } = await dialog.showOpenDialog({
+      title: '¿Dónde está el archivo resta.db de la anterior?', properties: ['openDirectory'],
+    });
+    if (filePaths[0]) carpetas = [filePaths[0]];
+  }
+}
 
 /**
  * CERRAR RESTA E INSTALAR LA VERSIÓN NUEVA.

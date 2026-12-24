@@ -7,6 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { esInstalada, puertoDeEscucha } from '../datos/instalacion.js';
 
 /**
  * La versión se lee de package.json, NO se escribe aquí a mano.
@@ -24,8 +25,8 @@ export const VERSION = (() => {
   }
 })();
 
-/** Puerto donde escucha RESTA. Las tablets entran a http://IP-DE-LA-LAPTOP:8080 */
-export const PUERTO = Number(process.env.RESTA_PUERTO) || 8080;
+/** Puerto donde escucha RESTA. Las tablets entran a http://IP-DE-LA-LAPTOP:8090 */
+export const PUERTO = puertoDeEscucha({ env: process.env, instalada: esInstalada() });
 
 /**
  * 0.0.0.0 significa "acepta conexiones de toda la red del local", que es

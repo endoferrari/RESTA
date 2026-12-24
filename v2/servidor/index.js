@@ -214,7 +214,7 @@ export async function crearServidor() {
 export async function arrancar() {
   console.log('');
   console.log('  ╭──────────────────────────────────────────╮');
-  console.log('  │  RESTA · Punto de venta                  │');
+  console.log('  │  RESTA 3.0 · Punto de venta              │');
   console.log(`  │  versión ${VERSION.padEnd(31)}│`);
   console.log('  ╰──────────────────────────────────────────╯');
   console.log('');

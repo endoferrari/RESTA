@@ -157,7 +157,7 @@ test('corregir, distinguir, archivar y unir', () => {
 });
 
 test('los eventos próximos salen para escribir la invitación, y el aviso queda apuntado', () => {
-  const ev = K.eventosProximos();
+  const ev = K.eventosProximos('2026-12-01'); // fecha fija: con la de hoy, la prueba caducaba
   assert.ok(ev.some((e) => e.tipo === 'reta'));
   assert.ok(ev.some((e) => e.tipo === 'torneo'));
   assert.deepEqual(K.registrarAviso({ ids: [1, 2], texto: 'Hola {nombre}', usuario: CAJA }), { avisados: 2 });

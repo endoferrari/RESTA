@@ -1,6 +1,6 @@
 {
-  "name": "RESTA — ONCE Social Lounge",
-  "short_name": "RESTA",
+  "name": "RESTA 3.0 — ONCE Social Lounge",
+  "short_name": "RESTA 3.0",
   "description": "Punto de venta del bar. Funciona sólo dentro de la red del local.",
   "start_url": "/",
   "display": "fullscreen",

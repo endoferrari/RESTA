@@ -1,6 +1,6 @@
 {
-  "name": "resta",
-  "version": "2.1.7",
+  "name": "resta-3",
+  "version": "3.0.0",
   "description": "RESTA â€” Punto de venta para bar restaurante. ONCE Social Lounge.",
   "author": "endoferrari",
   "license": "UNLICENSED",
@@ -28,8 +28,8 @@
     "electron-builder": "^26.0.12"
   },
   "build": {
-    "appId": "mx.oncesociallounge.resta",
-    "productName": "RESTA",
+    "appId": "mx.oncesociallounge.resta3",
+    "productName": "RESTA 3.0",
     "copyright": "ONCE Social Lounge",
     "directories": {
       "output": "dist"
@@ -57,7 +57,8 @@
         }
       ],
       "icon": "escritorio/icono.ico",
-      "artifactName": "RESTA-Setup-${version}.${ext}"
+      "executableName": "RESTA-3",
+      "artifactName": "RESTA-3-Setup-${version}.${ext}"
     },
     "nsis": {
       "oneClick": false,
@@ -65,7 +66,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "RESTA",
+      "shortcutName": "RESTA 3.0",
       "include": "escritorio/instalador.nsh"
     },
     "publish": [

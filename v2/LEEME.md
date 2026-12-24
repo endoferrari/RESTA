@@ -43,11 +43,11 @@ Levanta RESTA. Vas a ver algo así:
 
 ```
 ▸ RESTA está funcionando
-   en esta computadora ... http://localhost:8080
-   para las tablets ...... http://192.168.1.50:8080
+   en esta computadora ... http://localhost:8090
+   para las tablets ...... http://192.168.1.50:8090
 ```
 
-Abre `http://localhost:8080` en el navegador. Debe salir el panel de RESTA con
+Abre `http://localhost:8090` en el navegador. Debe salir el panel de RESTA con
 todo en verde. Para detenerlo: `Ctrl+C`.
 
 **Para probar una "tablet":** abre esa segunda dirección desde tu celular
@@ -82,7 +82,7 @@ Por eso se puede tocar el cobro sin miedo a romper el corte.
 
 | | Carpeta |
 |---|---|
-| Windows (el bar) | `C:\RESTA\` |
+| Windows (el bar) | `C:\RESTA-3\` |
 | Linux (desarrollo) | `v2/datos-dev/` |
 
 Dentro hay: `resta.db` (la base), `respaldos/` y `bitacora/`.
