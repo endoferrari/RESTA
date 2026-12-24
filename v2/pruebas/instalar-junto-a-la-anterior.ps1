@@ -96,4 +96,28 @@ Revisar 'se entra por la dirección de la red' ((Invoke-WebRequest $red.principa
 $regla = netsh advfirewall firewall show rule name="RESTA 3.0 punto de venta" | Out-String
 Revisar 'el firewall deja pasar el 8090' ($regla -match '8090')
 
+# 5. El comando que se pega en la laptop: cierra la anterior, respalda, instala,
+#    cambia iconos. Empezando de nuevo, como si la 3.0 no existiera.
+Get-Process RESTA-3 | Stop-Process -Force; Start-Sleep 3
+Rename-Item 'C:\RESTA-3' 'C:\RESTA-3-primera'
+$env:RESTA3_SIN_PREGUNTAR = '1'
+$env:RESTA3_INSTALADOR = (Get-ChildItem 'dist\RESTA-3-Setup-*.exe').FullName
+# Con el PowerShell 5.1 de la laptop y pasado por iex, igual que alla.
+powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "iex (Get-Content -Raw instalacion/7-PASARSE-A-RESTA-3.ps1)"
+Revisar 'el comando termino sin fallas' ($LASTEXITCODE -eq 0)
+Revisar 'la anterior quedó cerrada' (-not (Get-Process RESTA -ErrorAction SilentlyContinue))
+Revisar 'su programa sigue intacto' ((Huellas $vieja) -eq $programaAntes)
+$r = (Get-ChildItem 'C:\Respaldo-RESTA')[0].FullName
+Revisar 'el respaldo de hoy está completo' `
+  ((Get-FileHash "$r\RESTA-V2\resta.db").Hash -eq $datosAntes -and (Test-Path "$r\RESTA-V2\resta.db-wal"))
+$atajos = Get-ChildItem "$env:PUBLIC\Desktop", "$env:USERPROFILE\Desktop" -Filter 'RESTA*.lnk' | ForEach-Object Name
+Revisar "en el escritorio sólo queda la 3.0 ($atajos)" ("$atajos" -eq 'RESTA 3.0.lnk')
+Revisar 'el icono viejo quedó guardado' ((Get-ChildItem "$r\iconos-de-la-anterior").Count -ge 1)
+Revisar 'la anterior ya no arranca sola' (-not (Get-ItemProperty $run).RESTA)
+Revisar 'la 3.0 sí arranca sola' ([bool](Get-ItemProperty $run).'RESTA-3')
+Revisar 'la 3.0 abrió' ((Esperar-Salud 8090).version -eq $esperada)
+$pase = (Pedir '/api/sesion' @{ pin = '1111' }).pase
+$cuentas = (Invoke-RestMethod "$b/api/cuentas" -Headers @{ 'x-pase' = $pase }).cuentas
+Revisar 'y trae la cuenta abierta, aun después de cerrar la anterior a la fuerza' ($cuentas.nombre -contains 'Mesa 7')
+
 Get-Process RESTA, RESTA-3 -ErrorAction SilentlyContinue | Stop-Process -Force
