@@ -14,6 +14,11 @@ function Huellas($carpeta) {
   (Get-ChildItem $carpeta -Recurse -File | Sort-Object FullName |
     ForEach-Object { "$($_.FullName) $((Get-FileHash $_.FullName).Hash)" }) -join "`n"
 }
+# Con la anterior abierta, Get-FileHash no puede: pide el archivo para él solo.
+function Huella-Abierta($ruta) {
+  $f = [IO.File]::Open($ruta, 'Open', 'Read', 'ReadWrite')
+  try { [Convert]::ToHexString([Security.Cryptography.SHA256]::Create().ComputeHash($f)) } finally { $f.Dispose() }
+}
 function Esperar-Salud($puerto) {
   foreach ($i in 1..60) {
     try { return Invoke-RestMethod "http://127.0.0.1:$puerto/api/salud" -TimeoutSec 2 } catch { Start-Sleep 1 }
@@ -63,13 +68,16 @@ $atajos = Get-ChildItem "$env:PUBLIC\Desktop", "$env:USERPROFILE\Desktop" -Filte
 Revisar "hay dos iconos distintos en el escritorio ($atajos)" (($atajos -contains 'RESTA.lnk') -and ($atajos -contains 'RESTA 3.0.lnk'))
 
 # 3. Abrirla, con la variable RESTA_DATOS apuntando a los datos de la otra.
-$datosAntes = (Get-FileHash 'C:\RESTA-V2\resta.db').Hash
+$datosAntes = (Huella-Abierta 'C:\RESTA-V2\resta.db')
+# Y la base abandonada de C:\RESTA, que también está en la laptop: no es la buena.
+New-Item 'C:\RESTA' -ItemType Directory -Force | Out-Null
+Set-Content 'C:\RESTA\resta.db' 'esto no es una base'
 Start-Process $nueva '--copiar-sin-preguntar'
 $esperada = (Get-Content package.json -Raw | ConvertFrom-Json).version
 Revisar "la 3.0 abre en el 8090 (versión $esperada)" ((Esperar-Salud 8090).version -eq $esperada)
 Revisar 'guarda en C:\RESTA-3' (Test-Path 'C:\RESTA-3\resta.db')
 Revisar 'dejó la copia aparte' ((Get-ChildItem 'C:\RESTA-3\copia-de-la-anterior\*.db').Count -eq 1)
-Revisar 'los datos de la anterior no cambiaron' ((Get-FileHash 'C:\RESTA-V2\resta.db').Hash -eq $datosAntes)
+Revisar 'los datos de la anterior no cambiaron' ((Huella-Abierta 'C:\RESTA-V2\resta.db') -eq $datosAntes)
 Revisar 'las dos están abiertas a la vez' ((Esperar-Salud 8080).version -eq '2.1.5')
 
 $b = 'http://127.0.0.1:8090'
