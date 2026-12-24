@@ -65,8 +65,10 @@ function crearVentana() {
   ventana = new BrowserWindow({
     width: 1280,
     height: 820,
-    minWidth: 1024,
-    minHeight: 700,
+    // Con Windows al 150 % la pantalla de la laptop mide menos de 700 de alto:
+    // un mínimo mayor metía el pie de RESTA debajo de la barra de tareas.
+    minWidth: 900,
+    minHeight: 540,
     title: `${NOMBRE} — Punto de venta`,
     // El .exe empaquetado ya trae el icono adentro, pero la ventana lo lleva
     // también por su cuenta: así sale bien aunque RESTA arranque solo al
