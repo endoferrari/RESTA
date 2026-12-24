@@ -121,6 +121,7 @@ async function irACuenta(cuenta, { desdeCanchas = false } = {}) {
   cuentaDesdeCanchas = desdeCanchas;
   $('volver-mesas').textContent = desdeCanchas ? '← Canchas' : '← Mesas';
   estado.cuenta = cuenta;
+  estado.cerrandoAqui = null;
   ir('cuenta');
   // Se vuelve a pedir al servidor por si cambió entre el clic y ahora.
   await refrescarCuenta();
@@ -333,6 +334,10 @@ async function refrescarCuenta() {
   if (!estado.cuenta) return;
   try {
     const { cuenta } = await api.cuenta(estado.cuenta.id);
+    // La está cancelando o apartando ESTA pantalla: ella misma avisa y regresa.
+    // El aviso del servidor llega antes que su respuesta, y salía «se canceló
+    // desde otra pantalla» a quien la acababa de cancelar.
+    if (estado.cerrandoAqui === cuenta.id && (cuenta.estado !== 'abierta' || cuenta.apartada)) return;
     estado.cuenta = cuenta;
 
     // Otra pantalla pudo cobrarla o cancelarla mientras esta la tenía

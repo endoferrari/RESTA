@@ -428,7 +428,7 @@ export function marcarComandado({ cuentaId, usuario }) {
  * Cancelar NO borra: marca la cuenta como cancelada, con motivo y responsable.
  * Cuando falte dinero en la caja, aquí es donde se busca.
  */
-export function cancelarCuenta({ cuentaId, motivo, seConsumio = false, usuario }) {
+export function cancelarCuenta({ cuentaId, motivo, seConsumio = false, quedaDebiendo = seConsumio, usuario }) {
   return enTransaccion(() => {
     // Una apartada también: «ya no va a volver» la vuelve incobrable.
     const fila = exigirAbierta(cuentaId, { apartadaTambien: true });
@@ -468,13 +468,20 @@ export function cancelarCuenta({ cuentaId, motivo, seConsumio = false, usuario }
     // Incobrable = se lo tomaron, debían algo y no pagaron. Va a la lista de
     // «📌 Por cobrar» por si algún día regresan. Una cuenta en $0 (sólo la
     // bebida de cortesía de una reta cancelada) no le debe nada a nadie.
-    const incobrable = seConsumio && cuenta.totales.total > 0;
+    //
+    // «Se lo tomaron» NO quiere decir «lo deben». Rosendo, 24-dic-2026: «Se
+    // cobró con nota» y «Pago en efectivo» acababan en la lista de deudores,
+    // porque la única forma de descontar la mercancía era decir «sí, se lo
+    // tomaron». Son dos preguntas: `seConsumio` es del almacén y
+    // `quedaDebiendo` es de la lista.
+    const incobrable = seConsumio && quedaDebiendo && cuenta.totales.total > 0;
 
     base().prepare(`
       UPDATE cuentas
          SET estado = 'cancelada',
              motivo = ?,
              incobrable = ?,
+             quitada = NULL,
              cerrada = datetime('now','localtime'),
              version = version + 1
        WHERE id = ?
@@ -649,7 +656,7 @@ export function revivirCuenta({ cuentaId, usuario }) {
 
     base().prepare(`
       UPDATE cuentas
-         SET estado = 'abierta', apartada = NULL, incobrable = 0,
+         SET estado = 'abierta', apartada = NULL, incobrable = 0, quitada = NULL,
              cerrada = NULL, motivo = NULL,
              nombre = ?, nombre_clave = ?, fecha = ?,
              version = version + 1
@@ -679,16 +686,24 @@ export function revivirCuenta({ cuentaId, usuario }) {
  * más reciente a la más vieja. «Debe» es lo que FALTA: si tres de cuatro ya
  * pagaron su parte, la deuda es la del cuarto, no la cuenta entera.
  */
-export function cuentasPorCobrar() {
+export function cuentasPorCobrar({ quitadas = false } = {}) {
   const filas = base().prepare(`
     SELECT * FROM cuentas
      WHERE (estado = 'abierta' AND apartada IS NOT NULL)
-        OR (estado = 'cancelada' AND incobrable = 1)
+        OR (estado = 'cancelada' AND incobrable = 1 AND quitada IS NULL)
      -- Primero las apartadas (las que esperan que regresen), luego las que se
      -- dieron por perdidas; dentro de cada una, la más reciente arriba.
      ORDER BY CASE estado WHEN 'abierta' THEN 0 ELSE 1 END,
               CASE estado WHEN 'abierta' THEN apartada ELSE cerrada END DESC, id DESC
   `).all();
+  // Las que se quitaron de la lista, por si una se quitó sin querer o regresa.
+  if (quitadas) {
+    filas.splice(0, filas.length, ...base().prepare(`
+      SELECT * FROM cuentas
+       WHERE estado = 'cancelada' AND incobrable = 1 AND quitada IS NOT NULL
+       ORDER BY quitada DESC, id DESC LIMIT 100
+    `).all());
+  }
 
   const clientesDe = base().prepare(`
     SELECT c.nombre, c.distintivo, c.telefono FROM clientes_cuentas cc
@@ -737,6 +752,46 @@ export function cuentasPorCobrar() {
       debenIncobrables: incobrables.reduce((s, c) => s + c.debe, 0),
     },
   };
+}
+
+/**
+ * QUITAR DE LA LISTA (o regresar a ella): «ya no deben estar».
+ *
+ * Sólo las que ya están canceladas. Una apartada es una cuenta ABIERTA con
+ * mercancía sin descontar: primero se da por perdida y luego se quita, para
+ * que el almacén se entere.
+ *
+ * Se manda la lista de las que la caja está VIENDO, no «todas»: una que se
+ * canceló en otra tablet hace un segundo no se va sin que nadie la mire.
+ * Quitar una que ya estaba quitada (o que revivió) no es un error: se salta.
+ */
+export function quitarDePorCobrar({ ids, regresar = false, usuario }) {
+  const lista = [...new Set(Array.isArray(ids) ? ids : [])];
+  if (!lista.length || lista.some((x) => !Number.isInteger(x))) {
+    throw new Error('No se escogió ninguna cuenta.');
+  }
+  return enTransaccion(() => {
+    let cuantas = 0;
+    for (const id of lista) {
+      const fila = base().prepare('SELECT * FROM cuentas WHERE id = ?').get(id);
+      if (!fila) throw new Error('Esa cuenta no existe.');
+      if (fila.estado === 'abierta' && fila.apartada) {
+        throw new Error(`«${fila.nombre}» está apartada: primero toca «Ya no va a pagar».`);
+      }
+      if (fila.estado !== 'cancelada' || fila.incobrable !== 1) continue;
+      if (Boolean(fila.quitada) !== regresar) continue;
+      base().prepare(`
+        UPDATE cuentas SET quitada = ${regresar ? 'NULL' : "datetime('now','localtime')"}, version = version + 1
+         WHERE id = ?
+      `).run(id);
+      anotarEvento({
+        tipo: regresar ? 'por-cobrar.regresar' : 'por-cobrar.quitar', referencia: id, usuario,
+        detalle: { nombre: fila.nombre, motivo: fila.motivo },
+      });
+      cuantas++;
+    }
+    return { cuantas };
+  });
 }
 
 /* ── Cortesías ─────────────────────────────────────────────────────────── */

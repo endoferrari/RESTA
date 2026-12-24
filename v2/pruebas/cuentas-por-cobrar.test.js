@@ -443,6 +443,63 @@ test('el nombre: una apartada no ocupa la mesa, y al revivir no choca con la de 
 
 /* ── Quién puede ───────────────────────────────────────────────────────── */
 
+/* ── Quitar de la lista (24-dic-2026) ──────────────────────────────────── */
+
+const enLista = async (id) => (await bien('GET', '/api/cuentas/por-cobrar')).cuentas.some((c) => c.id === id);
+const enQuitadas = async (id) => (await bien('GET', '/api/cuentas/por-cobrar?quitadas=1')).cuentas.some((c) => c.id === id);
+
+test('«se cobró con nota»: se lo tomaron pero no deben, baja del almacén y NO sale en Por cobrar', async () => {
+  const antes = almacen.existenciaDe(cerveza.id);
+  const mesa = await mesaCon('Ana Nota', 2);
+  const { cuenta } = await bien('POST', `/api/cuentas/${mesa.id}/cancelar`,
+    { motivo: 'Se cobró con nota', seConsumio: true, quedaDebiendo: false });
+  assert.equal(cuenta.incobrable, false);
+  assert.equal(almacen.existenciaDe(cerveza.id), antes - 2, 'las cervezas sí salieron');
+  assert.equal(await enLista(mesa.id), false);
+});
+
+test('quitar de la lista: ya no sale, no se borra, y se puede regresar', async () => {
+  const a = await mesaCon('Lucia Nota', 1);
+  const b = await mesaCon('Otra Nota', 1);
+  for (const m of [a, b]) await bien('POST', `/api/cuentas/${m.id}/cancelar`, { motivo: 'Pago en efectivo', seConsumio: true });
+  const existencia = almacen.existenciaDe(cerveza.id);
+  assert.equal(await enLista(a.id), true, 'así salía en la captura de Rosendo');
+
+  const r = await bien('POST', '/api/cuentas/por-cobrar/quitar', { ids: [a.id, b.id] });
+  assert.equal(r.cuantas, 2);
+  assert.equal(await enLista(a.id), false);
+  assert.equal(await enLista(b.id), false);
+  assert.equal(await enQuitadas(a.id), true);
+  assert.equal(almacen.existenciaDe(cerveza.id), existencia, 'quitarla de la lista no mueve el almacén');
+  assert.equal((await bien('GET', `/api/cuentas/${a.id}`)).cuenta.estado, 'cancelada', 'sigue guardada');
+  // Tocar otra vez (o desde otra tablet) no falla ni la cuenta dos veces.
+  assert.equal((await bien('POST', '/api/cuentas/por-cobrar/quitar', { ids: [a.id] })).cuantas, 0);
+
+  await bien('POST', '/api/cuentas/por-cobrar/quitar', { ids: [a.id], regresar: true });
+  assert.equal(await enLista(a.id), true);
+  assert.equal(await enQuitadas(a.id), false);
+
+  // Quitada, revivida y otra vez sin pagar: es una deuda nueva, sí sale.
+  await bien('POST', `/api/cuentas/${b.id}/revivir`, {});
+  await bien('POST', `/api/cuentas/${b.id}/cancelar`, { motivo: 'Se fueron sin pagar', seConsumio: true, quedaDebiendo: true });
+  assert.equal(await enLista(b.id), true);
+  await bien('POST', '/api/cuentas/por-cobrar/quitar', { ids: [a.id, b.id] });
+});
+
+test('una apartada no se quita sin cancelarla antes; el mesero no quita nada', async () => {
+  const mesa = await mesaCon('Apartada Nota', 1);
+  await bien('POST', `/api/cuentas/${mesa.id}/apartar`, { motivo: 'Quedó a deber' });
+  const r = await pedir('POST', '/api/cuentas/por-cobrar/quitar', { ids: [mesa.id] });
+  assert.equal(r.codigo, 400);
+  assert.match(JSON.stringify(r.cuerpo), /Ya no va a pagar/);
+  assert.equal(await enLista(mesa.id), true);
+  assert.equal((await pedir('POST', '/api/cuentas/por-cobrar/quitar', { ids: [mesa.id] }, { pase: MESERO.pase })).codigo, 403);
+  assert.equal((await pedir('POST', '/api/cuentas/por-cobrar/quitar', { ids: [] })).codigo, 400);
+  await bien('POST', `/api/cuentas/${mesa.id}/cancelar`, { motivo: 'Ya no va a pagar', seConsumio: true });
+  await bien('POST', '/api/cuentas/por-cobrar/quitar', { ids: [mesa.id] });
+  assert.equal(await enLista(mesa.id), false);
+});
+
 test('el mesero no aparta, no revive y no ve la lista; la caja y el administrador sí', async () => {
   const mesa = await mesaCon('15', 1);
 

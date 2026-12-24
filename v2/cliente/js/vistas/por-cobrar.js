@@ -12,6 +12,8 @@
  *    que debe, y ya no estorba para cerrar la caja.
  *  · La lista «📌 Por cobrar», abajo de las mesas: quién debe, desde cuándo,
  *    cuánto falta y por qué. Las incobrables («se fueron sin pagar») también.
+ *  · 🗑 Quitar de la lista: ya no debe estar. No borra nada; se puede ver y
+ *    regresar desde Corte de caja («Quitadas de Por cobrar»).
  *  · ↩ Revivir: regresó a pagar. La cuenta vuelve a Mesas y se cobra como
  *    cualquier otra.
  *
@@ -19,7 +21,7 @@
  */
 
 import { api } from '../api.js';
-import { puede } from '../estado.js';
+import { estado, puede } from '../estado.js';
 import { $, esc, avisar, ventana, confirmar } from '../ui.js';
 import { formatear } from '/nucleo/dinero.js';
 import { esNombreDeMesa } from '/nucleo/clientes.js';
@@ -82,6 +84,9 @@ export function pintarPorCobrar() {
     </button>
     <div class="por-cobrar-lista" ${guardada ? 'hidden' : ''}>
       ${cuentas.map(renglon).join('')}
+      ${resumen.incobrables > 1 && puede('cuenta.cancelar') ? `
+        <div class="deuda-todas"><button type="button" class="btn btn-chico" data-quitar-todas>
+          🗑 Quitar de la lista las ${resumen.incobrables} canceladas</button></div>` : ''}
     </div>`;
 }
 
@@ -116,6 +121,9 @@ function renglon(c) {
         ${apartada && !c.abonado && puede('cuenta.cancelar')
           ? `<button type="button" class="btn btn-chico" data-perdida="${c.id}">✖ Ya no va a pagar</button>`
           : ''}
+        ${!apartada && puede('cuenta.cancelar')
+          ? `<button type="button" class="btn btn-chico" data-quitar="${c.id}">🗑 Quitar de la lista</button>`
+          : ''}
       </div>
     </div>`;
 }
@@ -131,13 +139,74 @@ function alTocar(e) {
     pintarPorCobrar();
     return;
   }
-  const b = e.target.closest('[data-ver],[data-revivir],[data-perdida]');
+  if (e.target.closest('[data-quitar-todas]')) {
+    quitar(lista.cuentas.filter((x) => x.tipo === 'incobrable'));
+    return;
+  }
+  const b = e.target.closest('[data-ver],[data-revivir],[data-perdida],[data-quitar]');
   if (!b) return;
-  const c = lista.cuentas.find((x) => x.id === Number(b.dataset.ver ?? b.dataset.revivir ?? b.dataset.perdida));
+  const c = lista.cuentas.find((x) => x.id === Number(b.dataset.ver ?? b.dataset.revivir ?? b.dataset.perdida ?? b.dataset.quitar));
   if (!c) return;
   if (b.dataset.ver) verCuenta(c);
   else if (b.dataset.revivir) revivir(c);
+  else if (b.dataset.quitar) quitar([c]);
   else darPorPerdida(c);
+}
+
+/** Ya no debe estar en la lista. Va con las que se ven, nunca con «todas». */
+async function quitar(cuentas) {
+  if (!cuentas.length) return;
+  const una = cuentas.length === 1;
+  const total = cuentas.reduce((s, c) => s + c.debe, 0);
+  const si = await confirmar(
+    una ? `🗑 Quitar «${cuentas[0].nombre}» de la lista` : `🗑 Quitar ${cuentas.length} cuentas de la lista`,
+    `${una ? '' : `${cuentas.map((c) => `«${esc(c.nombre)}»`).join(', ')}.<br><br>`}
+     ${una ? 'Deja' : 'Dejan'} de salir en Por cobrar (<b>${formatear(total)}</b>). No se borra nada:
+     ${una ? 'sigue' : 'siguen'} en el corte de su día y se ${una ? 'puede' : 'pueden'} regresar desde
+     <b>Corte de caja → Quitadas de Por cobrar</b>.`,
+    '🗑 Quitar',
+  );
+  if (!si) return;
+  try {
+    await api.quitarDePorCobrar(cuentas.map((c) => c.id));
+    avisar(una ? `«${cuentas[0].nombre}» ya no sale en la lista.` : 'Listo: ya no salen en la lista.');
+  } catch (e) {
+    avisar(e.message, true);
+  }
+  cargarPorCobrar();
+}
+
+/** Desde Corte de caja: las que se quitaron, por si fue sin querer. */
+export async function verQuitadas() {
+  let quitadas;
+  try {
+    ({ cuentas: quitadas } = await api.quitadasDePorCobrar());
+  } catch (e) {
+    avisar(e.message, true);
+    return;
+  }
+  const id = await ventana({
+    titulo: '🗑 Quitadas de Por cobrar',
+    cuerpo: quitadas.length ? quitadas.map((c) => `
+      <div class="deuda">
+        <div class="deuda-datos"><b>${esc(c.nombre)}</b> · <span class="dinero">${formatear(c.debe)}</span>
+          <div class="deuda-nota">se canceló ${esc(diaYHora(c.desde))}${c.motivo ? ` · «${esc(c.motivo)}»` : ''}</div></div>
+        <button type="button" class="btn btn-chico" data-regresar="${c.id}">↩ Regresar a la lista</button>
+      </div>`).join('') : '<p class="sutil">No se ha quitado ninguna.</p>',
+    botones: [{ texto: 'Cerrar', valor: null }],
+    alAbrir(fondo, terminar) {
+      fondo.querySelectorAll('[data-regresar]').forEach((b) =>
+        b.addEventListener('click', () => terminar(Number(b.dataset.regresar))));
+    },
+  });
+  if (!id) return;
+  try {
+    await api.quitarDePorCobrar([id], true);
+    avisar('Regresó a 📌 Por cobrar, abajo de las mesas.');
+  } catch (e) {
+    avisar(e.message, true);
+  }
+  verQuitadas();
 }
 
 /** La cuenta como quedó: qué se tomaron, qué abonaron y cuánto falta. */
@@ -206,19 +275,23 @@ async function revivir(c) {
   }
 }
 
-/** Una apartada sin abonos que ya no va a volver: se vuelve incobrable. */
+/** Una apartada sin abonos que ya no va a volver: se cancela. */
 async function darPorPerdida(c) {
-  const si = await confirmar(
-    `✖ «${c.nombre}» ya no va a pagar`,
-    `Se cancela como <b>incobrable</b> (se lo tomaron y no pagaron): la mercancía
-     se descuenta del almacén como merma, y la cuenta se queda en esta lista
-     por si algún día regresa.`,
-    'Sí, darla por perdida',
-  );
-  if (!si) return;
+  const que = await ventana({
+    titulo: `✖ «${c.nombre}» ya no va a pagar`,
+    cuerpo: `<p class="texto-ventana">Se cancela y la mercancía se descuenta del almacén como merma.
+      ¿La dejas en esta lista por si algún día regresa?</p>`,
+    botones: [
+      { texto: 'Regresar', valor: null },
+      { texto: 'Dejarla en la lista', valor: 'dejar' },
+      { texto: '🗑 Quitarla de la lista', valor: 'quitar', clase: 'btn-ambar' },
+    ],
+  });
+  if (!que) return;
   try {
     await api.cancelarCuenta(c.id, c.motivo ? `Incobrable: ${c.motivo}` : 'Se fue sin pagar', true, c.version);
-    avisar(`«${c.nombre}» quedó como incobrable.`);
+    if (que === 'quitar') await api.quitarDePorCobrar([c.id]);
+    avisar(que === 'quitar' ? `«${c.nombre}» ya no sale en la lista.` : `«${c.nombre}» quedó como incobrable.`);
   } catch (e) {
     avisar(e.message, true);
   }
@@ -288,11 +361,13 @@ export async function apartar(cuenta) {
   });
   if (!datos) return false;
 
+  estado.cerrandoAqui = cuenta.id;
   try {
     await api.apartarCuenta(cuenta.id, { ...datos, version: cuenta.version });
     avisar(`«${cuenta.nombre}» quedó apartada en 📌 Por cobrar.`);
     return true;
   } catch (e) {
+    estado.cerrandoAqui = null;
     avisar(e.message, true);
     return false;
   }

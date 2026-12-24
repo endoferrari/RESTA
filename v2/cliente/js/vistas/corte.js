@@ -17,6 +17,7 @@ import { api } from '../api.js';
 import { estado, puede } from '../estado.js';
 import { $, esc, avisar, confirmar, ventana } from '../ui.js';
 import { pedirComprobante } from '../comprobante.js';
+import { verQuitadas } from './por-cobrar.js';
 // Con otro nombre: aquí ya existe un aCentavos() que lee el teclado de la caja
 // (1 0 0 0 son $10.00), y lo escrito en pesos se lee distinto.
 import { formatear, aCentavos as aCentavosEscritos } from '/nucleo/dinero.js';
@@ -43,6 +44,7 @@ export function iniciarCorte(cuandoVuelva, cuandoAbraLaCaja, cuandoQuieraVerLoVe
   // es «la noche de ahora»), o el del día que se esté mirando abajo. Es la
   // misma pantalla del botón de la barra lateral.
   $('boton-corte-vendido').addEventListener('click', () => alVerLoVendido?.({}));
+  $('boton-quitadas').addEventListener('click', verQuitadas);
   $('boton-dia-vendido').addEventListener('click', () => {
     const fecha = $('corte-fecha-dia').value;
     if (!fecha) { avisar('Elige un día', true); return; }

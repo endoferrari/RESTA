@@ -14,7 +14,7 @@ import { clienteDeCuentaNueva, registrarSinFallar, vincularCuenta } from '../../
 import {
   cuentasAbiertas, buscarCuenta, abrirCuenta, anotarLinea, quitarLinea,
   marcarComandado, cancelarCuenta, marcarCuentaImpresa,
-  apartarCuenta, revivirCuenta, cuentasPorCobrar,
+  apartarCuenta, revivirCuenta, cuentasPorCobrar, quitarDePorCobrar,
 } from '../../datos/repos/cuentas.js';
 import { antesDeCancelarCuenta, despuesDeCancelarCuenta, antesDeCobrar } from '../../datos/repos/canchas.js';
 import { despuesDeCancelarCuentaDeReta } from '../../datos/repos/retas.js';
@@ -69,7 +69,17 @@ export function registrarRutasCuentas(app) {
    */
   app.get('/api/cuentas/por-cobrar', async (peticion) => {
     exigir(peticion, 'cuenta.apartar');
-    return { ok: true, ...cuentasPorCobrar() };
+    return { ok: true, ...cuentasPorCobrar({ quitadas: peticion.query?.quitadas === '1' }) };
+  });
+
+  /** Quitar canceladas de «Por cobrar», o regresarlas. No borra nada. */
+  app.post('/api/cuentas/por-cobrar/quitar', async (peticion) => {
+    const usuario = exigir(peticion, 'cuenta.cancelar');
+    const { ids, regresar = false } = peticion.body ?? {};
+    const r = conFolio(peticion, '/api/cuentas/por-cobrar/quitar', () =>
+      quitarDePorCobrar({ ids, regresar: regresar === true, usuario }));
+    avisarATodos('cuentas.cambio', {});
+    return { ok: true, ...r };
   });
 
   /**
@@ -266,7 +276,8 @@ export function registrarRutasCuentas(app) {
   app.post('/api/cuentas/:id/cancelar', async (peticion) => {
     const usuario = exigir(peticion, 'cuenta.cancelar');
     const cuentaId = Number(peticion.params.id);
-    const { motivo, seConsumio = false, version } = peticion.body ?? {};
+    // Una tablet sin recargar no manda `quedaDebiendo`: vale lo mismo que antes.
+    const { motivo, seConsumio = false, quedaDebiendo = seConsumio, version } = peticion.body ?? {};
 
     const cuenta = conFolio(peticion, '/api/cuentas/:id/cancelar', () => {
       // Dentro del folio, igual que al cobrar: la repetición de esta misma
@@ -276,7 +287,9 @@ export function registrarRutasCuentas(app) {
       revisarVersion(actual, version);
       try { antesDeCancelarCuenta(cuentaId); } catch (e) { throw alto(e.message); }
 
-      const hecha = cancelarCuenta({ cuentaId, motivo, seConsumio: !!seConsumio, usuario });
+      const hecha = cancelarCuenta({
+        cuentaId, motivo, seConsumio: !!seConsumio, quedaDebiendo: !!quedaDebiendo, usuario,
+      });
       despuesDeCancelarCuenta(cuentaId, motivo);
       // Si era de una reta con la renta repartida, los demás absorben su parte
       // ya, no hasta la siguiente llegada (si pagaban antes, la ponía el bar).
