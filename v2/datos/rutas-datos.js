@@ -13,19 +13,21 @@
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { homedir } from 'node:os';
+import { carpetaDeDatos, esInstalada } from './instalacion.js';
 
 /** true si estamos en la laptop del bar (Windows), false si es la PC de desarrollo */
 export const esWindows = process.platform === 'win32';
 
 /**
  * Carpeta raíz de los datos.
- *  · Windows  → C:\RESTA
+ *  · Windows  → C:\RESTA-3 (la RESTA anterior usa C:\RESTA-V2: no se toca)
  *  · Linux/Mac (desarrollo) → ./datos-dev  dentro del proyecto
- *  · Se puede forzar con la variable de entorno RESTA_DATOS
+ *  · Se puede forzar con RESTA_DATOS, pero SÓLO en desarrollo y pruebas.
+ *    Instalada la ignora: ver el aviso en `instalacion.js`.
  */
 export const RAIZ = resolve(
-  process.env.RESTA_DATOS ||
-  (esWindows ? join('C:', 'RESTA') : join(process.cwd(), 'datos-dev'))
+  carpetaDeDatos({ env: process.env, windows: esWindows, instalada: esInstalada() }) ||
+  join(process.cwd(), 'datos-dev')
 );
 
 export const RUTA_BASE = join(RAIZ, 'resta.db');
@@ -68,7 +70,7 @@ export function revisarUbicacion() {
   for (const p of peligrosas) {
     if (r.includes(p)) {
       return `La base de datos está dentro de ${p}. SQLite se corrompe en carpetas ` +
-             `que se sincronizan solas. Muévela a C:\\RESTA.`;
+             `que se sincronizan solas. Muévela a C:\\RESTA-3.`;
     }
   }
   if (esWindows && r.startsWith('\\\\')) {

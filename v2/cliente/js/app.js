@@ -584,7 +584,7 @@ async function arrancar() {
     if (ajustes['negocio.nombre']) {
       estado.negocio = ajustes['negocio.nombre'];
       $('nombre-negocio').textContent = estado.negocio;
-      document.title = estado.negocio + ' — RESTA';
+      document.title = estado.negocio + ' — RESTA 3.0';
     }
   } catch { /* si falla, se queda el nombre de fábrica */ }
 

@@ -335,8 +335,7 @@ export function unirClientes({ id, con, usuario }) {
 /* ── Avisos ────────────────────────────────────────────────────────────── */
 
 /** Lo que viene, para escribir la invitación en un toque. */
-export function eventosProximos() {
-  const desde = hoy();
+export function eventosProximos(desde = hoy()) {
   return [
     ...base().prepare("SELECT id, titulo AS nombre, fecha, inicio FROM retas WHERE estado = 'abierta' AND fecha >= ? ORDER BY fecha").all(desde)
       .map((r) => ({ ...r, tipo: 'reta' })),

@@ -199,7 +199,7 @@ test('liga con liguilla que se queda sin a quién dejar fuera: se cierra con la 
   // 4 parejas y liguilla de los 4 mejores (queda de 2); se retiran dos, y una
   // liguilla de 2 con 2 parejas no deja a nadie fuera. «Armar la liguilla»
   // decía «cierra la liga con la tabla»… y cerrar decía «primero se juegan las copas».
-  const id = liga('Liga que se vació', '2027-02-16', [['Uno Lq y Una Lq', 'Dos Lq y Dosa Lq', 'Tres Lq y Tresa Lq', 'Cuatro Lq y Cuatra Lq']], { ligaLiguilla: 4 });
+  const id = liga('Liga que se vació', '2027-09-07', [['Uno Lq y Una Lq', 'Dos Lq y Dosa Lq', 'Tres Lq y Tresa Lq', 'Cuatro Lq y Cuatra Lq']], { ligaLiguilla: 4 });
   gana(id, 'Uno Lq', 'Dos Lq');
   T.retirarPareja({ id, parejaId: idDe(id, 'Tres Lq'), usuario: CAJA });
   T.retirarPareja({ id, parejaId: idDe(id, 'Cuatro Lq'), usuario: CAJA });

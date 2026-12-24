@@ -75,6 +75,16 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      # En la laptop del bar RESTA 3.0 se instala JUNTO a la anterior, que se
+      # queda de respaldo. Esto lo comprueba en un Windows de verdad: instala
+      # la vieja, le pone datos, instala la 3.0 y mira que no cambió nada.
+      - name: Comprobar que la 3.0 no toca a la RESTA anterior
+        working-directory: v2
+        shell: pwsh
+        run: ./pruebas/instalar-junto-a-la-anterior.ps1
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Guardar el instalador para descargarlo
         uses: actions/upload-artifact@v4
         with:
@@ -86,38 +96,25 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          # Además del instalador, los scripts para instalarla junto a la v1.
-          # Van aquí para que todo lo que hace falta se baje de la misma
-          # página, sin tener que ir a buscarlos al repositorio.
-          files: |
-            v2/dist/*.exe
-            v2/instalacion/*.bat
+          files: v2/dist/*.exe
           generate_release_notes: true
           body: |
-            ## Si ya tienes RESTA instalado
+            ## RESTA 3.0 se instala APARTE de la que ya tienes
 
-            No hace falta bajar nada de aquí: **Configuración → El sistema →
-            Buscar actualización**. RESTA se baja el instalador solo, comprueba
-            que llegó entero, y con un botón se cierra y se actualiza.
+            No reemplaza ni toca la RESTA anterior: es otro programa, con su
+            propio icono (naranja, con un 3), su carpeta `C:\RESTA-3` y su
+            dirección para las tablets (puerto 8090).
 
-            ## Si es la primera instalación
+            1. Cierra la RESTA anterior: icono junto al reloj → clic derecho →
+               **Cerrar RESTA** (la ✕ sólo la esconde).
+            2. Descarga `RESTA-3-Setup-*.exe` de aquí abajo y ábrelo. Windows
+               muestra una advertencia azul porque no está firmado — es normal:
+               **"Más información"** → **"Ejecutar de todas formas"**.
+            3. Al abrirse, enseña qué datos encontró (cuentas, ventas, última
+               fecha) y pregunta si los copia. Contesta **"Sí, copiar todo"**.
 
-            1. Descarga `RESTA-Setup-*.exe` de aquí abajo.
-            2. Doble clic. **Windows va a mostrar una advertencia azul**
-               porque el instalador no está firmado — es normal:
-               clic en **"Más información"** → **"Ejecutar de todas formas"**.
-            3. Siguiente, siguiente, Instalar.
+            Los datos no se borran si desinstalas.
 
-            El instalador abre solo el puerto para las tablets y deja RESTA
-            arrancando al prender la laptop. Los datos van a `C:\RESTA` y
-            **no se borran** si desinstalas.
+            ## Si ya tienes RESTA 3.0
 
-            ## Si la v1 todavía es la caja del bar
-
-            Descarga también `1-PREPARAR-V2-AISLADA.bat` y ejecútalo con botón
-            derecho → **"Ejecutar como administrador"** después de instalar.
-
-            Manda los datos de la v2 a `C:\RESTA-V2`, le quita el arranque
-            automático y deja un acceso directo **"RESTA v2 (PRUEBAS)"**. Así
-            las dos versiones conviven sin mezclar nada y la v1 sigue
-            trabajando igual. Para deshacerlo: `2-DESHACER-LA-V2.bat`.
+            **Configuración → El sistema → Buscar actualización.**
