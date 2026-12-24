@@ -1266,3 +1266,12 @@ textarea.campo { font-family: var(--letra); resize: vertical; line-height: 1.5; 
   .sm-nombre { order: 3; flex-basis: 100%; }
   .op-plantilla { flex: 1 1 100%; }
 }
+
+/* En la laptop hay DOS RESTA instaladas (la anterior quedó de respaldo).
+   Esto dice en cuál se está cobrando, así que no se encoge ni se esconde
+   aunque la pantalla sea baja. */
+.cual-resta {
+  flex: none; align-self: center;
+  color: var(--ambar);
+  font-weight: 800; font-size: .95rem; letter-spacing: .08em;
+}

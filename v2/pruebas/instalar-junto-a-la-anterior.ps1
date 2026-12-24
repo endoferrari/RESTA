@@ -49,7 +49,7 @@ $reglaAntes = netsh advfirewall firewall show rule name="RESTA punto de venta" |
 
 # 2. La 3.0, con la anterior ABIERTA (el peor caso).
 Start-Process (Get-ChildItem 'dist\RESTA-3-Setup-*.exe').FullName '/S' -Wait
-$nueva = 'C:\Program Files\RESTA 3.0\RESTA-3.exe'
+$nueva = 'C:\Program Files\RESTA-3\RESTA-3.exe'
 Revisar 'la 3.0 quedó en su propia carpeta' (Test-Path $nueva)
 Revisar 'el programa anterior no cambió ni un archivo' ((Huellas $vieja) -eq $programaAntes)
 Revisar 'la anterior siguió abierta mientras tanto' ((Esperar-Salud 8080).version -eq '2.1.5')
