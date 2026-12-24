@@ -46,8 +46,13 @@
   color: #e9efe9;
   display: flex; flex-direction: column;
   padding: 20px 14px; gap: 18px;
-  position: sticky; top: 0; height: 100vh;
+  position: sticky; top: 0; height: 100vh; height: 100dvh;
+  /* La red de seguridad: si algún día no cabe, se recorre con el dedo. Nunca
+     más se sale del fondo verde, donde «Salir» y la impresora no se leían. */
+  overflow-y: auto; overscroll-behavior: contain;
+  scrollbar-width: thin; scrollbar-color: var(--lateral-linea) transparent;
 }
+#lateral > * { flex: none; }
 #lateral[hidden] { display: none; }
 
 #principal { flex: 1; min-width: 0; }
@@ -116,40 +121,96 @@
    que se acaba de ganar: la rejilla de productos sigue de lado a lado. */
 #app.barra-guardada .cabecera { padding-left: 64px; }
 
-/* En una tablet angosta la barra se acuesta arriba, como en la v1 */
+/* ── La barra en una laptop ────────────────────────────────────────────
+   La del bar tiene Windows al 150 %: a RESTA le quedan unos 620 px de alto y
+   el menú completo pide más de 950. Al salirse, «Configurar» quedaba cortado
+   y la impresora, el nombre y «Salir» caían fuera de la barra, ilegibles.
+   Aquí se acomoda para que TODO quede a la vista sin recorrer nada: el logo
+   al lado del botón de canchas y los tres botones de abajo en un renglón. */
+@media (min-width: 821px) and (max-height: 1160px) {
+  #lateral {
+    display: grid; gap: 0; padding: 12px 12px 10px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto auto auto 1fr auto;
+  }
+  #lateral[hidden] { display: none; }
+  .marca-logo { grid-area: 1 / 1; align-self: end; padding: 6px 8px; }
+  .marca-sub-centro { display: none; }
+  .cual-resta { grid-area: 2 / 1; justify-self: center; align-self: start; margin-top: 5px; font-size: .84rem; }
+  #lateral .boton-arranque { grid-area: 1 / 2 / 3 / 3; width: 88px; height: 88px; margin: 0 0 0 10px; }
+  #lateral .arranque-cara { width: 74px; height: 74px; }
+  #lateral .arranque-pala { font-size: 1.1rem; }
+  #lateral .arranque-t1 { font-size: .5rem; letter-spacing: .1em; }
+  #lateral .arranque-t2 { font-size: .44rem; letter-spacing: .06em; }
+  #lateral .leds-canchas { grid-area: 3 / 1 / 4 / -1; margin-top: 9px; }
+  #lateral .palas-fuera { grid-area: 4 / 1 / 5 / -1; margin: 8px 0 0; }
+  #menu-lateral { grid-area: 5 / 1 / 6 / -1; gap: 3px; margin-top: 10px; }
+  .nav-btn { min-height: 46px; padding: 8px 12px; }
+  .lateral-pie {
+    grid-area: 6 / 1 / 7 / -1; margin-top: 8px; padding-top: 8px;
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 4px;
+  }
+  .lateral-pie .foquito, .lateral-pie .quien { grid-column: 1 / -1; }
+  .lateral-pie .quien { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lateral-pie .nav-btn {
+    flex-direction: column; justify-content: center; gap: 2px;
+    padding: 5px 2px; min-height: 52px;
+    font-size: .68rem; line-height: 1.15; text-align: center;
+  }
+  .lateral-pie .nav-btn span { font-size: 1.05rem; line-height: 1; }
+}
+/* Todavía más baja: se aprietan los renglones, sin quitar ninguno. */
+@media (min-width: 821px) and (max-height: 760px) {
+  #lateral { padding: 8px 12px 6px; }
+  #lateral .boton-arranque { width: 72px; height: 72px; }
+  #lateral .arranque-cara { width: 62px; height: 62px; }
+  #lateral .arranque-t2 { display: none; }
+  .marca-logo { padding: 4px 8px; }
+  .cual-resta { margin-top: 3px; font-size: .78rem; }
+  #lateral .leds-canchas { margin-top: 5px; }
+  #lateral .palas-fuera { margin-top: 5px; padding: 4px 10px; min-height: 28px; }
+  #menu-lateral { gap: 1px; margin-top: 6px; }
+  .nav-btn { min-height: 38px; padding: 4px 12px; font-size: .94rem; }
+  .foquito { min-height: 40px; padding: 4px 11px; }
+  .lateral-pie { gap: 4px; margin-top: 5px; padding-top: 6px; }
+  .lateral-pie .nav-btn { min-height: 46px; padding: 3px 2px; }
+}
+
+/* En una tablet parada o un teléfono la barra se acuesta arriba, como en la
+   v1. Cada botón es un cuadro con su dibujo arriba y su nombre abajo: así
+   caben todos a la vista (nunca menos de 44 px, lo que mide un dedo). En
+   renglón ocupaban media pantalla del teléfono y se salían de lado. */
 @media (max-width: 820px) {
   #app { flex-direction: column; }
   #lateral {
-    width: 100%; flex: none; height: auto; position: static;
+    width: 100%; flex: none; height: auto; position: static; overflow: visible;
     flex-direction: row; align-items: center; flex-wrap: wrap;
-    padding: 10px; gap: 10px;
+    padding: 8px 10px; gap: 6px 12px;
   }
-  #menu-lateral { flex-direction: row; flex-wrap: wrap; }
-  .nav-btn, .foquito { width: auto; }
   /* Acostada, la barra es para navegar: el logo se queda de tamaño de icono
      y el «punto de venta» estorba más de lo que aporta. */
-  .marca-logo { width: 92px; flex: none; padding: 5px 7px; }
+  .marca-logo { width: 64px; padding: 5px 7px; }
   .marca-sub-centro { display: none; }
-  .lateral-pie {
-    margin-top: 0; margin-left: auto; flex-direction: row; align-items: center;
-    border-top: 0; padding-top: 0;
-  }
-}
+  .cual-resta { font-size: .78rem; }
+  #lateral .boton-arranque { width: 64px; height: 64px; margin: 0; }
+  #lateral .arranque-cara { width: 54px; height: 54px; }
+  #lateral .arranque-t1, #lateral .arranque-t2 { display: none; }
+  #lateral .palas-fuera { margin: 0; }
 
-/* En un teléfono, la misma barra ocupaba media pantalla antes de empezar a
-   trabajar. Se compacta: botones más apretados (nunca menos de 44 px de
-   alto, que es lo que mide un dedo) y sin el nombre de quien entró, que en
-   un teléfono es de la misma persona que lo trae en la mano. */
-@media (max-width: 520px) {
-  #lateral { padding: 8px; gap: 6px; }
-  #menu-lateral { gap: 4px; }
-  .nav-btn { padding: 10px 11px; font-size: .84rem; min-height: 44px; gap: 7px; }
-  .marca-logo { width: 64px; }
+  #lateral #menu-lateral, #lateral .lateral-pie { flex: 1 1 100%; margin: 0; display: grid; gap: 4px; }
+  #menu-lateral { grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); }
+  .lateral-pie { grid-template-columns: repeat(4, minmax(0, 1fr)); padding-top: 6px; }
   .lateral-pie .quien { display: none; }
-  /* En un teléfono el botón sólo dice «Impresora»: el color ya avisa si algo
-     va mal, y el detalle se lee entrando a la pantalla. */
+  .nav-btn, .foquito {
+    flex-direction: column; justify-content: center; gap: 3px;
+    width: 100%; min-height: 48px; padding: 5px 2px;
+    font-size: .7rem; line-height: 1.12; text-align: center;
+  }
+  .nav-btn span { font-size: 1.1rem; line-height: 1; }
+  .foquito-que { font-size: .7rem; }
+  /* Aquí el botón sólo dice «Impresora»: el color ya avisa si algo va mal, y
+     el detalle se lee entrando a la pantalla. */
   .foquito-como { display: none; }
-  .foquito { min-height: 44px; padding: 8px 10px; }
 }
 
 /* ── Avisos ────────────────────────────────────────────────────────────── */
@@ -160,7 +221,9 @@
   border-radius: 99px;
   font-weight: 700; font-size: .95rem;
   box-shadow: var(--sombra-alta);
-  max-width: 90vw; text-align: center;
+  width: max-content; max-width: 90vw; text-align: center;
+  /* Sólo informa: lo que quede debajo se puede seguir tocando. */
+  pointer-events: none;
 }
 .aviso[hidden] { display: none; }
 .aviso-bien { background: var(--verde-oscuro); color: #fff; }
@@ -917,6 +980,19 @@ textarea.campo { font-family: var(--letra); resize: vertical; line-height: 1.5; 
 .teclado-caja .tecla-exacto { font-size: .88rem; }
 
 .pista-teclado { margin-top: 10px; font-size: .76rem; }
+
+/* En la laptop del bar (Windows al 150 %) el botón verde de «Cobrar» quedaba
+   cortado abajo: se aprietan los márgenes y las teclas, que siguen midiendo
+   más que un dedo, para que se vea completo sin recorrer la pantalla. */
+@media (min-width: 821px) and (max-height: 760px) {
+  #pantalla-cobro .cabecera { margin-bottom: 10px; }
+  .columna-cobro .a-cobrar { padding: 8px 16px; }
+  .columna-cobro .a-cobrar-valor { font-size: 1.8rem; }
+  .columna-cobro .recibido-caja { padding-top: 8px; padding-bottom: 8px; margin-bottom: 8px; }
+  .teclado-caja { gap: 6px; }
+  .teclado-caja button { min-height: 48px; }
+  .columna-cobro .cambio-caja { padding-top: 8px; padding-bottom: 8px; margin-top: 8px; }
+}
 
 /* ── QR para emparejar tablets ──────────────────────────────────────────
    Se calcula dentro de RESTA, sin internet: el día de la instalación es

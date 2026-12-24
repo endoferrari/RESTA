@@ -67,8 +67,11 @@ export async function cargarCorte() {
     // El mesero no ve el corte: pedirlo sólo daba un 403 en la consola al entrar.
     datos.corte = t.turno && puede('corte.ver') ? (await api.corte()).corte : null;
     contado = '';
-    pintarCorte();
     pintarAvisoDeCaja();
+    // Al mesero le basta saber si hay caja abierta. Pintarle el corte que no
+    // tiene le sacaba un aviso rojo en inglés cada vez que entraba.
+    if (!puede('corte.ver')) return;
+    pintarCorte();
 
     // El día de hoy queda puesto, que es lo que se consulta el 90% de las veces.
     const campo = $('corte-fecha-dia');

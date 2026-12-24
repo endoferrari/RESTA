@@ -208,6 +208,10 @@ async function entrar(r) {
     cargarEstadoAlmacen(), cargarEstadoCanchas(),
   ]);
 
+  // Si mientras cargaba se cerró la sesión, ya está el PIN enfrente: no se
+  // le pone encima una pantalla de Mesas que no va a dejar hacer nada.
+  if (!estado.usuario) return;
+
   // Si la caja no está abierta, no tiene sentido enseñar las mesas: lo
   // primero de la noche es abrir la caja. Se entra directo a esa pantalla,
   // y en cuanto se abre, la app se va sola a Mesas.
@@ -588,8 +592,12 @@ async function arrancar() {
     }
   } catch { /* si falla, se queda el nombre de fábrica */ }
 
+  const paseAlAbrir = paseGuardado();
   try {
     const quien = await api.quienSoy();
+    // Con el WiFi lento, alguien puede teclear su PIN antes de que llegue esta
+    // respuesta. Esa persona YA entró: lo que diga de antes no cuenta.
+    if (estado.usuario || paseGuardado() !== paseAlAbrir) return;
     estado.hayUsuarios = quien.hayUsuarios;
 
     // Si la tablet ya tenía pase guardado y sigue sirviendo, entra directo:
@@ -600,10 +608,12 @@ async function arrancar() {
     }
   } catch { /* sin conexión: la barra roja ya lo está avisando */ }
 
+  if (estado.usuario || paseGuardado() !== paseAlAbrir) return;
   guardarPase(null);
   // Si resultó ser una instalación nueva, la misma pantalla del PIN cambia
-  // sola al formulario de crear al administrador.
-  if (estado.vista === 'pin') pintarPin();
+  // sola al formulario de crear al administrador. Si no, no se vuelve a
+  // pintar: borraría los números que alguien ya lleva tecleados.
+  if (estado.vista === 'pin' && !estado.hayUsuarios) pintarPin();
 }
 
 arrancar();

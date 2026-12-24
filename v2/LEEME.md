@@ -160,12 +160,10 @@ descarga el `.exe` de ahí abajo, en "Artifacts".
 
 **Para una versión que se instala en el bar:**
 
-```bash
-git tag v2.0.0
-git push origin v2.0.0
-```
-
-Eso publica el instalador en **Releases**, con instrucciones y todo.
+No hay que hacer nada a mano. Cuando los cambios llegan a la rama `v2` con un
+número de versión nuevo (en `v2/package.json`), GitHub compila, prueba y, si
+todo salió bien, publica el instalador en **Releases**. Unos 10 minutos
+después lo encuentra **Configuración → El sistema → Buscar actualización**.
 
 ---
 
