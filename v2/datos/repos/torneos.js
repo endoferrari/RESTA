@@ -11,7 +11,7 @@
 
 import { base, enTransaccion } from '../conexion.js';
 import { anotarEvento } from './eventos.js';
-import { abrirCuenta, quitarLinea, tocar, buscarCuenta } from './cuentas.js';
+import { abrirCuenta, quitarLinea, tocar, buscarCuenta, renombrarCuenta } from './cuentas.js';
 import { leerConfig, minutoDelDia, hoyCanchas } from './canchas.js';
 import { nivelesPorNombre } from './ranking.js';
 import { registrarSinFallar, vincularCuenta, anotarEventoCliente } from './clientes.js';
@@ -900,9 +900,7 @@ export function editarPareja({ id, parejaId, jugador1, jugador2, nivel, grupo, s
     if (gr !== p.grupo) tirarRol(id, usuario);
     // El nombre de la cuenta sigue al de la pareja, para que en Mesas se encuentre.
     if (p.cuenta_id && (j1 !== p.jugador1 || j2 !== p.jugador2)) {
-      base().prepare("UPDATE cuentas SET nombre = ? WHERE id = ? AND estado = 'abierta'")
-        .run(`Torneo · ${j2 ? `${j1} y ${j2}` : j1}`, p.cuenta_id);
-      tocar(p.cuenta_id);
+      renombrarCuenta(p.cuenta_id, `Torneo · ${j2 ? `${j1} y ${j2}` : j1}`);
     }
     anotarEvento({ tipo: 'torneo.pareja', referencia: `torneo:${id}`, usuario,
       detalle: { parejaId, nivel: nv, grupo: gr, ...(suplente ? { suplente: true, antes: [p.jugador1, p.jugador2], ahora: [j1, j2] } : {}) } });
@@ -978,14 +976,15 @@ export function abrirCuentaPareja({ id, parejaId, usuario }) {
     const p = base().prepare('SELECT * FROM torneos_parejas WHERE id = ? AND torneo_id = ?').get(parejaId, id);
     if (!p) throw alto('Esa pareja no está en el torneo.');
     if (p.estado === 'baja') throw alto('Esa pareja está dada de baja.');
-    const anterior = p.cuenta_id ? base().prepare('SELECT estado FROM cuentas WHERE id = ?').get(p.cuenta_id) : null;
+    const anterior = p.cuenta_id ? base().prepare('SELECT estado, apartada FROM cuentas WHERE id = ?').get(p.cuenta_id) : null;
     // Si caja canceló su cuenta en Mesas, «Cobrar» abre una nueva (antes volvía a la cancelada).
     if (p.linea_id && anterior?.estado !== 'cancelada') return { torneo: buscarTorneo(id), cuentaId: p.cuenta_id };
     const nombre = p.jugador2 ? `${p.jugador1} y ${p.jugador2}` : p.jugador1;
     // Si se dio de baja y volvió, su cuenta puede seguir abierta: la inscripción va ahí.
     // Ojo: tiene que ser `null` y no `false`, o el `??` de abajo no abre la
     // cuenta nueva y el renglón se intentaba guardar sin cuenta (tronaba).
-    const previa = p.cuenta_id && anterior?.estado === 'abierta' ? { id: p.cuenta_id } : null;
+    // Una apartada en 📌 Por cobrar está congelada: la inscripción nueva va en otra.
+    const previa = p.cuenta_id && anterior?.estado === 'abierta' && !anterior.apartada ? { id: p.cuenta_id } : null;
     const cuenta = previa ?? abrirCuenta({ nombre: `Torneo · ${nombre}`, usuario }).cuenta;
     const l = base().prepare(`
       INSERT INTO lineas (cuenta_id, producto_id, nombre, icono, familia, detalle, precio, cant, comandada_cant, anotada_por, anotada_nom)

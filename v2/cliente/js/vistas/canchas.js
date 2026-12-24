@@ -599,7 +599,7 @@ function htmlConfig() {
   const seg = (campo, opciones, txt) => `<span class="seg">${opciones.map((o) =>
     `<button type="button" class="${b[campo] === o ? 'on' : ''}" data-seg="${campo}" data-valor="${o}">${txt(o)}</button>`).join('')}</span>`;
 
-  return `<div class="retas-arriba"><button class="btn" data-vista="retas">← Volver a Retas</button>
+  return `<div class="retas-arriba"><button class="btn" data-vista="retas" data-accion-volver>← Volver a Retas</button>
       <span class="poco">Estos precios son los de la renta de las canchas: los usan las reservas, las retas que reparten la renta y la cuenta de los torneos.</span></div>
     <div class="config-canchas">
     <div class="caja-config"><h3>1 · Cómo se cobra el tiempo</h3>

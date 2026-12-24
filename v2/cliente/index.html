@@ -14,12 +14,18 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="RESTA 3.0">
+  <!-- El iPhone no sabe usar el icono dibujado del manifiesto: sin este, en la
+       pantalla de inicio quedaba una foto borrosa de la página. -->
+  <link rel="apple-touch-icon" href="/icono-iphone.png">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🍽️</text></svg>">
   <link rel="stylesheet" href="/css/tokens.css">
   <link rel="stylesheet" href="/css/base.css">
   <link rel="stylesheet" href="/css/menu.css">
   <link rel="stylesheet" href="/css/pantallas.css">
   <link rel="stylesheet" href="/css/canchas.css">
+  <!-- Va al último: es lo que acomoda todo lo anterior en un teléfono. -->
+  <link rel="stylesheet" href="/css/movil.css">
 </head>
 <body>
 
@@ -80,6 +86,18 @@
        Va fija en la esquina y por encima de todo: si se perdiera de vista,
        el mesero se quedaría encerrado en la carta sin poder ni salir. -->
   <button id="boton-mostrar-barra" title="Volver a enseñar el menú" hidden>☰</button>
+
+  <!-- En el teléfono la barra lateral no cabe. En su lugar va ésta, fija abajo
+       como en cualquier aplicación: siempre a la vista, siempre con «Atrás».
+       ☰ abre el menú completo, que es la misma barra lateral de siempre. -->
+  <nav id="barra-movil" aria-label="Navegación" hidden>
+    <button id="movil-atras"><span>←</span>Atrás</button>
+    <button id="movil-mesas"><span>🍽️</span>Mesas</button>
+    <button id="movil-canchas" hidden><span>🏓</span>Canchas</button>
+    <button id="movil-corte" hidden><span>🧮</span>Corte</button>
+    <button id="movil-menu" aria-expanded="false"><span>☰</span>Menú</button>
+  </nav>
+  <button id="fondo-menu" aria-label="Cerrar el menú" tabindex="-1"></button>
 
   <main id="principal">
 
@@ -297,6 +315,7 @@
         </div>
         <button class="btn btn-chico" id="boton-ver-dia">Ver</button>
         <button class="btn btn-chico" id="boton-dia-vendido">📊 Lo vendido ese día</button>
+        <button class="btn btn-chico" id="boton-quitadas">🗑 Quitadas de Por cobrar</button>
       </div>
       <div id="corte-dia-resultado"></div>
     </div>

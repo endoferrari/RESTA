@@ -29,6 +29,7 @@ const RAZONES_CANCELACION = [
   'Se anotó en la mesa equivocada',
   'Producto agotado',
   'Se fueron sin pagar',
+  'Se cobró con nota',
 ];
 
 /* Lo tecleado en el buscador. Vive aquí y no en el DOM para que sobreviva a
@@ -60,6 +61,11 @@ export function iniciarCuenta(cuandoVuelva) {
   $('limpiar-busqueda').addEventListener('click', limpiarBusqueda);
 
   // La pastilla del total (pantallas angostas) baja hasta la cuenta completa.
+  // Con la cuenta ya a la vista, la pastilla sobra: tapaba «Cancelar cuenta».
+  if ('IntersectionObserver' in globalThis) {
+    new IntersectionObserver(([e]) => $('total-flotante').classList.toggle('sobra', e.isIntersecting))
+      .observe($('boton-ir-cobrar'));
+  }
   $('total-flotante').addEventListener('click', () =>
     document.querySelector('.columna-ticket')
       .scrollIntoView({ behavior: 'smooth', block: 'start' }));
@@ -763,31 +769,41 @@ async function cancelar() {
   // bar es el otro: se lo tomaron y se fueron. Ahí el dinero se perdió Y la
   // mercancía salió del refrigerador. Si no se descuenta, el almacén las
   // sigue contando y al mes nadie entiende por qué nunca cuadra.
-  const seConsumio = await ventana({
-    titulo: '¿Se lo llegaron a consumir?',
+  //
+  // Y son TRES casos, no dos: «se lo tomaron» no quiere decir «lo deben».
+  // Lo que se cobró con nota salía en «Por cobrar» como si se hubieran ido.
+  const que = await ventana({
+    titulo: '¿Qué pasó con lo que pidieron?',
     cuerpo: `
       <p class="texto-ventana">
         «${esc(c.nombre)}» tiene <b>${c.totales.articulos} artículo(s)</b> anotados.
       </p>
-      <p class="sutil">
-        Esto no cambia el dinero —esa cuenta no se cobra de todos modos—,
-        cambia el <b>almacén</b>.
-      </p>`,
-    botones: [
-      { texto: 'No se sirvió nada', valor: 'no' },
-      { texto: '🍺 Sí, se lo tomaron', valor: 'si', clase: 'btn-rojo' },
-    ],
+      <button type="button" class="btn opcion-cancelar" data-que="no">
+        <b>🚫 No se sirvió nada</b><small>El almacén no cambia.</small></button>
+      <button type="button" class="btn opcion-cancelar" data-que="nada">
+        <b>🧾 Se lo tomaron y no deben nada</b><small>Ya pagaron por otro lado (con nota) o fue por cuenta de la casa.</small></button>
+      <button type="button" class="btn opcion-cancelar" data-que="deben">
+        <b>📌 Se lo tomaron y se fueron sin pagar</b><small>Se guarda en «Por cobrar», por si regresan.</small></button>
+      <p class="sutil">Si te pagaron en la caja, mejor regresa y toca <b>Cobrar</b>:
+        una cuenta cancelada no suma en el corte y el dinero saldría de sobra.</p>`,
+    botones: [{ texto: '← Regresar', valor: null }],
+    alAbrir(fondo, terminar) {
+      fondo.querySelectorAll('[data-que]').forEach((b) =>
+        b.addEventListener('click', () => terminar(b.dataset.que)));
+    },
   });
-  if (!seConsumio) return;               // cerró la ventana: no se cancela nada
+  if (!que) return;               // cerró la ventana: no se cancela nada
 
+  estado.cerrandoAqui = c.id;
   try {
-    await api.cancelarCuenta(c.id, motivo, seConsumio === 'si', c.version);
-    avisar(seConsumio === 'si'
-      ? 'Cuenta cancelada. La mercancía se descontó del almacén.'
+    await api.cancelarCuenta(c.id, motivo, que !== 'no', c.version, que === 'deben');
+    avisar(que === 'deben'
+      ? 'Cuenta cancelada. Quedó en 📌 Por cobrar.'
       : 'Cuenta cancelada. Queda registrada con el motivo.');
     alVolver?.();
   } catch (e) {
     if (e.cuenta) { estado.cuenta = e.cuenta; pintarCuenta(); }
+    estado.cerrandoAqui = null;
     avisar(e.message, true);
   }
 }

@@ -368,7 +368,7 @@ function htmlInscripcion(t) {
   const u = T.ultimo;
   return `<div class="inscripcion-torneo">
     <div class="caja-config"><h3>Las parejas</h3>
-      ${inscritas.length ? `<div class="tabla-desliza"><table class="tabla-torneo">
+      ${inscritas.length ? `<div class="tabla-desliza"><table class="tabla-torneo tabla-parejas">
         <thead><tr><th>#</th><th>Pareja</th><th>Nivel</th><th>${t.tipo === 'liga' ? 'División' : 'Grupo'}</th><th>Inscripción</th><th></th></tr></thead>
         <tbody>${inscritas.map((p, i) => `<tr>
           <td>${i + 1}</td>
@@ -385,7 +385,7 @@ function htmlInscripcion(t) {
             ${!enIns && operar() && ['grupos', 'copas'].includes(t.estado) ? `<button class="btn btn-chico" data-t="suplente" data-id="${p.id}">🔁 Suplente</button>
               <button class="btn btn-chico" data-t="${p.retirada ? 'regreso-pareja' : 'retirar'}" data-id="${p.id}">${p.retirada ? '↩ Regresó' : 'Se retiró'}</button>` : ''}</td>
         </tr>`).join('')}</tbody></table></div>`
-        : '<p class="poco">Todavía no hay parejas. Pégalas a la derecha, una por renglón.</p>'}
+        : '<p class="poco">Todavía no hay parejas. Pégalas en «Inscribir parejas», una por renglón.</p>'}
       ${bajas.length ? `<p class="poco">Dadas de baja: ${bajas.map((p) => esc(p.nombre)).join(' · ')}</p>` : ''}
       <p class="poco">«Cobrar» abre la cuenta <b>«Torneo · Ana y Beto»</b> en Mesas con la inscripción. Lo que consuman el sábado y el domingo se suma ahí, y se paga cuando quieran.</p>
     </div>
@@ -754,7 +754,8 @@ async function alTocar(e) {
     return ajustar({ [campo]: v }, `Listo: ${campo.startsWith('minutos') ? `turnos de ${v} min` : `empieza a las ${textoHora(v)}`}${aviso}`);
   }
   if (que === 'armar-copas') {
-    const r = await mandar(`/api/torneos/${t.id}/copas`, {}, 'Copas armadas: el domingo quedó apartado en la agenda');
+    const r = await mandar(`/api/torneos/${t.id}/copas`, {},
+      `${t.tipo === 'liga' ? 'Liguilla armada' : 'Copas armadas'}: las canchas de ese día quedaron apartadas en la agenda`);
     if (r) { T.paso = 'copas'; repintar(); }
     return;
   }
@@ -769,13 +770,13 @@ async function alTocar(e) {
     const otroDia = t.horario?.dia2?.fecha && hoy !== t.horario.dia2.fecha
       ? `<br><br><b>Ojo: ${t.tipo === 'liga' ? 'la liguilla' : 'las copas'} son el ${esc(t.horario.dia2.fecha.split('-').reverse().join('/'))}, y hoy es otro día.</b>` : '';
     if (!(await confirmar(t.tipo === 'liga' ? 'Empezar la liguilla' : 'Empezar las copas', `Arranca el turno 1 ahora y se apunta la hora real.${otroDia}`, '▶ Empezar'))) return;
-    const r = await mandar(`/api/torneos/${t.id}/empezar-copas`, {}, '▶ ¡Arrancan las copas!');
+    const r = await mandar(`/api/torneos/${t.id}/empezar-copas`, {}, t.tipo === 'liga' ? '▶ ¡Arranca la liguilla!' : '▶ ¡Arrancan las copas!');
     if (r) { T.paso = 'vivo'; repintar(); }
     return;
   }
   if (que === 'cerrar') {
-    if (!(await confirmar('Cerrar el torneo', 'Quedan los campeones y la lista de premios para entregar.', '🏁 Cerrar'))) return;
-    return mandar(`/api/torneos/${t.id}/cerrar`, {}, '🏁 Torneo cerrado. ¡Felicidades a los campeones!');
+    if (!(await confirmar(t.tipo === 'liga' ? 'Cerrar la liga' : 'Cerrar el torneo', 'Quedan los campeones y la lista de premios para entregar.', '🏁 Cerrar'))) return;
+    return mandar(`/api/torneos/${t.id}/cerrar`, {}, `🏁 ${t.tipo === 'liga' ? 'Liga cerrada' : 'Torneo cerrado'}. ¡Felicidades a los campeones!`);
   }
   if (que === 'niveles') {
     const r = await mandar(`/api/torneos/${t.id}/niveles`, {}, null);

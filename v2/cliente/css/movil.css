@@ -1,0 +1,181 @@
+/* ═════════════════════════════════════════════════════════════════════════
+   CLIENTE · EL TELÉFONO (y la tablet parada)
+   ─────────────────────────────────────────────────────────────────────────
+   Va al último porque acomoda a los demás. Hay tres cosas del iPhone que una
+   computadora no tiene:
+     · la cámara y la raya de abajo tapan pedazos de la pantalla
+       (`safe-area`): instalada, el reloj quedaba encima del menú;
+     · si una casilla tiene letra de menos de 16 px, el iPhone ACERCA la
+       pantalla al tocarla y la deja así: se pierden las orillas y con ellas
+       los botones;
+     · no hay botón de regresar: lo tiene que poner RESTA.
+   ═════════════════════════════════════════════════════════════════════════ */
+
+:root {
+  --arriba: env(safe-area-inset-top, 0px);
+  --abajo: env(safe-area-inset-bottom, 0px);
+  --barra-movil: 0px;
+}
+
+#barra-movil, #fondo-menu { display: none; }
+
+/* El renglón del reloj, en verde: lo que se recorre pasa por debajo. */
+body::before {
+  content: ''; position: fixed; inset: 0 0 auto 0; height: var(--arriba);
+  background: var(--verde-oscuro); z-index: 895;
+}
+#sin-conexion { padding-top: calc(14px + var(--arriba)); }
+#principal { padding-top: var(--arriba); }
+
+/* Tablet parada, teléfono, y teléfono acostado (ancho pero muy bajito). */
+@media (max-width: 820px), (max-height: 500px) and (pointer: coarse) {
+  :root { --barra-movil: calc(62px + var(--abajo)); }
+
+  html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  #app { display: block; }
+  #principal {
+    padding-bottom: var(--barra-movil);
+    padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px);
+  }
+  .pantalla { padding: 14px 14px 20px; }
+  .cabecera { gap: 10px; margin-bottom: 14px; }
+  #app.barra-guardada .cabecera { padding-left: 0; }
+  #boton-mostrar-barra, #boton-ocultar-barra { display: none !important; }
+
+  /* ── La barra fija de abajo ── */
+  #barra-movil {
+    position: fixed; inset: auto 0 0 0; z-index: 790;
+    display: flex; height: var(--barra-movil);
+    padding: 0 env(safe-area-inset-right, 0px) var(--abajo) env(safe-area-inset-left, 0px);
+    background: var(--verde-oscuro); border-top: 1px solid var(--lateral-linea);
+  }
+  #barra-movil button {
+    flex: 1 1 0; min-width: 0; border: 0; background: none; color: var(--sobre-oscuro);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+    font-size: .76rem; font-weight: 700; line-height: 1; position: relative;
+    touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+  }
+  #barra-movil span { font-size: 1.35rem; line-height: 1; }
+  #barra-movil .activo { color: var(--ambar); box-shadow: inset 0 3px 0 var(--ambar); }
+  #barra-movil button:active { background: var(--verde-medio); }
+  #barra-movil button:disabled { opacity: .35; }
+  #movil-menu.con-aviso::after {
+    content: ''; position: absolute; top: 9px; left: calc(50% + 10px);
+    width: 11px; height: 11px; border-radius: 50%;
+    background: var(--peligro); border: 2px solid var(--sobre-oscuro);
+  }
+
+  /* ── ☰ El menú completo: la misma barra lateral, que sube desde abajo ── */
+  #lateral { display: none !important; }
+  #app.menu-abierto #lateral {
+    display: grid !important; position: fixed; z-index: 785;
+    inset: auto 0 var(--barra-movil) 0; width: auto; height: auto;
+    max-height: calc(100vh - var(--barra-movil) - var(--arriba) - 24px);
+    max-height: calc(100dvh - var(--barra-movil) - var(--arriba) - 24px);
+    padding: 14px; gap: 10px; border-radius: 20px 20px 0 0;
+    grid-template-columns: auto minmax(0, 1fr); grid-template-rows: none; align-items: center;
+    overflow-y: auto; overscroll-behavior: contain; box-shadow: var(--sombra-alta);
+  }
+  #app.menu-abierto #fondo-menu {
+    display: block; position: fixed; inset: 0; z-index: 780;
+    border: 0; background: rgba(22, 48, 43, .55);
+  }
+  #lateral > * { grid-area: auto; }
+  #lateral .marca-logo { width: 84px; margin: 0; padding: 6px 8px; align-self: center; }
+  #lateral .marca-sub-centro { display: none; }
+  #lateral .cual-resta { margin: 0; justify-self: start; align-self: center; font-size: 1rem; }
+  /* Canchas ya está en la barra de abajo. */
+  #lateral .boton-arranque { display: none; }
+  #lateral .leds-canchas, #lateral .palas-fuera { grid-column: 1 / -1; margin: 0; }
+  #lateral #menu-lateral, #lateral .lateral-pie {
+    grid-column: 1 / -1; margin: 0; display: grid; gap: 6px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #lateral .lateral-pie { padding-top: 10px; }
+  #lateral .lateral-pie .quien { grid-column: 1 / -1; font-size: .92rem; }
+  #lateral .nav-btn, #lateral .foquito {
+    flex-direction: row; justify-content: flex-start; gap: 10px;
+    min-height: 52px; padding: 8px 12px; font-size: .95rem; line-height: 1.2; text-align: left;
+    background: var(--verde-medio); border-radius: 12px;
+  }
+  #lateral .nav-btn.activo { background: var(--ambar); }
+  #lateral .nav-btn span { font-size: 1.2rem; }
+  #lateral .foquito { grid-column: 1 / -1; }
+
+  /* ── Lo que flotaba abajo sube un escalón ── */
+  .total-flotante { bottom: calc(var(--barra-movil) + 10px); z-index: 700; transition: opacity .15s; }
+  .total-flotante.sobra { opacity: 0; pointer-events: none; }
+  .aviso { bottom: calc(var(--barra-movil) + 72px); }   /* encima del «Total», no sobre él */
+  /* Con una ventanita abierta, abajo están sus botones: el aviso sale arriba. */
+  body:has(.fondo-ventana) .aviso { bottom: auto; top: calc(var(--arriba) + 12px); }
+  .barra-guardar { bottom: var(--barra-movil); }
+  .aviso-vivo { top: calc(var(--arriba) + 8px); }
+
+  /* ── Las ventanitas: desde abajo, al alcance del pulgar ── */
+  .fondo-ventana { padding: calc(var(--arriba) + 10px) 10px calc(var(--abajo) + 10px); }
+  .ventana { max-height: 100%; }
+  .ventana-cabeza { padding: 10px 10px 10px 18px; }
+  .cerrar-ventana { min-width: 44px; min-height: 44px; font-size: 1.25rem; }
+  .ventana-cuerpo { padding: 16px; overscroll-behavior: contain; }
+  .ventana-pie { padding: 12px 14px; flex-wrap: wrap; }
+  .ventana-pie .btn { flex: 1 1 auto; }
+
+  /* Con menos de 16 px el iPhone acerca la pantalla al escribir. */
+  input:not([type="checkbox"]):not([type="radio"]), select, textarea { font-size: 16px !important; }
+  .campo.puntos { font-size: 1.4rem !important; }
+}
+
+@media (max-width: 600px) {
+  /* Abrir una mesa es lo que más se hace: la casilla y su botón, en un renglón. */
+  #pantalla-mesas .cabecera .acciones { width: 100%; flex-wrap: nowrap; margin: 0; }
+  .campo-mesa { width: 100%; min-width: 0; flex: 1 1 0; }
+}
+
+@media (max-width: 600px) {
+  /* Las pestañas de Canchas, todas a la vista en dos renglones y ANTES de los
+     avisos: con dos canchas pasadas de hora quedaban fuera de la pantalla. */
+  #canchas-contenido { display: flex; flex-direction: column; }
+  #canchas-contenido > * { order: 1; min-width: 0; }
+  #canchas-contenido > .pestanas-canchas { order: 0; }
+  .pestanas-canchas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .pestanas-canchas .pestana { padding: 6px 4px; min-height: 46px; font-size: .8rem; line-height: 1.15; white-space: normal; border-radius: 14px; }
+  .familias-bar { gap: 6px; margin-bottom: 12px; }
+
+  /* El almacén: el nombre arriba; sus días y los botones, debajo en un renglón. */
+  .fila-almacen { flex-wrap: wrap; gap: 8px 10px; }
+  .fila-almacen .alm-texto { flex: 1 1 70%; }
+  .fila-almacen .alm-dias { flex: 1 1 0; text-align: left; }
+  .fila-almacen .btn { padding-left: 12px; padding-right: 12px; }
+
+  /* Nada puede ser más ancho que el teléfono. El iPhone, si algo se sale,
+     encoge TODA la página para que quepa, y la barra de abajo se va con ella:
+     pasaba en la inscripción de los torneos. Lo ancho se recorre por dentro. */
+  .inscripcion-torneo, .dos-cajas, .rondas-reta { grid-template-columns: minmax(0, 1fr); }
+  .caja-config { min-width: 0; overflow-x: auto; }
+
+  /* Las parejas inscritas: el nombre entero arriba y sus casillas debajo. */
+  .inscripcion-torneo .tabla-parejas, .tabla-parejas tbody { display: block; }
+  .tabla-parejas thead { display: none; }
+  .tabla-parejas tbody tr { display: grid; grid-template-columns: 24px 1fr 1fr auto; gap: 4px 6px; align-items: center; padding: 8px 0; border-bottom: 1px dashed var(--linea); }
+  .tabla-parejas tbody td { padding: 2px 0; border: 0; min-width: 0; }
+  .tabla-parejas td:nth-child(1) { grid-area: 1 / 1; }
+  .tabla-parejas td:nth-child(2) { grid-area: 1 / 2 / 2 / 5; font-size: 1rem; }
+  .tabla-parejas td:nth-child(3) { grid-area: 2 / 2; }
+  .tabla-parejas td:nth-child(4) { grid-area: 2 / 3; }
+  .tabla-parejas td:nth-child(5) { grid-area: 3 / 2 / 4 / 4; }
+  .tabla-parejas td:nth-child(6) { grid-area: 3 / 4; }
+  /* Ya jugando son dos botones («Suplente» y «Se retiró»): van en su renglón. */
+  .tabla-parejas td:nth-child(6):has(.btn + .btn) { grid-area: 4 / 2 / 5 / 5; display: flex; gap: 6px; }
+  .tabla-parejas td:nth-child(6):has(.btn + .btn) .btn { flex: 1; }
+  .tabla-parejas select, .tabla-parejas td:nth-child(5) .btn { width: 100%; }
+  .tabla-parejas .btn { padding-left: 8px; padding-right: 8px; }
+  .tabla-parejas .enlace { min-height: 40px; text-align: left; }
+}
+
+/* Acostado queda muy poco alto: la barra se adelgaza. */
+@media (max-height: 500px) and (pointer: coarse) {
+  :root { --barra-movil: calc(50px + var(--abajo)); }
+  #barra-movil span { font-size: 1.1rem; }
+  #barra-movil button { gap: 2px; font-size: .7rem; }
+  #lateral #menu-lateral { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
