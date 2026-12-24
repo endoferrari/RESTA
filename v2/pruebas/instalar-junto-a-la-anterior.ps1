@@ -109,7 +109,7 @@ Revisar 'la anterior quedó cerrada' (-not (Get-Process RESTA -ErrorAction Silen
 Revisar 'su programa sigue intacto' ((Huellas $vieja) -eq $programaAntes)
 $r = (Get-ChildItem 'C:\Respaldo-RESTA')[0].FullName
 Revisar 'el respaldo de hoy está completo' `
-  ((Get-FileHash "$r\RESTA-V2\resta.db").Hash -eq $datosAntes -and (Test-Path "$r\RESTA-V2\resta.db-wal"))
+  ((Get-FileHash "$r\RESTA-V2\resta.db").Hash -eq (Huella-Abierta 'C:\RESTA-V2\resta.db') -and (Test-Path "$r\RESTA-V2\resta.db-wal"))
 $atajos = Get-ChildItem "$env:PUBLIC\Desktop", "$env:USERPROFILE\Desktop" -Filter 'RESTA*.lnk' | ForEach-Object Name
 Revisar "en el escritorio sólo queda la 3.0 ($atajos)" ("$atajos" -eq 'RESTA 3.0.lnk')
 Revisar 'el icono viejo quedó guardado' ((Get-ChildItem "$r\iconos-de-la-anterior").Count -ge 1)
