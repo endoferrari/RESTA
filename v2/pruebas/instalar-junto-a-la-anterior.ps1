@@ -42,6 +42,9 @@ function Pedir($ruta, $cuerpo, $pase) {
 Pedir '/api/usuarios/primero' @{ nombre = 'Prueba'; pin = '1111' } | Out-Null
 $pase = (Pedir '/api/sesion' @{ pin = '1111' }).pase
 Pedir '/api/cuentas' @{ nombre = '7' } $pase | Out-Null
+# La impresora como en el bar: Bluetooth por puerto COM.
+Invoke-RestMethod "$b/api/impresion" -Method Put -ContentType 'application/json' -Headers @{ 'x-pase' = $pase } `
+  -Body (@{ modo = 'com'; com = 'COM3' } | ConvertTo-Json) | Out-Null
 
 $programaAntes = Huellas $vieja
 $arranqueAntes = (Get-ItemProperty $run).RESTA
@@ -74,5 +77,15 @@ $pase = (Pedir '/api/sesion' @{ pin = '1111' }).pase
 Revisar 'entra con el mismo PIN' ([bool]$pase)
 $cuentas = (Invoke-RestMethod "$b/api/cuentas" -Headers @{ 'x-pase' = $pase }).cuentas
 Revisar 'trae la cuenta que estaba abierta' ($cuentas.nombre -contains 'Mesa 7')
+
+$imp = (Invoke-RestMethod "$b/api/impresion" -Headers @{ 'x-pase' = $pase }).configuracion
+Revisar "la impresora quedó igual ($($imp.modo) $($imp.com))" ($imp.modo -eq 'com' -and $imp.com -eq 'COM3')
+
+# 4. Las tabletas: por la dirección de la red, no por «localhost».
+$red = Invoke-RestMethod "$b/api/red"
+Revisar "el código para las tabletas trae el puerto nuevo ($($red.principal.url))" ($red.principal.url -like '*:8090')
+Revisar 'se entra por la dirección de la red' ((Invoke-WebRequest $red.principal.url -UseBasicParsing).Content -match 'RESTA 3.0')
+$regla = netsh advfirewall firewall show rule name="RESTA 3.0 punto de venta" | Out-String
+Revisar 'el firewall deja pasar el 8090' ($regla -match '8090')
 
 Get-Process RESTA, RESTA-3 -ErrorAction SilentlyContinue | Stop-Process -Force

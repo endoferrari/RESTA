@@ -75,11 +75,26 @@ function resumir(ruta) {
       clientes: uno('SELECT count(*) FROM clientes'),
       turnoAbierto: uno('SELECT count(*) FROM turnos WHERE cerrado IS NULL') > 0,
       ultima: uno('SELECT max(creada) FROM cuentas') || null,
+      impresora: describirImpresora((clave) => uno(`SELECT valor FROM ajustes WHERE clave = 'impresora.${clave}'`)),
     };
   } catch {
     return null;
   } finally {
     try { bd?.close(); } catch { /* ya estaba cerrada */ }
+  }
+}
+
+/**
+ * Cómo imprime la anterior, en palabras. La configuración viaja en la copia;
+ * se enseña para notar ANTES de cobrar si algo no es lo de siempre.
+ */
+function describirImpresora(ajuste) {
+  if (String(ajuste('activa')) === '0' && ajuste('modo')) return 'apagada en los ajustes';
+  switch (ajuste('modo')) {
+    case 'com': return `Bluetooth, puerto ${ajuste('com') || 'automático'}`;
+    case 'windows': return `por Windows, «${ajuste('nombre') || 'POS-80'}»`;
+    case 'red': return `por red, ${ajuste('host')}`;
+    default: return 'sin configurar (no sale papel)';
   }
 }
 
@@ -157,6 +172,7 @@ export function renglones(r) {
     `Cuentas abiertas (sin pagar): ${r.abiertas}`,
     `Tickets: ${r.tickets} · vendido en total ${dinero}`,
     `Personas con PIN: ${r.usuarios}`,
+    `Impresora: ${r.impresora}`,
     `Última cuenta: ${r.ultima ?? 'ninguna'}`,
   ];
 }

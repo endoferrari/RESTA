@@ -366,7 +366,12 @@ async function traerDatosDeLaAnterior() {
       await dialog.showMessageBox({
         type: 'info', title: NOMBRE, buttons: ['Empezar'],
         message: 'Listo: ya está todo copiado',
-        detail: `Entra con el mismo PIN de siempre.\n\nAdemás guardé una copia aparte de cómo estaba hoy:\n${respaldo}`,
+        detail: 'Entra con el mismo PIN de siempre.\n\n' +
+          `TABLETAS Y TELÉFONOS: la dirección nueva es\n${resumenRed().principal?.url ?? '(sin red ahorita)'}\n` +
+          'En la pantalla del PIN abre «Revisiones» y escanea el código con cada uno. ' +
+          'La dirección que tenían guardada abre la RESTA anterior.\n\n' +
+          'IMPRESORA: quedó igual que en la anterior. Toca su foquito y luego «Imprimir prueba».\n\n' +
+          `Además guardé una copia aparte de cómo estaba hoy:\n${respaldo}`,
       });
       return true;
     }

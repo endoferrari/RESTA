@@ -38,6 +38,7 @@ function sembrar(dir, { creada = '2026-12-20 21:00:00' } = {}) {
   bd.exec(`
     INSERT INTO usuarios (nombre, pin_hash, pin_salt, rol) VALUES ('Rosendo', 'x', 'y', 'admin');
   `);
+  bd.exec("INSERT OR REPLACE INTO ajustes (clave, valor) VALUES ('impresora.modo', 'com'), ('impresora.com', 'COM3'), ('ticket.logo_raster', '{}')");
   const cuenta = bd.prepare('INSERT INTO cuentas (nombre, nombre_clave, estado, fecha, creada) VALUES (?, ?, ?, ?, ?)');
   const dia = creada.slice(0, 10);
   const { lastInsertRowid: id } = cuenta.run('Mesa 1', 'mesa 1', 'cobrada', dia, creada);
@@ -80,6 +81,12 @@ test('cerrada: se copia todo y a la anterior no le cambia ni un byte ni le apare
   const [e] = await buscarAnterior({ carpetas: [vieja], propia: nueva });
   assert.deepEqual([e.resumen.cobradas, e.resumen.abiertas, e.resumen.vendido, e.resumen.usuarios], [1, 1, 9000, 1]);
   const { base, respaldo } = usarCopia({ elegida: e, propia: nueva });
+
+  assert.equal(e.resumen.impresora, 'Bluetooth, puerto COM3');
+  const copia = new Database(base, { readonly: true });
+  assert.equal(copia.prepare("SELECT count(*) FROM ajustes WHERE clave IN ('impresora.modo', 'impresora.com', 'ticket.logo_raster')").pluck().get(), 3,
+    'la impresora y el logo viajan con los datos');
+  copia.close();
 
   assert.equal(huella(join(vieja, 'resta.db')), antes);
   assert.deepEqual(readdirSync(vieja), archivos);
