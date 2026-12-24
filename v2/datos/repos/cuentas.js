@@ -563,11 +563,30 @@ export function apartarCuenta({ cuentaId, motivo, quien = null, telefono = null,
 const diaMes = (momento) => `${String(momento).slice(8, 10)}/${String(momento).slice(5, 7)}`;
 
 /** ¿Hay otra cuenta en Mesas (abierta y no apartada) con este nombre? */
-function nombreOcupado(nombre, salvoId) {
+export function nombreOcupado(nombre, salvoId) {
   return Boolean(base().prepare(`
     SELECT 1 FROM cuentas
      WHERE nombre_clave = ? AND estado = 'abierta' AND apartada IS NULL AND id <> ?
   `).get(claveDeCuenta(nombre), salvoId));
+}
+
+/** Ese nombre, o «nombre 2», «nombre 3»… si ya hay otra en Mesas que se llame así. */
+export function nombreLibre(nombre, salvoId) {
+  let libre = nombre;
+  for (let n = 2; nombreOcupado(libre, salvoId); n++) libre = `${nombre} ${n}`;
+  return libre;
+}
+
+/**
+ * Cambiarle el nombre a una cuenta abierta. El nombre y su clave van SIEMPRE
+ * juntos: la clave es con la que se busca «¿ya está abierta la 4?». Cambiar
+ * sólo el nombre dejaba la cuenta respondiendo al nombre viejo, y la siguiente
+ * pareja que se llamara así caía en la cuenta de otros.
+ */
+export function renombrarCuenta(cuentaId, nombre) {
+  const limpio = nombreLibre(nombreDeCuenta(nombre), cuentaId);
+  base().prepare("UPDATE cuentas SET nombre = ?, nombre_clave = ?, version = version + 1 WHERE id = ? AND estado = 'abierta'")
+    .run(limpio, claveDeCuenta(limpio), cuentaId);
 }
 
 /**
@@ -589,8 +608,7 @@ function nombreAlRevivir(fila) {
   const conDia = `${limpio} (debía del ${diaMes(abierta)})`;
   let nombre = String(abierta).slice(0, 10) === hoy() ? fila.nombre : conDia;
   if (nombreOcupado(nombre, fila.id)) nombre = conDia;
-  for (let n = 2; nombreOcupado(nombre, fila.id); n++) nombre = `${conDia} ${n}`;
-  return nombre;
+  return nombreLibre(nombre, fila.id);
 }
 
 /**

@@ -795,7 +795,10 @@ async function anularPago() {
     // la próxima vez «Dividir» vuelve a preguntar entre cuántos.
     division = null;
     pintarCobro();
-    avisar('Pago deshecho. Queda registrado.');
+    // Si en su mesa ya hay otra gente, regresa con otro nombre: hay que decir cuál.
+    avisar(r.cuenta.nombre !== c.nombre
+      ? `Pago deshecho. Ya hay otra «${c.nombre}» abierta: ésta quedó como «${r.cuenta.nombre}».`
+      : 'Pago deshecho. Queda registrado.');
   } catch (err) {
     if (err.cuenta) { estado.cuenta = err.cuenta; pintarCobro(); }
     avisar(err.message, true);

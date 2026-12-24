@@ -952,9 +952,13 @@ export function darDeBaja({ id, jugadorId, usuario, ahora = Date.now() }) {
  * `abrirCuenta` devolvía ésa: dos «Carlos» (de otra reta, de otro día, o una
  * cuenta abierta a mano) acababan en UNA cuenta, uno salía pagado sin pagar y
  * cancelar a uno cancelaba al otro. Devuelve la pregunta para caja.
+ *
+ * Las apartadas en 📌 Por cobrar no cuentan: no están en Mesas y no se les
+ * anota. Preguntaba «¿es la misma persona?» y, al decir que sí, la reta iba a
+ * una cuenta nueva de todos modos.
  */
 function otraCuentaConEseNombre(nombreCuenta, r, j) {
-  const c = base().prepare("SELECT * FROM cuentas WHERE nombre_clave = ? AND estado = 'abierta'").get(claveDeCuenta(nombreCuenta));
+  const c = base().prepare("SELECT * FROM cuentas WHERE nombre_clave = ? AND estado = 'abierta' AND apartada IS NULL").get(claveDeCuenta(nombreCuenta));
   if (!c || c.id === j.cuenta_id) return null;
   const de = base().prepare(`
     SELECT x.reta_id, x.nombre, t.titulo, t.fecha FROM retas_jugadores x JOIN retas t ON t.id = x.reta_id

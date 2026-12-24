@@ -15,7 +15,7 @@
 import { base, enTransaccion } from '../conexion.js';
 import { revisarCobro, calcularCambio, totalDeSeleccion } from '../../nucleo/cuenta.js';
 import { MAXIMO_CENTAVOS, formatear } from '../../nucleo/dinero.js';
-import { buscarCuenta, exigirAbierta, tocar } from './cuentas.js';
+import { buscarCuenta, exigirAbierta, tocar, claveDeCuenta, nombreOcupado, nombreLibre } from './cuentas.js';
 import { anotarEvento } from './eventos.js';
 import { leerAjuste, escribirAjuste } from './ajustes.js';
 import { descontarVenta, devolverVenta } from './almacen.js';
@@ -487,9 +487,15 @@ export function anularUltimoPago({ cuentaId, motivo, usuario }) {
         devolverVenta({ folio: ticket.folio, motivo: motivo.trim(), usuario });
       }
 
+      // Se cobró la Mesa 4, se fueron, y ya hay otra gente sentada en la 4: no
+      // puede haber dos «Mesa 4» en Mesas (la base no lo deja, y la caja leía
+      // «Algo falló en el servidor» sin poder deshacer el cobro). La que
+      // regresa lleva apellido; la de quien está sentado no cambia.
+      const nombre = nombreOcupado(fila.nombre, cuentaId)
+        ? nombreLibre(`${fila.nombre} (cobro deshecho)`, cuentaId) : fila.nombre;
       base().prepare(`
-        UPDATE cuentas SET estado = 'abierta', cerrada = NULL WHERE id = ?
-      `).run(cuentaId);
+        UPDATE cuentas SET estado = 'abierta', cerrada = NULL, nombre = ?, nombre_clave = ? WHERE id = ?
+      `).run(nombre, claveDeCuenta(nombre), cuentaId);
     }
 
     tocar(cuentaId);

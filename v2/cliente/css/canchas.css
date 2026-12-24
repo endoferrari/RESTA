@@ -337,7 +337,7 @@
 
 /* ═══ Retas ═══════════════════════════════════════════════════════════════ */
 .retas-arriba { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
-.retas-lista { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+.retas-lista { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 12px; }
 .reta-tarjeta {
   background: var(--tarjeta); border: 1px solid var(--linea); border-left: 5px solid var(--ambar);
   border-radius: var(--radio); padding: 14px; text-align: left; color: var(--tinta);
@@ -363,7 +363,7 @@
 .fila-jugador .n { width: 26px; font-weight: 800; color: var(--tinta-suave); text-align: right; flex: none; }
 .fila-jugador .q { flex: 1; min-width: 0; font-weight: 600; }
 .fila-jugador .q small { display: block; color: var(--tinta-suave); font-weight: 500; font-size: .76rem; }
-.jugadores-reta { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; }
+.jugadores-reta { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(210px, 100%), 1fr)); gap: 8px; }
 .jug-reta { border: 1px solid var(--linea); border-radius: 12px; padding: 9px 11px; background: var(--tarjeta); display: flex; flex-direction: column; gap: 6px; }
 .jug-reta.llego { border-color: var(--exito); background: var(--exito-fondo); }
 .jug-reta .top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
@@ -475,14 +475,14 @@ input[type="date"].campo.corto { min-width: 160px; }
 .vivo-cabeza > div { flex: 1; }
 .vivo-cabeza h3 { margin: 0; }
 .sub-vivo { margin: 14px 0 8px; font-size: 1rem; }
-.marcadores-torneo { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.marcadores-torneo { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 12px; margin-bottom: 14px; }
 .marcador-torneo { background: var(--tarjeta); border: 2px solid var(--linea); border-radius: 14px; padding: 10px 12px; display: grid; gap: 8px; }
 .marcador-torneo.jugado { border-color: var(--exito); }
 .marcador-cabeza { display: flex; gap: 8px; align-items: center; }
 .marcador-cabeza b { flex: 1; }
 .lado-marcador { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .campo.puntos { width: 72px; text-align: center; font-size: 1.4rem; font-weight: 800; padding: 6px; }
-.grupos-tablas { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 14px; }
+.grupos-tablas { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(380px, 100%), 1fr)); gap: 14px; }
 .tabla-torneo tr.empate td { background: var(--aviso-fondo); }
 .aviso-empate { background: var(--aviso-fondo); color: var(--aviso); border: 1px solid var(--aviso-linea); border-radius: 12px; padding: 10px 12px; font-weight: 700; }
 
@@ -511,7 +511,7 @@ input[type="date"].campo.corto { min-width: 160px; }
 .llave-partido span { display: flex; justify-content: space-between; gap: 8px; }
 .llave-partido span.gano { font-weight: 800; color: var(--exito); }
 .llave-partido span.por-saber { color: var(--tinta-suave); font-style: italic; }
-.vistas-tele { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+.vistas-tele { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 14px; }
 @media (max-width: 900px) { .plan-dias { grid-template-columns: 1fr; } }
 
 /* ── 📈 Ranking ─────────────────────────────────────────────────────────── */

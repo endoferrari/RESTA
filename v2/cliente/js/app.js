@@ -35,6 +35,7 @@ import {
   ponerAvanceDeActualizacion,
 } from './vistas/configuracion.js';
 import { iniciarAlmacen, cargarAlmacen, pintarAlmacen } from './vistas/almacen.js';
+import { iniciarNavegacion, pintarNavegacion } from './navegacion.js';
 import { iniciarVendido, abrirVendido, pintarVendido, refrescarVendido } from './vistas/vendido.js';
 import { iniciarClientes, cargarClientes, pintarClientes } from './vistas/clientes.js';
 import {
@@ -50,6 +51,9 @@ const PANTALLAS = ['pin', 'mesas', 'cuenta', 'cobro', 'carta', 'impresora', 'cor
 let antesDeCanchas = 'mesas';
 
 function ir(vista) {
+  // Cada pantalla se empieza a leer por arriba. Al salir de la carta desde el
+  // fondo, en el teléfono se caía a la mitad de la siguiente, sin su título.
+  if (estado.vista !== vista) globalThis.scrollTo(0, 0);
   estado.vista = vista;
 
   // Ojo: aquí NO se cierran las ventanitas abiertas.
@@ -91,6 +95,7 @@ function ir(vista) {
   if (vista === 'almacen') pintarAlmacen();
   if (vista === 'clientes') pintarClientes();
   if (vista === 'canchas') pintarCanchas();
+  pintarNavegacion();
   marcarArranque(vista === 'canchas', NOMBRE_DE_PANTALLA[destinoDelArranque()] ?? 'A MESAS');
 }
 
@@ -168,6 +173,7 @@ function ponerUsuario(r) {
   // Configurar la carta y dar de alta gente es sólo del administrador.
   $('boton-ir-config').hidden = !estado.permisos.includes('ajustes.cambiar');
   aplicarBotonAlmacen();
+  pintarNavegacion();
 }
 
 /**
@@ -519,6 +525,7 @@ function aplicarBarra() {
   // El botón redondo sólo aparece si de verdad hace falta: con la barra a la
   // vista sobra, y en la pantalla del PIN no hay adónde navegar todavía.
   $('boton-mostrar-barra').hidden = !guardada || estado.vista === 'pin';
+  $('barra-movil').hidden = estado.vista === 'pin';
 }
 
 function alternarBarra() {
@@ -532,7 +539,19 @@ function alternarBarra() {
 $('boton-ocultar-barra').addEventListener('click', alternarBarra);
 $('boton-mostrar-barra').addEventListener('click', alternarBarra);
 
+iniciarNavegacion({
+  hayQueNavegar: () => estado.vista !== 'pin',
+  vista: () => estado.vista,
+});
+
 const LLAVE_PANTALLA = 'resta_pantalla_completa';
+
+// El iPhone no deja poner una página en pantalla completa: el botón no hacía
+// nada. Ahí se consigue con Compartir → «Agregar a inicio».
+if (!document.fullscreenEnabled) {
+  $('boton-pantalla-completa').hidden = true;
+  $('boton-pantalla-completa-pin').hidden = true;
+}
 
 function alternarPantallaCompleta() {
   if (document.fullscreenElement) {

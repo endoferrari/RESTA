@@ -60,6 +60,11 @@ export function iniciarCuenta(cuandoVuelva) {
   $('limpiar-busqueda').addEventListener('click', limpiarBusqueda);
 
   // La pastilla del total (pantallas angostas) baja hasta la cuenta completa.
+  // Con la cuenta ya a la vista, la pastilla sobra: tapaba «Cancelar cuenta».
+  if ('IntersectionObserver' in globalThis) {
+    new IntersectionObserver(([e]) => $('total-flotante').classList.toggle('sobra', e.isIntersecting))
+      .observe($('boton-ir-cobrar'));
+  }
   $('total-flotante').addEventListener('click', () =>
     document.querySelector('.columna-ticket')
       .scrollIntoView({ behavior: 'smooth', block: 'start' }));
